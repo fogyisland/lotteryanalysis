@@ -16,7 +16,10 @@ export function parseWinnerRegions(content: string | null | undefined): WinnerRe
   if (!content) return [];
 
   const cleaned = String(content).replace(/[。.\s]+$/, '');
-  const out: WinnerRegion[] = [];
+
+  // 同一期里同一个地区可能被分成多段列出（实测："…河南13注，…，河南1注，…"），
+  // 语义上是该地区合计中奖注数，故按地区累加而非保留多行。
+  const totals = new Map<string, number>();
 
   for (const segment of cleaned.split(/[，,、]/)) {
     const s = segment.trim();
@@ -28,8 +31,9 @@ export function parseWinnerRegions(content: string | null | undefined): WinnerRe
     const m = /^(.+?)(\d+)注$/.exec(s);
     if (!m) continue;
 
-    out.push({ region: m[1]!, betCount: Number(m[2]) });
+    const region = m[1]!;
+    totals.set(region, (totals.get(region) ?? 0) + Number(m[2]));
   }
 
-  return out;
+  return [...totals].map(([region, betCount]) => ({ region, betCount }));
 }

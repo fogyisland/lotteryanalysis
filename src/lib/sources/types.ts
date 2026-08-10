@@ -39,6 +39,12 @@ export interface GameMeta {
   source: 'cwl' | 'sporttery';
 }
 
+export interface FetchOptions {
+  /** 从 data/raw 存档重建，不发起网络请求 */
+  replay?: boolean;
+  delayMs?: number;
+}
+
 export interface LotterySource extends GameMeta {
-  fetchAll(): AsyncIterable<NormalizedDraw>;
+  fetchAll(opts?: FetchOptions): AsyncIterable<NormalizedDraw>;
 }

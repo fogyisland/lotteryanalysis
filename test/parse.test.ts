@@ -106,6 +106,15 @@ describe('parseWinnerRegions', () => {
     ]);
   });
 
+  it('同一地区分多段出现时累加注数', () => {
+    // 实测：官方会把同一省份的不同网点分开列出，直接建行会撞主键
+    expect(parseWinnerRegions('天津1注，河南13注，黑龙江3注，河南1注，共18注。')).toEqual([
+      { region: '天津', betCount: 1 },
+      { region: '河南', betCount: 14 },
+      { region: '黑龙江', betCount: 3 },
+    ]);
+  });
+
   it('零注开出返回空数组', () => {
     expect(parseWinnerRegions('共0注。')).toEqual([]);
   });
