@@ -36,7 +36,7 @@ export interface NormalizedDraw {
 export interface GameMeta {
   code: string;
   name: string;
-  source: 'cwl' | 'sporttery';
+  source: 'cwl' | 'sporttery' | 'zhcw';
 }
 
 export interface FetchOptions {

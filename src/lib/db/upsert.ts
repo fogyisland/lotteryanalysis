@@ -4,7 +4,12 @@ import type { GameMeta, NormalizedDraw } from '../sources/types.js';
 export function upsertGame(db: Db, game: GameMeta): void {
   db.prepare(`
     INSERT INTO games (code, name, source) VALUES (?, ?, ?)
-    ON CONFLICT(code) DO UPDATE SET name = excluded.name, source = excluded.source
+    ON CONFLICT(code) DO UPDATE SET
+      name = excluded.name,
+      source = CASE
+        WHEN games.source = excluded.source THEN games.source
+        ELSE games.source || ',' || excluded.source
+      END
   `).run(game.code, game.name, game.source);
 }
 

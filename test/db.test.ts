@@ -122,3 +122,23 @@ describe('backfillFirstIssueDate', () => {
     expect(row.first_issue_date).toBe('2003-02-23');
   });
 });
+
+describe('upsertGame — 两源叠加', () => {
+  it('同一彩种被多个源覆盖时，source 字段以逗号拼接', () => {
+    const db = openDb(':memory:');
+    upsertGame(db, { code: 'ssq', name: '双色球', source: 'zhcw' });
+    upsertGame(db, { code: 'ssq', name: '双色球', source: 'cwl' });
+
+    const row = db.prepare('SELECT source FROM games WHERE code=?').get('ssq') as any;
+    expect(row.source).toBe('zhcw,cwl');
+  });
+
+  it('同一源重复注册不会重复拼接到 source', () => {
+    const db = openDb(':memory:');
+    upsertGame(db, { code: 'ssq', name: '双色球', source: 'zhcw' });
+    upsertGame(db, { code: 'ssq', name: '双色球', source: 'zhcw' });
+
+    const row = db.prepare('SELECT source FROM games WHERE code=?').get('ssq') as any;
+    expect(row.source).toBe('zhcw');
+  });
+});
