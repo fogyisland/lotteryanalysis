@@ -128,7 +128,9 @@
       "Bash(node -e \"try{const D=require\\('better-sqlite3'\\);const d=new D\\(':memory:'\\);console.log\\('OK'\\)}catch\\(e\\){console.log\\('ERR:',e.message.split\\('\\\\n'\\).slice\\(0,6\\).join\\('\\\\n'\\)\\)}\")",
       "Bash(npx vitest *)",
       "Bash(git -C /e/ToolDevelop/lottery add -A)",
-      "Bash(git -C /e/ToolDevelop/lottery log --oneline -1)"
+      "Bash(git -C /e/ToolDevelop/lottery log --oneline -1)",
+      "Bash(npx tsc *)",
+      "Bash(echo \"TYPECHECK_EXIT=$?\")"
     ]
   }
 }
