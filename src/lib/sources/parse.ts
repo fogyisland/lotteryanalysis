@@ -12,3 +12,18 @@ export function parseNumbers(raw: string | null | undefined): string[] {
     .map((s) => s.trim())
     .filter((s) => s !== '');
 }
+
+/**
+ * 中奖注数。体彩带千分位（"8,760,312"），福彩不带（"49448"）。
+ *
+ * 空字符串返回 null 而非 0：福彩用空串表示「该彩种没有这个奖级」
+ * （双色球固定返回空的七等奖），而 "0" 表示「有这个奖级但本期零注」。
+ * 两者混同会凭空造出不存在的奖级。
+ */
+export function parseCount(raw: string | number | null | undefined): number | null {
+  if (raw == null) return null;
+  const s = String(raw).replace(/[,\s]/g, '');
+  if (s === '') return null;
+  if (!/^-?\d+$/.test(s)) return null;
+  return Number(s);
+}

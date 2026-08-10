@@ -130,7 +130,10 @@
       "Bash(git -C /e/ToolDevelop/lottery add -A)",
       "Bash(git -C /e/ToolDevelop/lottery log --oneline -1)",
       "Bash(npx tsc *)",
-      "Bash(echo \"TYPECHECK_EXIT=$?\")"
+      "Bash(echo \"TYPECHECK_EXIT=$?\")",
+      "Bash(curl -s -m 25 -H 'User-Agent: __TRACKED_VAR__' -H 'Referer: https://www.cwl.gov.cn/ygkj/wqkjgg/' 'https://www.cwl.gov.cn/cwl_admin/front/cwlkj/search/kjxx/findDrawNotice?name=__TRACKED_VAR__&pageNo=1&pageSize=2&systemType=PC' -o /e/ToolDevelop/lottery/test/fixtures/cwl-__TRACKED_VAR__.json)",
+      "Bash(curl -s -m 25 -H 'User-Agent: __TRACKED_VAR__' -H 'Referer: https://static.sporttery.cn/' 'https://webapi.sporttery.cn/gateway/lottery/getHistoryPageListV1.qry?gameNo=__TRACKED_VAR__&provinceId=0&pageSize=2&isVerify=1&pageNo=1' -o /e/ToolDevelop/lottery/test/fixtures/sporttery-__TRACKED_VAR__.json)",
+      "Bash(node *)"
     ]
   }
 }
