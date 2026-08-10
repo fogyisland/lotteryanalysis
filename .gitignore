@@ -2,3 +2,8 @@ node_modules/
 data/
 .next/
 *.log
+
+# Lottery data files
+data/lottery.db
+data/lottery.db-*
+data/raw/
