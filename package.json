@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "better-sqlite3": "^11.7.0"
+    "better-sqlite3": "^11.7.0",
+    "pdfjs-dist": "^6.2.108"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^7.6.12",

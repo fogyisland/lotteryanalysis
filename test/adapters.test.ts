@@ -160,3 +160,40 @@ describe('parseSportteryRecord — 排列3', () => {
     expect(got.poolAmount).toBe(0);
   });
 });
+
+describe('parseSportteryRecord — 排列5', () => {
+  const got = parseSportteryRecord('pl5', 5, fixture('sporttery-pl5').value.list[0], 'ref.json');
+
+  it('5 个号码全部计入主号码，无特别号', () => {
+    expect(got.numbersMain).toEqual(['5', '1', '5', '4', '3']);
+    expect(got.numbersSpecial).toEqual([]);
+  });
+
+  it('单注奖金 100,000 元归一化为分', () => {
+    expect(got.salesAmount).toBe(2178878200);
+    expect(got.prizeTiers[0]).toMatchObject({
+      tierKey: '一等奖', tierLabel: '一等奖', winnerCount: 256, prizePerBet: 10000000,
+    });
+  });
+});
+
+describe('parseSportteryRecord — 七星彩', () => {
+  const got = parseSportteryRecord('qxc', 6, fixture('sporttery-qxc').value.list[0], 'ref.json');
+
+  it('七星彩前 6 位主号，最后 1 位特别号（与 PDF 一致）', () => {
+    expect(got.numbersMain).toEqual(['7', '9', '5', '8', '5', '0']);
+    expect(got.numbersSpecial).toEqual(['6']);
+  });
+
+  it('一等奖 0 注时 prizePerBet 留空', () => {
+    const tier1 = got.prizeTiers.find((t) => t.tierKey === '一等奖')!;
+    expect(tier1.winnerCount).toBe(0);
+    expect(tier1.prizePerBet).toBeNull();
+  });
+
+  it('其他奖级正常解析', () => {
+    expect(got.prizeTiers.map((t) => t.tierKey)).toEqual([
+      '一等奖', '二等奖', '三等奖', '四等奖', '五等奖', '六等奖',
+    ]);
+  });
+});

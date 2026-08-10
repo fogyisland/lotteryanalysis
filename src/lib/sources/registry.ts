@@ -133,7 +133,10 @@ function sportterySource(
 }
 
 /**
- * 第一阶段：6 个有官方 API 的彩种。排列5 与七星彩需解析公告 PDF，属第二阶段。
+ * 8 个有官方 API 的彩种。排列5 与七星彩原计划解析公告 PDF（第二阶段），
+ * 实际调研发现 sporttery 的 getHistoryPageListV1 接口对这两个彩种也开放
+ * 了完整历史（pl5 回溯到 04001/2004-11，qxc 到 04101/2004-05），
+ * 直接走 sporttery 即可，不必为它们单独接 PDF。
  *
  * 福彩 ssq/3d/qlc 走「中彩网优先 + cwl 叠加」：中彩网补全 2003+ 早期历史，
  * cwl 用 2013+ 的中奖地区覆盖重叠区间。顺序很关键——必须先写 zhcw，
@@ -149,4 +152,6 @@ export const SOURCES: LotterySource[] = [
   cwlSource('kl8', '快乐8', 'kl8'),
   sportterySource('dlt', '超级大乐透', '85', 5),
   sportterySource('pl3', '排列3', '35', 3),
+  sportterySource('pl5', '排列5', '350133', 5),
+  sportterySource('qxc', '七星彩', '04', 6),
 ];
