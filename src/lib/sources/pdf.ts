@@ -1,5 +1,5 @@
-import { parseAmountToCents } from '../money.js';
-import type { NormalizedDraw, PrizeTier } from './types.js';
+import { parseAmountToCents } from '../money';
+import type { NormalizedDraw, PrizeTier } from './types';
 
 /**
  * 体彩公告 PDF 的文本模式（实测 pl5/qxc 一致）：

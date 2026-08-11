@@ -1,4 +1,4 @@
-import type { WinnerRegion } from './regions.js';
+import type { WinnerRegion } from './regions';
 
 export type { WinnerRegion };
 

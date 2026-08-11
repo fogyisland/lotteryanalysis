@@ -1,6 +1,6 @@
-import { parseAmountToCents } from '../money.js';
-import { parseNumbers, parseCount } from './parse.js';
-import type { NormalizedDraw, PrizeTier } from './types.js';
+import { parseAmountToCents } from '../money';
+import { parseNumbers, parseCount } from './parse';
+import type { NormalizedDraw, PrizeTier } from './types';
 
 /** 体彩列表接口的单条记录 */
 export interface SportteryRecord {

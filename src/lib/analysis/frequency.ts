@@ -1,5 +1,5 @@
 // src/lib/analysis/frequency.ts
-import type { Db } from '../db/client.js';
+import type { Db } from '../db/client';
 
 export interface NumberFrequency {
   number: string;

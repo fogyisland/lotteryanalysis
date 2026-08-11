@@ -1,7 +1,7 @@
-import { openDb, DEFAULT_DB_PATH } from '../lib/db/client.js';
-import { upsertGame, upsertDraws, countDraws, backfillFirstIssueDate } from '../lib/db/upsert.js';
-import { SOURCES } from '../lib/sources/registry.js';
-import type { NormalizedDraw } from '../lib/sources/types.js';
+import { openDb, DEFAULT_DB_PATH } from '../lib/db/client';
+import { upsertGame, upsertDraws, countDraws, backfillFirstIssueDate } from '../lib/db/upsert';
+import { SOURCES } from '../lib/sources/registry';
+import type { NormalizedDraw } from '../lib/sources/types';
 
 interface Args {
   replay: boolean;

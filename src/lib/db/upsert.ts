@@ -1,5 +1,5 @@
-import type { Db } from './client.js';
-import type { GameMeta, NormalizedDraw } from '../sources/types.js';
+import type { Db } from './client';
+import type { GameMeta, NormalizedDraw } from '../sources/types';
 
 export function upsertGame(db: Db, game: GameMeta): void {
   db.prepare(`

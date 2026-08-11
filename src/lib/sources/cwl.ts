@@ -1,7 +1,7 @@
-import { parseAmountToCents } from '../money.js';
-import { parseNumbers, parseCount } from './parse.js';
-import { parseWinnerRegions } from './regions.js';
-import type { NormalizedDraw, PrizeTier } from './types.js';
+import { parseAmountToCents } from '../money';
+import { parseNumbers, parseCount } from './parse';
+import { parseWinnerRegions } from './regions';
+import type { NormalizedDraw, PrizeTier } from './types';
 
 /** 福彩列表接口的单条记录。字段一律为字符串，缺失时是空串而非 null */
 export interface CwlRecord {

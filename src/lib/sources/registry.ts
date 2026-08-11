@@ -1,9 +1,9 @@
-import { fetchJson, fetchJsonp, sleep, DEFAULT_DELAY_MS } from '../http.js';
-import { saveRaw, loadRaw, rawRef } from '../archive.js';
-import { parseCwlRecord, type CwlRecord } from './cwl.js';
-import { parseSportteryRecord, type SportteryRecord } from './sporttery.js';
-import { parseZhcwRecord, isZhcwLastPage, type ZhcwRecord } from './zhcw.js';
-import type { FetchOptions, LotterySource, NormalizedDraw } from './types.js';
+import { fetchJson, fetchJsonp, sleep, DEFAULT_DELAY_MS } from '../http';
+import { saveRaw, loadRaw, rawRef } from '../archive';
+import { parseCwlRecord, type CwlRecord } from './cwl';
+import { parseSportteryRecord, type SportteryRecord } from './sporttery';
+import { parseZhcwRecord, isZhcwLastPage, type ZhcwRecord } from './zhcw';
+import type { FetchOptions, LotterySource, NormalizedDraw } from './types';
 
 const CWL_REFERER = 'https://www.cwl.gov.cn/ygkj/wqkjgg/';
 const CWL_PAGE_SIZE = 1000; // 实测该接口接受 1000 条/页
