@@ -431,9 +431,7 @@ git commit -m "feat(admin-auth): iron-session wrapper + rate-limit
 
 - session.ts: sessionOptions / getSession / requireSession / createSession / destroySession / validateSessionSecret
 - rate-limit.ts: LRU Map 5 fails / 5 min per IP
-- SESSION_COOKIE_NAME=lucky_session → SESSION_COOKIE_NAME=lucky_session
-  (注：实际是 lottery_session，看 spec)
-- 7-day maxAge, httpOnly, sameSite=lax, secure(prod only)
+- SESSION_COOKIE_NAME = 'lottery_session', 7-day maxAge, httpOnly, sameSite=lax, secure(prod only)
 
 Co-Authored-By: Claude Opus 4.7 <noreply@anthropic.com>"
 ```
@@ -676,7 +674,7 @@ import { headers } from 'next/headers';
 import { openDb, DEFAULT_DB_PATH } from '../../../src/lib/db/client';
 import { registerUser, signInUser } from '../../../src/lib/auth/users';
 import { createSession } from '../../../src/lib/auth/session';
-import { checkRate, recordFailure } from '../../../src/lib/auth/rate-limit';
+import { checkRate, recordFailure, resetRate } from '../../../src/lib/auth/rate-limit';
 import {
   BadCredentialsError, RegistrationClosedError, PasswordTooShortError, InvalidEmailError,
 } from '../../../src/lib/auth/errors';
@@ -690,7 +688,7 @@ export interface ActionResult {
 
 function clientIp(): string {
   // x-forwarded-for 第一个；fallback 到 'unknown'
-  const h = headers();
+  const h = await headers();
   const xff = h.get('x-forwarded-for');
   if (xff) return xff.split(',')[0]!.trim();
   return 'unknown';
@@ -743,21 +741,7 @@ export async function signInAction(formData: FormData): Promise<ActionResult> {
   }
   redirect('/admin');
 }
-
-function resetRate(ip: string) {
-  // 清空该 IP 的失败计数
-  const { resetRate: r } = require('../../../src/lib/auth/rate-limit') as typeof import('../../../src/lib/auth/rate-limit');
-  r(ip);
-}
 ```
-
-注：上面 `resetRate` 的 require 是为了避免循环 import（actions.ts 在 app/，rate-limit.ts 在 src/）。可以改成 static import：
-
-```typescript
-import { checkRate, recordFailure, resetRate } from '../../../src/lib/auth/rate-limit';
-```
-
-并删除文件末尾的 `function resetRate`。这里保留 require 只是为了说明 fallback 路径。**实际实现用 static import，删掉末尾 require。**
 
 - [ ] **Step 3: 创建 login form (client component)**
 
