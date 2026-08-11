@@ -1,4 +1,4 @@
-import type { Db } from '../../src/lib/db/client.js';
+import type { Db } from '../../src/lib/db/client';
 
 export interface GameAdminRow {
   code: string;

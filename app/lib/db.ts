@@ -1,8 +1,8 @@
 import 'server-only';
 import Database from 'better-sqlite3';
-import { mainNumberFrequency as _coreFrequency } from '../../src/lib/analysis/frequency.js';
-import { queryAdminListGames as _queryAdminListGames, queryRecentFetchTimes as _queryRecentFetchTimes, type GameAdminRow } from './admin-queries.js';
-export type { GameAdminRow } from './admin-queries.js';
+import { mainNumberFrequency as _coreFrequency } from '../../src/lib/analysis/frequency';
+import { queryAdminListGames as _queryAdminListGames, queryRecentFetchTimes as _queryRecentFetchTimes, type GameAdminRow } from './admin-queries';
+export type { GameAdminRow } from './admin-queries';
 
 const DB_PATH = process.env.LOTTERY_DB ?? 'data/lottery.db';
 
