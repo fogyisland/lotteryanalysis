@@ -72,7 +72,11 @@ describe('openDb', () => {
         VALUES('ssq','2024001','2024-01-01','["01"]','["02"]','2024-01-01T00:00:00Z');
       INSERT INTO prize_tiers(game_code, issue, tier_key, tier_label, tier_order, winner_count)
         VALUES('ssq','2024001','1','一等奖',0,1);
+      INSERT INTO winner_regions(game_code, issue, region, bet_count)
+        VALUES('ssq','2024001','湖南',1);
     `);
+    const wcntBefore = db.prepare('SELECT count(*) AS c FROM winner_regions').get() as { c: number };
+    expect(wcntBefore.c).toBe(1);
     db.prepare('DELETE FROM draws WHERE game_code=?').run('ssq');
     const cnt = db.prepare('SELECT count(*) AS c FROM prize_tiers').get() as { c: number };
     expect(cnt.c).toBe(0);
