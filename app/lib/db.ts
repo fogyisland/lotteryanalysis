@@ -1,5 +1,6 @@
 import 'server-only';
 import Database from 'better-sqlite3';
+import { mainNumberFrequency as _coreFrequency } from '../../src/lib/analysis/frequency.js';
 
 const DB_PATH = process.env.LOTTERY_DB ?? 'data/lottery.db';
 
@@ -98,29 +99,10 @@ export function yearlyStats(code: string): YearBucket[] {
 
 /**
  * 主号码频次统计。号码以 TEXT 存储，前导零（如 "02"）会被保留。
+ * 委托给 src/lib/analysis/frequency.ts 的纯函数实现，便于单测。
  * mainCount 决定号码范围（双色球 33 / 3D 10 / 七乐彩 30 / 快乐8 80 / 大乐透 35 / 排列3/5 各 10 / 七星彩 14）。
  */
 export function mainNumberFrequency(code: string, maxNumber: number): NumberFrequency[] {
-  const rows = open().prepare(`
-    SELECT numbers_main, draw_date FROM draws WHERE game_code = ? ORDER BY draw_date DESC
-  `).all(code) as { numbers_main: string; draw_date: string }[];
-
-  // 累计所有期的主号码；号码范围限定 [1, maxNumber]，过滤超出范围的（保险）。
-  const counts = new Map<string, { count: number; last_seen: string | null }>();
-  for (let n = 1; n <= maxNumber; n++) counts.set(String(n).padStart(2, '0'), { count: 0, last_seen: null });
-
-  for (const r of rows) {
-    const nums: string[] = JSON.parse(r.numbers_main);
-    for (const num of nums) {
-      const key = String(num).padStart(2, '0');
-      const cell = counts.get(key);
-      if (!cell) continue;
-      cell.count++;
-      if (cell.last_seen === null) cell.last_seen = r.draw_date;
-    }
-  }
-
-  return [...counts.entries()]
-    .map(([number, v]) => ({ number, count: v.count, last_seen: v.last_seen }))
-    .sort((a, b) => Number(a.number) - Number(b.number));
+  return _coreFrequency(open(), code, maxNumber);
 }
+
