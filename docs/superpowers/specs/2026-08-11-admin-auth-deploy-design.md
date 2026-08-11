@@ -33,7 +33,7 @@
 - **users 表**：`id, email UNIQUE, password_hash, created_at, last_login_at`
 - **首个访问者注册**：DB 无 user → 注册表单；DB 有 user → 登录表单
 - **登录**：`POST /admin/login` → bcrypt.compare → 写 session cookie → 302 `/admin`
-- **中间件**：`middleware.ts` 拦 `/admin/(.*)`（除 `/admin/login`），无 cookie → 302 `/admin/login`
+- **中间件**：Next.js 16 已把 `middleware.ts` 重命名为 `proxy.ts`（见 `node_modules/next/dist/docs/01-app/03-api-reference/03-file-conventions/middleware.md`）。项目根放 `proxy.ts`，导出 `proxy(request)` 函数，拦 `/admin/(.*)`（除 `/admin/login`），无 cookie → 302 `/admin/login`
 - **登出**：`POST /admin/logout` → 清 cookie → 302 `/admin/login`
 - **会话**：7 天滚动过期，httpOnly + secure(prod) + sameSite=lax
 
@@ -88,7 +88,7 @@
         └─ /admin/logout (POST 登出)
 
 Next.js 16 (Turbopack)
-  ├─ middleware.ts ──── 拦 /admin/**，检查 session cookie
+  ├─ proxy.ts ───────── 拦 /admin/**，检查 session cookie
   ├─ app/admin/login/{page,actions}.tsx
   ├─ app/admin/logout/route.ts
   └─ src/lib/auth/{session,password}.ts
@@ -188,7 +188,7 @@ interface SessionPayload {
 
 ### 新建
 
-- `middleware.ts`（项目根 Next.js 约定）
+- `proxy.ts`（项目根 Next.js 16 约定；旧的 `middleware.ts` 已 deprecated）
 - `app/admin/login/page.tsx`
 - `app/admin/login/login-form.tsx`（client component，'use client'）
 - `app/admin/login/actions.ts`（server actions：register / signin）
@@ -205,7 +205,7 @@ interface SessionPayload {
 - `test/auth/password.test.ts`
 - `test/auth/session.test.ts`
 - `test/auth/users-bootstrap.test.ts`
-- `test/auth/middleware.test.ts`（用 Next.js 的 `next-test-api-route-handler` 或直接 fetch）
+- `test/auth/proxy.test.ts`（用 fetch 跑 Next.js dev server）
 
 ### 修改
 
@@ -271,7 +271,7 @@ interface SessionPayload {
 - 有 user → `registerUser` 抛 `RegistrationClosedError`
 - `signInUser(email, wrong)` → throw `BadCredentialsError`
 
-**`test/auth/middleware.test.ts`** —— 4 个 case（用 fetch 跑 Next.js dev server）：
+**`test/auth/proxy.test.ts`** —— 4 个 case（用 fetch 跑 Next.js dev server）：
 - `GET /admin` 无 cookie → 302 `/admin/login`
 - `GET /admin/login` 无 cookie → 200（注册表单）
 - `POST /admin/login` 注册 → 302 + cookie
@@ -286,10 +286,10 @@ interface SessionPayload {
 ## 实施分解（7 task）
 
 1. migration + users 表 + password.ts
-2. session.ts + rate-limit.ts + middleware.ts 框架
+2. session.ts + rate-limit.ts + proxy.ts 框架
 3. login page + actions（注册 + 登录）
 4. logout route
-5. middleware 路由保护 + 端到端测试
+5. proxy 路由保护 + 端到端测试
 6. next.config standalone + systemd + nginx + DEPLOY.md
 7. 端到端 smoke（启机 → 迁移 → 注册 → 登录 → 登出 → 部署模式）
 
