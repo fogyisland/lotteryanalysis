@@ -1,7 +1,86 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, afterEach } from 'vitest';
+import { tmpdir } from 'node:os';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
 import { openDb } from '../src/lib/db/client.js';
+import type { Db } from '../src/lib/db/client.js';
 import { upsertGame, upsertDraws, countDraws, backfillFirstIssueDate } from '../src/lib/db/upsert.js';
 import type { NormalizedDraw } from '../src/lib/sources/types.js';
+
+describe('openDb', () => {
+  let db: Db | null = null;
+  let tmpDir: string | null = null;
+
+  afterEach(() => {
+    db?.close();
+    db = null;
+    if (tmpDir) {
+      rmSync(tmpDir, { recursive: true, force: true });
+      tmpDir = null;
+    }
+  });
+
+  it(':memory: 创建内存库并初始化 4 张表', () => {
+    db = openDb(':memory:');
+    const tables = db.prepare(
+      "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name",
+    ).all() as { name: string }[];
+    const names = tables.map((t) => t.name);
+    expect(names).toContain('games');
+    expect(names).toContain('draws');
+    expect(names).toContain('prize_tiers');
+    expect(names).toContain('winner_regions');
+  });
+
+  it(':memory: 也会启用 foreign_keys', () => {
+    db = openDb(':memory:');
+    // brief 期望 'wal'，但 :memory: 在 SQLite 下始终返回 'memory'（审计 D1）；
+    // 所以只断言 foreign_keys 这条对 :memory: 也生效的字段。
+    expect(db.pragma('foreign_keys', { simple: true })).toBe(1);
+  });
+
+  it('文件型 DB 上 journal_mode = wal', () => {
+    tmpDir = mkdtempSync(join(tmpdir(), 'lottery-db-'));
+    const path = join(tmpDir, 'test.db');
+    db = openDb(path);
+    const journal = db.pragma('journal_mode') as { journal_mode: string }[];
+    expect(journal[0]!.journal_mode).toBe('wal');
+  });
+
+  it('prize_tiers 主键约束生效：同 (game,issue,tier) 重复插入抛错', () => {
+    db = openDb(':memory:');
+    db.exec(`
+      INSERT INTO games(code, name, source) VALUES('ssq','双色球','cwl');
+      INSERT INTO draws(game_code, issue, draw_date, numbers_main, numbers_special, fetched_at)
+        VALUES('ssq','2024001','2024-01-01','["01"]','["02"]','2024-01-01T00:00:00Z');
+      INSERT INTO prize_tiers(game_code, issue, tier_key, tier_label, tier_order, winner_count)
+        VALUES('ssq','2024001','1','一等奖',0,1);
+    `);
+    expect(() => {
+      db!.exec(`
+        INSERT INTO prize_tiers(game_code, issue, tier_key, tier_label, tier_order, winner_count)
+          VALUES('ssq','2024001','1','一等奖',0,1);
+      `);
+    }).toThrow();
+  });
+
+  it('draws 外键级联：删 draws → prize_tiers 自动删', () => {
+    db = openDb(':memory:');
+    db.exec(`
+      INSERT INTO games(code, name, source) VALUES('ssq','双色球','cwl');
+      INSERT INTO draws(game_code, issue, draw_date, numbers_main, numbers_special, fetched_at)
+        VALUES('ssq','2024001','2024-01-01','["01"]','["02"]','2024-01-01T00:00:00Z');
+      INSERT INTO prize_tiers(game_code, issue, tier_key, tier_label, tier_order, winner_count)
+        VALUES('ssq','2024001','1','一等奖',0,1);
+    `);
+    db.prepare('DELETE FROM draws WHERE game_code=?').run('ssq');
+    const cnt = db.prepare('SELECT count(*) AS c FROM prize_tiers').get() as { c: number };
+    expect(cnt.c).toBe(0);
+
+    const wcnt = db.prepare('SELECT count(*) AS c FROM winner_regions').get() as { c: number };
+    expect(wcnt.c).toBe(0);
+  });
+});
 
 function draw(overrides: Partial<NormalizedDraw> = {}): NormalizedDraw {
   return {
