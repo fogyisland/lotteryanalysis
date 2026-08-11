@@ -1,4 +1,5 @@
 // app/admin/AdminTable.tsx
+import { Fragment } from 'react';
 import type { GameAdminRow } from '../lib/admin-queries';
 import { listArchives } from '../lib/archive';
 import { recentFetchTimes } from '../lib/db';
@@ -54,8 +55,8 @@ export function AdminTable({ rows }: { rows: GameAdminRow[] }) {
           const archives = listArchives(r.code);
           const fetches = recentFetchTimes(r.code, 5);
           return (
-            <>
-              <tr key={r.code}>
+            <Fragment key={r.code}>
+              <tr>
                 <td>
                   <strong>{r.name}</strong>{' '}
                   <span className="code" style={{ fontSize: 11, color: 'var(--muted)' }}>{r.code}</span>
@@ -66,7 +67,7 @@ export function AdminTable({ rows }: { rows: GameAdminRow[] }) {
                 <td>{fmtFetchedAt(r.last_fetched_at)}</td>
                 <td><span className={badge.className}>{badge.label}</span></td>
               </tr>
-              <tr key={`${r.code}-detail`}>
+              <tr>
                 <td colSpan={6} style={{ background: 'var(--bg)', padding: '12px 16px' }}>
                   <details>
                     <summary style={{ cursor: 'pointer', fontSize: 13 }}>
@@ -79,7 +80,7 @@ export function AdminTable({ rows }: { rows: GameAdminRow[] }) {
                   </details>
                 </td>
               </tr>
-            </>
+            </Fragment>
           );
         })}
       </tbody>
