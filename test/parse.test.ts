@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { parseAmountToCents } from '../src/lib/money.js';
-import { parseNumbers } from '../src/lib/sources/parse.js';
+import { parseNumbers, parseCount } from '../src/lib/sources/parse.js';
 import { parseWinnerRegions } from '../src/lib/sources/regions.js';
 
 describe('parseAmountToCents', () => {
@@ -77,6 +77,10 @@ describe('parseNumbers', () => {
     expect(parseNumbers(null)).toEqual([]);
     expect(parseNumbers(undefined)).toEqual([]);
   });
+
+  it('混合分隔符（逗号 + 空格）', () => {
+    expect(parseNumbers('01,02 03')).toEqual(['01', '02', '03']);
+  });
 });
 
 describe('parseWinnerRegions', () => {
@@ -131,5 +135,33 @@ describe('parseWinnerRegions', () => {
 
   it('无法识别的文案不抛错', () => {
     expect(parseWinnerRegions('详见开奖公告')).toEqual([]);
+  });
+});
+
+describe('parseCount', () => {
+  it('整数（福彩无千分位）', () => {
+    expect(parseCount('49448')).toBe(49448);
+  });
+
+  it('千分位（体彩）', () => {
+    expect(parseCount('8,760,312')).toBe(8760312);
+  });
+
+  it('空串 → null（不是 0）', () => {
+    // 关键边界：空串代表「该彩种不存在此奖级」，0 代表「存在但零注」，
+    // 两者混同会凭空造出双色球七等奖之类的脏数据。
+    expect(parseCount('')).toBeNull();
+  });
+
+  it('"0" → 0（有效值，不是缺失）', () => {
+    expect(parseCount('0')).toBe(0);
+  });
+
+  it('null → null', () => {
+    expect(parseCount(null)).toBeNull();
+  });
+
+  it('number 输入直通', () => {
+    expect(parseCount(42)).toBe(42);
   });
 });
