@@ -1,8 +1,8 @@
-import type { Db } from '../db/client.js';
-import { hashPassword, verifyPassword } from './password.js';
+import type { Db } from '../db/client';
+import { hashPassword, verifyPassword } from './password';
 import {
   BadCredentialsError, RegistrationClosedError, PasswordTooShortError, InvalidEmailError,
-} from './errors.js';
+} from './errors';
 
 export interface UserRow {
   id: number;

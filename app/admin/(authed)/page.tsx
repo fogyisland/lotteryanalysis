@@ -1,6 +1,6 @@
-// app/admin/page.tsx
-import { adminListGames } from '../lib/db';
-import { AdminTable } from './AdminTable';
+// app/admin/(authed)/page.tsx
+import { adminListGames } from '../../lib/db';
+import { AdminTable } from '../AdminTable';
 
 export const dynamic = 'force-dynamic'; // 每次访问重新查询，避免 stale
 
