@@ -46,4 +46,14 @@ CREATE TABLE IF NOT EXISTS winner_regions (
   PRIMARY KEY (game_code, issue, region),
   FOREIGN KEY (game_code, issue) REFERENCES draws(game_code, issue) ON DELETE CASCADE
 );
+
+CREATE TABLE IF NOT EXISTS users (
+  id              INTEGER PRIMARY KEY AUTOINCREMENT,
+  email           TEXT UNIQUE NOT NULL,
+  password_hash   TEXT NOT NULL,
+  created_at      TEXT NOT NULL DEFAULT (datetime('now')),
+  last_login_at   TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
 `;

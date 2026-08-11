@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "collect": "tsx src/scripts/collect.ts",
-    "dev": "next dev",
+    "dev": "next dev -p 6660",
     "build": "next build",
     "start": "next start",
     "test": "vitest run",
@@ -13,7 +13,9 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "bcrypt": "^6.0.0",
     "better-sqlite3": "^11.7.0",
+    "iron-session": "^8.0.4",
     "next": "^16.3.0",
     "pdfjs-dist": "^6.2.108",
     "react": "^19.2.8",
@@ -21,6 +23,7 @@
     "recharts": "^3.10.1"
   },
   "devDependencies": {
+    "@types/bcrypt": "^6.0.0",
     "@types/better-sqlite3": "^7.6.12",
     "@types/node": "^22.10.2",
     "@types/react": "^19.2.18",
