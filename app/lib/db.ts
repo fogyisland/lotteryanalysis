@@ -1,6 +1,8 @@
 import 'server-only';
 import Database from 'better-sqlite3';
 import { mainNumberFrequency as _coreFrequency } from '../../src/lib/analysis/frequency.js';
+import { queryAdminListGames as _queryAdminListGames, queryRecentFetchTimes as _queryRecentFetchTimes, type GameAdminRow } from './admin-queries.js';
+export type { GameAdminRow } from './admin-queries.js';
 
 const DB_PATH = process.env.LOTTERY_DB ?? 'data/lottery.db';
 
@@ -104,5 +106,15 @@ export function yearlyStats(code: string): YearBucket[] {
  */
 export function mainNumberFrequency(code: string, maxNumber: number): NumberFrequency[] {
   return _coreFrequency(open(), code, maxNumber);
+}
+
+/** 后台首页列表：每个彩种 + 上次采集时间 + 库内期数 */
+export function adminListGames(): GameAdminRow[] {
+  return _queryAdminListGames(open());
+}
+
+/** 单彩种最近 N 次采集时间（按 fetched_at 去重取最新一期） */
+export function recentFetchTimes(code: string, limit = 5): { fetched_at: string; issues: number }[] {
+  return _queryRecentFetchTimes(open(), code, limit);
 }
 
