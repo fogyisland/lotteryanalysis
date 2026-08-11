@@ -1,9 +1,20 @@
 node_modules/
 data/
 .next/
+.next/standalone/
 *.log
 
 # Lottery data files
 data/lottery.db
 data/lottery.db-*
 data/raw/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Env (.env.example is committed as the template)
+.env
+.env.local
+
+tsconfig.tsbuildinfo

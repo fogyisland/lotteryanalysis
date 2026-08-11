@@ -1,0 +1,26 @@
+[Unit]
+Description=Lottery data aggregator
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=lottery
+Group=lottery
+WorkingDirectory=/opt/lottery
+EnvironmentFile=/opt/lottery/.env
+ExecStart=/usr/bin/node /opt/lottery/.next/standalone/server.js
+Restart=always
+RestartSec=5
+
+# 持久数据目录
+ReadWritePaths=/var/lib/lottery
+
+# 安全加固
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target
