@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS draws (
   pool_amount     INTEGER,
   source_ref      TEXT,
   fetched_at      TEXT NOT NULL,
+  batch_id        TEXT,
   PRIMARY KEY (game_code, issue)
 );
 
@@ -56,4 +57,25 @@ CREATE TABLE IF NOT EXISTS users (
 );
 
 CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
+
+CREATE TABLE IF NOT EXISTS jobs (
+  id                INTEGER PRIMARY KEY AUTOINCREMENT,
+  job_uuid          TEXT UNIQUE NOT NULL,
+  game_code         TEXT NOT NULL,
+  scope             TEXT NOT NULL,
+  batch_id          TEXT NOT NULL,
+  status            TEXT NOT NULL,
+  trigger_user_id   INTEGER REFERENCES users(id),
+  started_at        TEXT NOT NULL DEFAULT (datetime('now')),
+  finished_at       TEXT,
+  pid               INTEGER,
+  log_path          TEXT NOT NULL,
+  exit_code         INTEGER,
+  error             TEXT,
+  options           TEXT NOT NULL DEFAULT '{}'
+);
+
+CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status);
+CREATE INDEX IF NOT EXISTS idx_jobs_started ON jobs(started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_draws_batch ON draws(game_code, batch_id);
 `;

@@ -18,13 +18,20 @@ export function upsertGame(db: Db, game: GameMeta): void {
  * 奖级数量减少，逐行 upsert 会把旧奖级留在库里，形成一条永远不会被覆盖的脏数据。
  *
  * fetched_at 刻意不参与幂等判定：它记录最近一次采集时间，每次都更新是正确行为。
+ *
+ * batchId 记录本批数据所属的采集任务，用于失败回滚（Task 4 引入）。
+ * 不传则写 NULL——历史数据 / 重跑旧库时维持原样。
  */
-export function upsertDraws(db: Db, draws: NormalizedDraw[]): void {
+export function upsertDraws(
+  db: Db,
+  draws: NormalizedDraw[],
+  batchId?: string | null,
+): void {
   const insertDraw = db.prepare(`
     INSERT INTO draws (
       game_code, issue, draw_date, numbers_main, numbers_special,
-      sales_amount, pool_amount, source_ref, fetched_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      sales_amount, pool_amount, source_ref, fetched_at, batch_id
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(game_code, issue) DO UPDATE SET
       draw_date       = excluded.draw_date,
       numbers_main    = excluded.numbers_main,
@@ -32,7 +39,8 @@ export function upsertDraws(db: Db, draws: NormalizedDraw[]): void {
       sales_amount    = excluded.sales_amount,
       pool_amount     = excluded.pool_amount,
       source_ref      = excluded.source_ref,
-      fetched_at      = excluded.fetched_at
+      fetched_at      = excluded.fetched_at,
+      batch_id        = excluded.batch_id
   `);
 
   const clearTiers = db.prepare('DELETE FROM prize_tiers WHERE game_code=? AND issue=?');
@@ -56,7 +64,7 @@ export function upsertDraws(db: Db, draws: NormalizedDraw[]): void {
       insertDraw.run(
         d.gameCode, d.issue, d.drawDate,
         JSON.stringify(d.numbersMain), JSON.stringify(d.numbersSpecial),
-        d.salesAmount, d.poolAmount, d.sourceRef, now,
+        d.salesAmount, d.poolAmount, d.sourceRef, now, batchId ?? null,
       );
 
       clearTiers.run(d.gameCode, d.issue);
