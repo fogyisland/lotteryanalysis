@@ -227,3 +227,44 @@ form.inline { display: inline; }
   font-size: 13px;
   margin: 0;
 }
+
+.log-header {
+  margin-bottom: 16px;
+}
+.log-header h1 {
+  font-size: 18px;
+  margin: 12px 0;
+}
+.log-meta {
+  display: grid;
+  grid-template-columns: 80px 1fr;
+  gap: 4px 12px;
+  font-size: 13px;
+}
+.log-meta dt {
+  color: #666;
+}
+.log-meta dd {
+  margin: 0;
+}
+.log-stream-section {
+  margin-top: 16px;
+}
+.log-status {
+  font-size: 12px;
+  margin-bottom: 6px;
+}
+.log-stream {
+  background: #1e1e1e;
+  color: #d4d4d4;
+  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.45;
+  padding: 12px;
+  border-radius: 6px;
+  max-height: 70vh;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+  margin: 0;
+}

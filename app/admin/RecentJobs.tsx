@@ -75,6 +75,11 @@ export function RecentJobs({ jobs }: { jobs: Job[] }) {
                 <td>{jobDuration(j.startedAt, j.finishedAt)}</td>
                 <td><code style={{ fontSize: 11 }}>{j.batchId.slice(0, 8)}</code></td>
                 <td>
+                  <a
+                    href={`/admin/logs/${encodeURIComponent(j.jobUuid)}`}
+                    className="btn btn-collect"
+                    title="查看日志"
+                  >日志</a>
                   {j.status === 'running' && (
                     <button type="button" className="btn btn-collect" onClick={() => onCancel(j.jobUuid)}>取消</button>
                   )}

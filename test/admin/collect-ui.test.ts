@@ -90,6 +90,24 @@ describe('<RecentJobs />', () => {
   });
 });
 
+describe('RecentJobs 日志链接', () => {
+  it('每行日志链接指向 /admin/logs/{jobUuid}', async () => {
+    const { openDb } = await import('../../src/lib/db/client');
+    const { listRecentJobs } = await import('../../src/lib/jobs/db');
+    const db = openDb(':memory:');
+    // jobs.trigger_user_id 有 FK → users.id，需先插 user
+    db.prepare(`INSERT INTO users (id, email, password_hash) VALUES (1, 'a@b', 'x')`).run();
+    db.exec(`INSERT INTO jobs (job_uuid, game_code, scope, batch_id, status, log_path)
+             VALUES ('abc-1234', 'ssq', 'single', 'b1', 'done', 'data/raw/ssq/.log/x.log')`);
+    const jobs = listRecentJobs(db, 10);
+    db.close();
+    expect(jobs).toHaveLength(1);
+
+    const out = html(createElement(RecentJobs, { jobs }));
+    expect(out).toMatch(/href="\/admin\/logs\/abc-1234"/);
+  });
+});
+
 describe('collectErrorMessage()', () => {
   // 直接覆盖 8 个 CollectError code；映射是类型穷举的 Record，
   // 所以一旦 action-types.ts 新增 code 而此处未补，typecheck 会失败。
