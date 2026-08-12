@@ -26,15 +26,15 @@ export class JobRunningError extends Error {
   }
 }
 
-export function spawnCollect(db: Db, opts: SpawnOptions): SpawnResult {
-  const existing = findRunningJobForGame(db, opts.gameCode);
+export async function spawnCollect(db: Db, opts: SpawnOptions): Promise<SpawnResult> {
+  const existing = await findRunningJobForGame(db, opts.gameCode);
   if (existing) throw new JobRunningError(existing.jobUuid);
 
   const jobUuid = randomUUID();
   const batchId = randomUUID();
   const logPath = join('data', 'raw', opts.gameCode, '.log', `${batchId}.log`);
 
-  insertJob(db, {
+  await insertJob(db, {
     jobUuid,
     gameCode: opts.gameCode,
     scope: opts.scope,
@@ -57,7 +57,6 @@ export function spawnCollect(db: Db, opts: SpawnOptions): SpawnResult {
     `--batch-id=${batchId}`,
     `--log-file=${logPath}`,
     `--job-id=${jobUuid}`,
-    `--db=${process.env.LOTTERY_DB ?? 'data/lottery.db'}`,
   ];
   if (opts.replay) args.push('--replay');
 
@@ -69,7 +68,7 @@ export function spawnCollect(db: Db, opts: SpawnOptions): SpawnResult {
   };
   const child: ChildProcess = spawn('npx', args, spawnOpts);
 
-  updateJobStatus(db, jobUuid, { status: 'running', pid: child.pid ?? null });
+  await updateJobStatus(db, jobUuid, { status: 'running', pid: child.pid ?? null });
   child.unref();
 
   return { jobUuid, batchId, pid: child.pid ?? null, logPath };

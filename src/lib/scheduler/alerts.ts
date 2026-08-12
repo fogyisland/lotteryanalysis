@@ -11,7 +11,7 @@ export interface AlertPayload {
 }
 
 export async function fireWebhook(db: Db, payload: AlertPayload): Promise<void> {
-  const cfg = getAlertsConfig(db);
+  const cfg = await getAlertsConfig(db);
   if (!cfg.enabled || !cfg.webhookUrl) return;
   try {
     await fetch(cfg.webhookUrl, {

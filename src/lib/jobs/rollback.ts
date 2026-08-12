@@ -1,6 +1,6 @@
 import { rmSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Db } from '../db/client';
+import { tx, pool, type Db } from '../db/client';
 import { getJob, updateJobStatus } from './db';
 
 export class UnknownJobError extends Error {
@@ -15,23 +15,23 @@ export class NoBatchError extends Error {
   }
 }
 
-export function rollbackJob(db: Db, jobUuid: string): { deletedDraws: number } {
-  const job = getJob(db, jobUuid);
+export async function rollbackJob(db: Db, jobUuid: string): Promise<{ deletedDraws: number }> {
+  const job = await getJob(db, jobUuid);
   if (!job) throw new UnknownJobError(jobUuid);
   if (!job.batchId) throw new NoBatchError(jobUuid);
 
   let deletedDraws = 0;
-  const tx = db.transaction(() => {
-    const info = db.prepare(`
-      DELETE FROM draws WHERE game_code = ? AND batch_id = ?
-    `).run(job.gameCode, job.batchId);
-    deletedDraws = Number(info.changes);
-    updateJobStatus(db, jobUuid, {
+  await tx(async (conn) => {
+    const [info] = await conn.query(
+      `DELETE FROM draws WHERE game_code = ? AND batch_id = ?`,
+      [job.gameCode, job.batchId],
+    );
+    deletedDraws = Number((info as { affectedRows: number }).affectedRows);
+    await updateJobStatus(pool, jobUuid, {
       status: 'rolled_back',
       finishedAt: new Date().toISOString(),
     });
   });
-  tx();
 
   const rawDir = join('data', 'raw', job.gameCode, job.batchId);
   if (existsSync(rawDir)) {

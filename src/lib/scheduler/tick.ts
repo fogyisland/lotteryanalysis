@@ -39,7 +39,11 @@ export async function tick(db: Db, now: Date): Promise<TickResult> {
   // 不走 getScheduleTime()，因为它会在解析失败时回退到默认值，会让 watchdog
   // 测试（不写 schedule）也误触发 dispatch 并真实 spawn 8 个 job。
   let fireAt: Date | null = null;
-  const schedRow = db.prepare(`SELECT value FROM settings WHERE key='schedule'`).get() as { value: string } | undefined;
+  const [schedRows] = await db.query(
+    `SELECT value FROM settings WHERE \`key\` = 'schedule'`,
+    [],
+  );
+  const schedRow = (schedRows as Array<{ value: string }>)[0];
   if (schedRow) {
     try {
       const cfg = JSON.parse(schedRow.value) as { fireAt: string };
@@ -50,11 +54,11 @@ export async function tick(db: Db, now: Date): Promise<TickResult> {
   }
   if (fireAt && now >= fireAt) {
     const todayKey = ymd(now);
-    const last = getLastTriggeredDate(db);
+    const last = await getLastTriggeredDate(db);
     if (last !== todayKey) {
       try {
         await runScheduledCollect(db, { triggerUserId: null });
-        markTriggeredToday(db);
+        await markTriggeredToday(db);
         result.scheduleTriggered = true;
       } catch (e) {
         await fireWebhook(db, {
@@ -68,10 +72,10 @@ export async function tick(db: Db, now: Date): Promise<TickResult> {
   }
 
   // watchdog
-  for (const job of listRunningJobs(db)) {
+  for (const job of await listRunningJobs(db)) {
     // pid=null 直接视为死（fail-fast），不依赖 pidAlive 的实现细节
     if (job.pid === null || !pidAlive(job.pid)) {
-      updateJobStatus(db, job.jobUuid, {
+      await updateJobStatus(db, job.jobUuid, {
         status: 'failed',
         error: 'watchdog: pid dead',
         finishedAt: now.toISOString(),
@@ -91,13 +95,8 @@ export async function tick(db: Db, now: Date): Promise<TickResult> {
 
 export async function runTickSafely(): Promise<TickResult | undefined> {
   try {
-    const { openDb, DEFAULT_DB_PATH } = await import('../db/client');
-    const db = openDb(process.env.LOTTERY_DB ?? DEFAULT_DB_PATH);
-    try {
-      return await tick(db, new Date());
-    } finally {
-      db.close();
-    }
+    const { pool } = await import('../db/client');
+    return await tick(pool, new Date());
   } catch (e) {
     console.error('[scheduler] tick failed:', e);
     return undefined;

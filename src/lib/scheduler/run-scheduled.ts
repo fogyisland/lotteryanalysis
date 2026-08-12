@@ -19,7 +19,7 @@ export async function runScheduledCollect(
     if (seen.has(source.code)) continue;
     seen.add(source.code);
     try {
-      const { jobUuid } = spawnCollect(db, {
+      const { jobUuid } = await spawnCollect(db, {
         gameCode: source.code,
         scope: 'all',
         triggerUserId,

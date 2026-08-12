@@ -88,26 +88,27 @@ const COLUMN_MAP: Record<keyof JobStatusUpdate, string> = {
   error: 'error',
 };
 
-export function insertJob(db: Db, job: JobInsert): Job {
-  db.prepare(`
-    INSERT INTO jobs (
-      job_uuid, game_code, scope, batch_id, status,
-      trigger_user_id, finished_at, pid, log_path,
-      exit_code, error, options
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(
-    job.jobUuid, job.gameCode, job.scope, job.batchId, job.status,
-    job.triggerUserId, job.finishedAt, job.pid, job.logPath,
-    job.exitCode, job.error, JSON.stringify(job.options ?? {}),
+export async function insertJob(db: Db, job: JobInsert): Promise<Job> {
+  await db.query(
+    `INSERT INTO jobs (
+       job_uuid, game_code, scope, batch_id, status,
+       trigger_user_id, finished_at, pid, log_path,
+       exit_code, error, options
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      job.jobUuid, job.gameCode, job.scope, job.batchId, job.status,
+      job.triggerUserId, job.finishedAt, job.pid, job.logPath,
+      job.exitCode, job.error, JSON.stringify(job.options ?? {}),
+    ],
   );
-  const fetched = getJob(db, job.jobUuid);
+  const fetched = await getJob(db, job.jobUuid);
   if (!fetched) throw new Error('insertJob succeeded but getJob returned null');
   return fetched;
 }
 
-export function updateJobStatus(
+export async function updateJobStatus(
   db: Db, jobUuid: string, fields: JobStatusUpdate,
-): void {
+): Promise<void> {
   const sets: string[] = [];
   const args: (string | number | null)[] = [];
   for (const [k, v] of Object.entries(fields)) {
@@ -117,40 +118,50 @@ export function updateJobStatus(
   }
   if (sets.length === 0) return;
   args.push(jobUuid);
-  db.prepare(`UPDATE jobs SET ${sets.join(', ')} WHERE job_uuid = ?`).run(...args);
+  await db.query(`UPDATE jobs SET ${sets.join(', ')} WHERE job_uuid = ?`, args);
 }
 
-export function getJob(db: Db, jobUuid: string): Job | null {
-  const row = db.prepare(`SELECT * FROM jobs WHERE job_uuid = ?`).get(jobUuid) as JobRow | undefined;
+export async function getJob(db: Db, jobUuid: string): Promise<Job | null> {
+  const [rows] = await db.query(
+    `SELECT * FROM jobs WHERE job_uuid = ?`,
+    [jobUuid],
+  );
+  const row = (rows as JobRow[])[0];
   return row ? rowToJob(row) : null;
 }
 
-export function findRunningJobForGame(db: Db, gameCode: string): Job | null {
-  const row = db.prepare(`
-    SELECT * FROM jobs WHERE game_code = ? AND status = 'running' LIMIT 1
-  `).get(gameCode) as JobRow | undefined;
+export async function findRunningJobForGame(db: Db, gameCode: string): Promise<Job | null> {
+  const [rows] = await db.query(
+    `SELECT * FROM jobs WHERE game_code = ? AND status = 'running' LIMIT 1`,
+    [gameCode],
+  );
+  const row = (rows as JobRow[])[0];
   return row ? rowToJob(row) : null;
 }
 
-export function listRecentJobs(db: Db, limit = 20): Job[] {
-  const rows = db.prepare(`
-    SELECT * FROM jobs ORDER BY started_at DESC LIMIT ?
-  `).all(limit) as JobRow[];
-  return rows.map(rowToJob);
+export async function listRecentJobs(db: Db, limit = 20): Promise<Job[]> {
+  const [rows] = await db.query(
+    `SELECT * FROM jobs ORDER BY started_at DESC LIMIT ?`,
+    [limit],
+  );
+  return (rows as JobRow[]).map(rowToJob);
 }
 
-export function getJobDrawCount(db: Db, batchId: string, gameCode: string): number {
-  const row = db.prepare(`
-    SELECT count(*) AS c FROM draws WHERE game_code = ? AND batch_id = ?
-  `).get(gameCode, batchId) as { c: number };
-  return row.c;
+export async function getJobDrawCount(db: Db, batchId: string, gameCode: string): Promise<number> {
+  const [rows] = await db.query(
+    `SELECT count(*) AS c FROM draws WHERE game_code = ? AND batch_id = ?`,
+    [gameCode, batchId],
+  );
+  const row = (rows as Array<{ c: number }>)[0];
+  return row?.c ?? 0;
 }
 
-export function listRunningJobs(db: Db): Job[] {
-  const rows = db.prepare(`
-    SELECT * FROM jobs WHERE status = 'running' ORDER BY started_at ASC
-  `).all() as JobRow[];
-  return rows.map(rowToJob);
+export async function listRunningJobs(db: Db): Promise<Job[]> {
+  const [rows] = await db.query(
+    `SELECT * FROM jobs WHERE status = 'running' ORDER BY started_at ASC`,
+    [],
+  );
+  return (rows as JobRow[]).map(rowToJob);
 }
 
 export { randomUUID };
