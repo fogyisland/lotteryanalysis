@@ -146,4 +146,11 @@ export function getJobDrawCount(db: Db, batchId: string, gameCode: string): numb
   return row.c;
 }
 
+export function listRunningJobs(db: Db): Job[] {
+  const rows = db.prepare(`
+    SELECT * FROM jobs WHERE status = 'running' ORDER BY started_at ASC
+  `).all() as JobRow[];
+  return rows.map(rowToJob);
+}
+
 export { randomUUID };
