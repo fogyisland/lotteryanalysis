@@ -180,3 +180,31 @@ table.draws tr:last-child td { border-bottom: none; }
 .btn[disabled] { background: #aaa; cursor: not-allowed; }
 
 form.inline { display: inline; }
+
+.btn-collect {
+  font-size: 12px;
+  padding: 4px 10px;
+}
+
+.btn-danger { background: crimson; color: #fff; }
+.btn-danger:hover { background: #a0001f; }
+
+.job-status {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 500;
+}
+.job-status.pending,
+.job-status.running   { background: rgba(255,193,7,0.15); color: #b8860b; }
+.job-status.done      { background: rgba(40,167,69,0.15); color: #1e7d34; }
+.job-status.failed    { background: rgba(220,53,69,0.15); color: #b02a37; }
+.job-status.cancelled { background: rgba(108,117,125,0.15); color: #495057; }
+.job-status.rolled-back { background: rgba(13,202,240,0.15); color: #055160; }
+
+.recent-jobs h3 {
+  font-size: 14px;
+  margin: 0 0 8px;
+  color: var(--muted);
+}

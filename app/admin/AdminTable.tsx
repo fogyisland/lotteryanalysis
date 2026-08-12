@@ -4,6 +4,7 @@ import type { GameAdminRow } from '../lib/admin-queries';
 import { listArchives } from '../lib/archive';
 import { recentFetchTimes } from '../lib/db';
 import { ArchiveList } from './ArchiveList';
+import { CollectRowButton } from './CollectRowButton';
 import { FetchHistory } from './FetchHistory';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -47,6 +48,7 @@ export function AdminTable({ rows }: { rows: GameAdminRow[] }) {
           <th style={{ width: 110 }}>首次开奖</th>
           <th style={{ width: 140 }}>最近采集</th>
           <th style={{ width: 90 }}>状态</th>
+          <th style={{ width: 80 }}>操作</th>
         </tr>
       </thead>
       <tbody>
@@ -66,9 +68,10 @@ export function AdminTable({ rows }: { rows: GameAdminRow[] }) {
                 <td>{fmtDate(r.first_issue_date)}</td>
                 <td>{fmtFetchedAt(r.last_fetched_at)}</td>
                 <td><span className={badge.className}>{badge.label}</span></td>
+                <td><CollectRowButton gameCode={r.code} /></td>
               </tr>
               <tr>
-                <td colSpan={6} style={{ background: 'var(--bg)', padding: '12px 16px' }}>
+                <td colSpan={7} style={{ background: 'var(--bg)', padding: '12px 16px' }}>
                   <details>
                     <summary style={{ cursor: 'pointer', fontSize: 13 }}>
                       查看存档与采集记录
