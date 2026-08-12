@@ -86,6 +86,29 @@ sudo certbot --nginx -d your.domain.example.com
 sudo systemctl reload nginx
 ```
 
+#### SSE / 实时日志
+
+`/admin/logs/<jobUuid>/stream` 是 Server-Sent Events 流，Next.js 路由会下发
+`X-Accel-Buffering: no` 响应头告诉 nginx 不要缓冲。但 nginx 默认仍会
+buffer 反向代理响应（`proxy_buffering on`）。必须在反代 location 里显式
+关掉缓冲，否则日志会卡顿、聚成大块到客户端。
+
+在 nginx 配置中给 `/admin/logs/` 单独加一个 `location`（放在通用 `/`
+之前）：
+
+```nginx
+location /admin/logs/ {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_buffering off;
+    proxy_cache off;
+    proxy_set_header Connection '';
+    proxy_http_version 1.1;
+}
+```
+
+如果用 systemd 单元跑在非 3000 端口（例如 6660），把 `proxy_pass` 改成实际端口，
+或直接引用 `upstream lottery_app`（与通用 `/` 同名）。
+
 ## 首次访问
 
 浏览器打开 `https://your.domain.example.com/admin`：

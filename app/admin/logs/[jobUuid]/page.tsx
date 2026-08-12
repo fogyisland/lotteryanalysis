@@ -40,7 +40,7 @@ export default async function LogPage({
   }
 
   return (
-    <main className="admin-main">
+    <section className="admin-main">
       <header className="log-header">
         <a href="/admin" className="btn btn-collect">← 返回 Dashboard</a>
         <h1>Job 日志</h1>
@@ -58,6 +58,6 @@ export default async function LogPage({
         initialOffset={initialOffset}
         fileExists={fileExists}
       />
-    </main>
+    </section>
   );
 }

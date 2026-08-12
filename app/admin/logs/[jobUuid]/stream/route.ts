@@ -6,6 +6,15 @@ import { readLogFrom, tailLog } from '../../../../../src/lib/jobs/log-stream';
 
 const TERMINAL = new Set(['done', 'failed', 'cancelled', 'rolled_back']);
 
+/**
+ * Per SSE wire spec, a `data:` field ends at the first LF; subsequent lines without
+ * `data:` prefix become event-level fields and desync the stream. Each `\n` in
+ * arbitrary text must start a fresh `data:` line so EventSource reassembles correctly.
+ */
+function sseDataField(text: string): string {
+  return text.replace(/\n/g, '\ndata: ');
+}
+
 export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ jobUuid: string }> },
@@ -47,7 +56,7 @@ export async function GET(
       try {
         const initial = await readLogFrom(job.logPath, from);
         if (initial.content) {
-          safeEnqueue(encoder.encode(`event: data\ndata: ${initial.content}\n\n`));
+          safeEnqueue(encoder.encode(`event: data\ndata: ${sseDataField(initial.content)}\n\n`));
         }
 
         if (TERMINAL.has(job.status)) {
@@ -62,7 +71,7 @@ export async function GET(
           path: job.logPath,
           fromOffset: currentOffset,
           pollIntervalMs: 250,
-          onChunk: (text) => safeEnqueue(encoder.encode(`event: data\ndata: ${text}\n\n`)),
+          onChunk: (text) => safeEnqueue(encoder.encode(`event: data\ndata: ${sseDataField(text)}\n\n`)),
           onHeartbeat: () => safeEnqueue(encoder.encode(`:heartbeat\n\n`)),
           shouldStop: () => closed,
         });
