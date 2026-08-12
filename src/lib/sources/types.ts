@@ -43,6 +43,8 @@ export interface FetchOptions {
   /** 从 data/raw 存档重建，不发起网络请求 */
   replay?: boolean;
   delayMs?: number;
+  /** 来自 server action 的 --batch-id；registry 据此把 raw 写入 {game}/{batchId}/ */
+  batchId?: string;
 }
 
 export interface LotterySource extends GameMeta {

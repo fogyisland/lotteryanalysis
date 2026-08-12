@@ -28,7 +28,7 @@ function cwlSource(code: string, name: string, apiName: string): LotterySource {
         let json: unknown | null;
 
         if (opts.replay) {
-          json = loadRaw(code, page);
+          json = loadRaw(code, page, { batchId: opts.batchId });
           if (json === null) return;
         } else {
           const url =
@@ -40,8 +40,8 @@ function cwlSource(code: string, name: string, apiName: string): LotterySource {
         const result = (json as { result?: CwlRecord[] })?.result ?? [];
         if (result.length === 0) return;
 
-        if (!opts.replay) saveRaw(code, page, json);
-        const ref = rawRef(code, page);
+        if (!opts.replay) saveRaw(code, page, json, { batchId: opts.batchId });
+        const ref = rawRef(code, page, { batchId: opts.batchId });
 
         for (const rec of result) yield parseCwlRecord(code, rec, ref);
 
@@ -69,7 +69,7 @@ function zhcwSource(code: string, name: string, lotteryId: number): LotterySourc
         let json: unknown | null;
 
         if (opts.replay) {
-          json = loadRaw(code, page);
+          json = loadRaw(code, page, { batchId: opts.batchId });
           if (json === null) return;
         } else {
           const url =
@@ -83,8 +83,8 @@ function zhcwSource(code: string, name: string, lotteryId: number): LotterySourc
         if (data.length === 0) return;
         if (isZhcwLastPage({ requestedPage: page, response: json as { pageNum?: string | number } })) return;
 
-        if (!opts.replay) saveRaw(code, page, json);
-        const ref = rawRef(code, page);
+        if (!opts.replay) saveRaw(code, page, json, { batchId: opts.batchId });
+        const ref = rawRef(code, page, { batchId: opts.batchId });
 
         for (const rec of data) yield parseZhcwRecord(code, rec, ref);
 
@@ -109,7 +109,7 @@ function sportterySource(
         let json: unknown | null;
 
         if (opts.replay) {
-          json = loadRaw(code, page);
+          json = loadRaw(code, page, { batchId: opts.batchId });
           if (json === null) return;
         } else {
           const url =
@@ -121,8 +121,8 @@ function sportterySource(
         const list = (json as { value?: { list?: SportteryRecord[] } })?.value?.list ?? [];
         if (list.length === 0) return;
 
-        if (!opts.replay) saveRaw(code, page, json);
-        const ref = rawRef(code, page);
+        if (!opts.replay) saveRaw(code, page, json, { batchId: opts.batchId });
+        const ref = rawRef(code, page, { batchId: opts.batchId });
 
         for (const rec of list) yield parseSportteryRecord(code, mainCount, rec, ref);
 
