@@ -142,6 +142,13 @@ sudo -u lottery cp -r .next/static .next/standalone/.next/
 sudo systemctl start lottery.service
 ```
 
+#### settings 修改生效时机
+
+- **调度时间** (`schedule.fireAt`)：下一次 60s tick 即生效，无需重启
+- **报警 webhook URL / enabled**：下一次 60s tick 或下一次报警触发即生效，无需重启
+- **轮询间隔** (`poll.logPollMs` / `poll.heartbeatMs`)：新打开的日志页 / 下一次 `tailLog` 实例生效
+- 升级 `instrumentation.ts` / `src/lib/scheduler/*` 代码后需要重启 systemd 服务
+
 ## 备份
 
 ```bash

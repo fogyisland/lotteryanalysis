@@ -1,0 +1,25 @@
+'use client';
+
+import { useTransition } from 'react';
+import { useRouter } from 'next/navigation';
+import { runNowAction } from './actions';
+
+export function RunNowButton() {
+  const [isPending, startTransition] = useTransition();
+  const router = useRouter();
+  return (
+    <button
+      type="button"
+      disabled={isPending}
+      onClick={() => {
+        startTransition(async () => {
+          const r = await runNowAction();
+          if (r.ok) router.refresh();
+          else alert(r.error + (r.existingJobUuid ? `（已有 job ${r.existingJobUuid}）` : ''));
+        });
+      }}
+    >
+      {isPending ? '启动中…' : '立即运行'}
+    </button>
+  );
+}

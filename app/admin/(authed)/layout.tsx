@@ -21,6 +21,10 @@ export default async function AdminLayout({ children }: { children: ReactNode })
           <button type="submit" className="btn" style={{ background: 'var(--muted)' }}>登出</button>
         </form>
       </div>
+      <nav style={{ display: 'flex', gap: 12, marginBottom: 16, fontSize: 14 }}>
+        <a href="/admin">采集控制</a>
+        <a href="/admin/settings">设置</a>
+      </nav>
       {children}
     </div>
   );
