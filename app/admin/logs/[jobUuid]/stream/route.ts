@@ -1,5 +1,5 @@
 import { NextRequest } from 'next/server';
-import { openDb, DEFAULT_DB_PATH } from '../../../../../src/lib/db/client';
+import { pool } from '../../../../../src/lib/db/client';
 import { getJob } from '../../../../../src/lib/jobs/db';
 import { getSession } from '../../../../../src/lib/auth/session';
 import { readLogFrom, tailLog } from '../../../../../src/lib/jobs/log-stream';
@@ -25,13 +25,7 @@ export async function GET(
   }
 
   const { jobUuid } = await params;
-  const db = openDb(process.env.LOTTERY_DB ?? DEFAULT_DB_PATH);
-  let job;
-  try {
-    job = getJob(db, jobUuid);
-  } finally {
-    db.close();
-  }
+  const job = await getJob(pool, jobUuid);
   if (!job) {
     return new Response('not_found', { status: 404 });
   }
@@ -77,14 +71,9 @@ export async function GET(
         });
 
         // tailLog 退出后再查一次 status，发 end event
-        const db2 = openDb(process.env.LOTTERY_DB ?? DEFAULT_DB_PATH);
         let finalStatus = job.status;
-        try {
-          const j = getJob(db2, jobUuid);
-          if (j) finalStatus = j.status;
-        } finally {
-          db2.close();
-        }
+        const j = await getJob(pool, jobUuid);
+        if (j) finalStatus = j.status;
         safeEnqueue(encoder.encode(`event: end\ndata: ${finalStatus}\n\n`));
         controller.close();
       } catch (err) {

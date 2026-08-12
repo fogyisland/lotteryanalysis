@@ -2,7 +2,7 @@
 
 import { redirect } from 'next/navigation';
 import { headers } from 'next/headers';
-import { openDb, DEFAULT_DB_PATH } from '../../../src/lib/db/client';
+import { pool } from '../../../src/lib/db/client';
 import { registerUser, signInUser } from '../../../src/lib/auth/users';
 import { createSession } from '../../../src/lib/auth/session';
 import { checkRate, recordFailure, resetRate } from '../../../src/lib/auth/rate-limit';
@@ -40,8 +40,7 @@ export async function registerAction(
   if (!checkRate(ip)) return { ok: false, error: 'too_many_attempts' };
 
   try {
-    const db = openDb(process.env.LOTTERY_DB ?? DEFAULT_DB_PATH);
-    const user = await registerUser(db, email, password);
+    const user = await registerUser(pool, email, password);
     await createSession({ userId: user.id, email: user.email });
     resetRate(ip);
   } catch (e) {
@@ -66,8 +65,7 @@ export async function signInAction(
   if (!checkRate(ip)) return { ok: false, error: 'too_many_attempts' };
 
   try {
-    const db = openDb(process.env.LOTTERY_DB ?? DEFAULT_DB_PATH);
-    const user = await signInUser(db, email, password);
+    const user = await signInUser(pool, email, password);
     await createSession({ userId: user.id, email: user.email });
     resetRate(ip);
   } catch (e) {

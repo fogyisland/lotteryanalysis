@@ -2,7 +2,7 @@
 
 import { revalidatePath } from 'next/cache';
 import { getSession } from '../../../../src/lib/auth/session';
-import { openDb, DEFAULT_DB_PATH } from '../../../../src/lib/db/client';
+import { pool } from '../../../../src/lib/db/client';
 import {
   getAlertsConfig, getScheduleTime, getPollIntervals,
   writeSetting,
@@ -40,14 +40,11 @@ export async function saveSettingsAction(formData: FormData): Promise<SaveResult
   }
 
   try {
-    const db = openDb(process.env.LOTTERY_DB ?? DEFAULT_DB_PATH);
-    try {
-      writeSetting(db, 'schedule', { fireAt });
-      writeSetting(db, 'alerts', { enabled, webhookUrl });
-      writeSetting(db, 'poll', { logPollMs, heartbeatMs });
-    } finally {
-      db.close();
-    }
+    await Promise.all([
+      writeSetting(pool, 'schedule', { fireAt }),
+      writeSetting(pool, 'alerts', { enabled, webhookUrl }),
+      writeSetting(pool, 'poll', { logPollMs, heartbeatMs }),
+    ]);
     revalidatePath('/admin/settings');
     return { ok: true };
   } catch (e) {
@@ -61,13 +58,8 @@ export async function runNowAction(): Promise<RunNowResult> {
   if (!session) return { ok: false, error: 'no_session' };
 
   try {
-    const db = openDb(process.env.LOTTERY_DB ?? DEFAULT_DB_PATH);
-    try {
-      const r = await runScheduledCollect(db, { triggerUserId: session.userId });
-      return { ok: true, jobUuids: r.jobUuids };
-    } finally {
-      db.close();
-    }
+    const r = await runScheduledCollect(pool, { triggerUserId: session.userId });
+    return { ok: true, jobUuids: r.jobUuids };
   } catch (e) {
     if (e instanceof JobRunningError) {
       return { ok: false, error: 'job_running', existingJobUuid: e.existingJobUuid };
@@ -82,20 +74,15 @@ export async function sendTestAlertAction(): Promise<TestAlertResult> {
   if (!session) return { ok: false, error: 'no_session' };
 
   try {
-    const db = openDb(process.env.LOTTERY_DB ?? DEFAULT_DB_PATH);
-    try {
-      const cfg = getAlertsConfig(db);
-      if (!cfg.webhookUrl) return { ok: false, error: 'no_webhook_url' };
-      await fireWebhook(db, {
-        source: 'lottery',
-        event: 'test',
-        ts: new Date().toISOString(),
-        data: { message: '这是一条测试报警消息', email: session.email },
-      });
-      return { ok: true };
-    } finally {
-      db.close();
-    }
+    const cfg = await getAlertsConfig(pool);
+    if (!cfg.webhookUrl) return { ok: false, error: 'no_webhook_url' };
+    await fireWebhook(pool, {
+      source: 'lottery',
+      event: 'test',
+      ts: new Date().toISOString(),
+      data: { message: '这是一条测试报警消息', email: session.email },
+    });
+    return { ok: true };
   } catch (e) {
     console.error('[settings] testAlert failed:', e);
     return { ok: false, error: 'unknown' };
