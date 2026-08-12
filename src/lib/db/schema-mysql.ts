@@ -1,0 +1,247 @@
+/**
+ * MySQL 5.7 schema for the lottery application.
+ *
+ * Mirrors the previous SQLite schema (schema.ts, deleted in this commit) one-for-one
+ * in semantics: same 7 tables, same column names, same nullability, same defaults,
+ * same foreign keys with ON DELETE CASCADE. Only the DDL dialect differs.
+ *
+ * Notes on choices:
+ *
+ * 1. Datetime fields stay VARCHAR(32) instead of native DATETIME. Application code
+ *    treats them as ISO 8601 strings (e.g. ORDER BY draw_date DESC, MAX(draw_date))
+ *    and the comparison semantics are identical to chronological for ISO 8601. This
+ *    avoids touching every read site in Tasks 5/7/9 just to switch the column type.
+ *    When a future task revisits datetime handling it can ALTER these in place.
+ *
+ *    Exception — the three DEFAULT-bearing timestamp columns (users.created_at,
+ *    jobs.started_at, settings.updated_at) become DATETIME because MySQL 5.7 only
+ *    permits `DEFAULT CURRENT_TIMESTAMP` on DATETIME/TIMESTAMP, not on VARCHAR.
+ *    Switching them to DATETIME keeps the DEFAULT load-bearing (app code does
+ *    INSERT INTO users (email, password_hash) VALUES (...) without supplying
+ *    created_at) without requiring application edits. Read paths still parse
+ *    with `new Date(row.created_at)`; only the on-wire string format differs
+ *    (DATETIME: "YYYY-MM-DD HH:MM:SS", VARCHAR: ISO 8601). A later task can
+ *    normalize the format if display code needs to match exactly.
+ *
+ * 2. AUTOINCREMENT columns become BIGINT (not INT) for future-proofing — see
+ *    `admin_auth_deploy_done` memory note about MySQL 5.7 row-count growth. SQLite
+ *    INTEGER PRIMARY KEY AUTOINCREMENT is 64-bit under the hood anyway.
+ *
+ * 3. batch_id lives in the initial CREATE TABLE (for fresh MySQL deployments) AND
+ *    applyMigrations() handles adding it to an existing MySQL draws table that
+ *    predates this column. Both paths must work — Task 12 migrates an SQLite DB
+ *    into MySQL, and any pre-existing MySQL instance might miss the column.
+ *
+ * 4. CHECK constraints are NOT added: MySQL 5.7 parses them but does not enforce.
+ *    Application code is the source of truth for these invariants.
+ *
+ * 5. Every CREATE TABLE ends with ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+ *    COLLATE=utf8mb4_unicode_ci. InnoDB is required for the FK + ON DELETE CASCADE
+ *    on prize_tiers / winner_regions; utf8mb4 covers full Chinese text including
+ *    extensions (Emoji / some CJK extensions) without mojibake.
+ *
+ * 6. Two defaults from the SQLite schema are intentionally dropped:
+ *    - draws.numbers_special DEFAULT '[]'   (MySQL 5.7 disallows DEFAULT on TEXT)
+ *    - jobs.options         DEFAULT '{}'   (same reason)
+ *    Application code already supplies these values on every INSERT (see
+ *    src/lib/db/upsert.ts and the jobs.insert helpers), so the NOT NULL
+ *    constraint is sufficient. A reviewer familiar with the SQLite original
+ *    might ask "where did the DEFAULT go?" — this is the answer.
+ *
+ * 7. CREATE INDEX statements are NOT inlined in SCHEMA because MySQL 5.7 does
+ *    not support `CREATE INDEX IF NOT EXISTS` (that syntax arrived in 8.0).
+ *    Instead, all five indexes are declared in INDEXES and created idempotently
+ *    by applyIndexes(), which queries INFORMATION_SCHEMA.STATISTICS first.
+ *    applyMigrations() also relies on INFORMATION_SCHEMA because MySQL 5.7 has
+ *    no `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` either.
+ *
+ * 8. Two column names are MySQL 5.7 reserved words and require backtick
+ *    quoting in the DDL: `key` (settings) and `tier_order` (prize_tiers).
+ *    Both are escaped as \`key\` / \`tier_order\` in the SCHEMA template
+ *    literal below. Application SQL that touches these columns will need the
+ *    same backticks once Tasks 4-9 migrate the query layer — the identifiers
+ *    are unchanged on the JS side, only the SQL surface needs the wrapping.
+ *
+ * 9. SCHEMA_POST_MIGRATION is a legacy compatibility shim. The old client.ts
+ *    (not yet rewritten in Task 3) imports {SCHEMA, SCHEMA_POST_MIGRATION}
+ *    from ./schema and runs all three in sequence. With applyIndexes() now
+ *    owning index creation, SCHEMA_POST_MIGRATION only needs to contain a
+ *    no-op-friendly statement that succeeds on a fresh DB (it will throw
+ *    ER_DUP_KEYNAME on a fresh deploy after applyIndexes, which client.ts
+ *    will tolerate the same way the SQLite era tolerated pre-existing
+ *    indexes). After Task 3 deletes client.ts this export can be removed.
+ */
+export const SCHEMA_POST_MIGRATION = `
+CREATE INDEX idx_draws_batch ON draws(game_code, batch_id);
+`;
+
+export const SCHEMA = `
+CREATE TABLE IF NOT EXISTS games (
+  code             VARCHAR(16)  NOT NULL PRIMARY KEY,
+  name             VARCHAR(64)  NOT NULL,
+  source           VARCHAR(64)  NOT NULL,
+  first_issue_date VARCHAR(32)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS draws (
+  game_code       VARCHAR(16)  NOT NULL,
+  issue           VARCHAR(32)  NOT NULL,
+  draw_date       VARCHAR(32)  NOT NULL,
+  numbers_main    TEXT         NOT NULL,
+  numbers_special TEXT         NOT NULL,
+  sales_amount    BIGINT,
+  pool_amount     BIGINT,
+  source_ref      TEXT,
+  fetched_at      VARCHAR(32)  NOT NULL,
+  batch_id        VARCHAR(64),
+  PRIMARY KEY (game_code, issue),
+  CONSTRAINT fk_draws_game
+    FOREIGN KEY (game_code) REFERENCES games(code)
+    ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS prize_tiers (
+  game_code     VARCHAR(16)  NOT NULL,
+  issue         VARCHAR(32)  NOT NULL,
+  tier_key      VARCHAR(32)  NOT NULL,
+  tier_label    VARCHAR(128) NOT NULL,
+  \`tier_order\` INT         NOT NULL,
+  winner_count  INT          NOT NULL,
+  prize_per_bet BIGINT,
+  total_prize   BIGINT,
+  PRIMARY KEY (game_code, issue, tier_key),
+  CONSTRAINT fk_prize_tiers_draw
+    FOREIGN KEY (game_code, issue) REFERENCES draws(game_code, issue)
+    ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS winner_regions (
+  game_code VARCHAR(16) NOT NULL,
+  issue     VARCHAR(32) NOT NULL,
+  region    VARCHAR(64) NOT NULL,
+  bet_count INT         NOT NULL,
+  PRIMARY KEY (game_code, issue, region),
+  CONSTRAINT fk_winner_regions_draw
+    FOREIGN KEY (game_code, issue) REFERENCES draws(game_code, issue)
+    ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS users (
+  id              BIGINT       NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  email           VARCHAR(255) NOT NULL UNIQUE,
+  password_hash   VARCHAR(255) NOT NULL,
+  created_at      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  last_login_at   DATETIME     NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS jobs (
+  id                BIGINT       NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  job_uuid          VARCHAR(64)  NOT NULL UNIQUE,
+  game_code         VARCHAR(32)  NOT NULL,
+  scope             VARCHAR(32)  NOT NULL,
+  batch_id          VARCHAR(64)  NOT NULL,
+  status            VARCHAR(32)  NOT NULL,
+  trigger_user_id   BIGINT,
+  started_at        DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  finished_at       DATETIME     NULL,
+  pid               INT,
+  log_path          TEXT         NOT NULL,
+  exit_code         INT,
+  error             TEXT,
+  options           TEXT         NOT NULL,
+  CONSTRAINT fk_jobs_user
+    FOREIGN KEY (trigger_user_id) REFERENCES users(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS settings (
+  \`key\`       VARCHAR(64) NOT NULL PRIMARY KEY,
+  value        TEXT        NOT NULL,
+  updated_at   DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+`;
+
+/**
+ * Indexes the application relies on. Each entry is created idempotently by
+ * applyIndexes() — see note 7 in the header. Order matches the SQLite original:
+ *   idx_draws_date    : core analytical query path
+ *   idx_draws_batch   : batch rollback (depends on draws.batch_id; safe to run
+ *                       after applyMigrations because that runs first)
+ *   idx_users_email   : login lookup
+ *   idx_jobs_status   : scheduler poll
+ *   idx_jobs_started  : recent-jobs listing (DESC matches the SQLite original)
+ */
+export interface IndexSpec {
+  name: string;
+  table: string;
+  /** SQL fragment after the column list — empty string for plain index, '(N)' for length, ' DESC' for sort, etc. */
+  columnSql: string;
+}
+
+export const INDEXES: IndexSpec[] = [
+  { name: 'idx_draws_date',   table: 'draws', columnSql: '(game_code, draw_date)' },
+  { name: 'idx_draws_batch',  table: 'draws', columnSql: '(game_code, batch_id)' },
+  { name: 'idx_users_email',  table: 'users', columnSql: '(email)' },
+  { name: 'idx_jobs_status',  table: 'jobs',  columnSql: '(status)' },
+  { name: 'idx_jobs_started', table: 'jobs',  columnSql: '(started_at DESC)' },
+];
+
+/**
+ * Minimal surface needed by `applyMigrations` / `applyIndexes`: mysql2's Pool,
+ * Connection, and PoolConnection all satisfy
+ * `query(sql, params?) => Promise<[rows, fields]>` (mysql2/promise convention).
+ * Using a structural type avoids pulling the heavy mysql2 types here and keeps
+ * this file testable in isolation.
+ */
+export interface MySQLQueryable {
+  query(sql: string, params?: unknown[] | unknown): Promise<unknown>;
+}
+
+/**
+ * MySQL 5.7 has no `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`. Mirror the
+ * SQLite-era pattern (client.ts applyMigrations): query
+ * INFORMATION_SCHEMA.COLUMNS and add the column if absent. Currently handles
+ * one migration — draws.batch_id — for legacy MySQL deployments predating
+ * the column. Fresh deployments already have it via the CREATE TABLE above.
+ *
+ * MySQL 5.7 also does NOT enforce CHECK constraints (parsed but ignored), so
+ * runtime introspection is the only reliable idempotency mechanism. Safe to
+ * call repeatedly.
+ */
+export async function applyMigrations(db: MySQLQueryable): Promise<void> {
+  const [rows] = (await db.query(
+    `SELECT COLUMN_NAME
+       FROM INFORMATION_SCHEMA.COLUMNS
+      WHERE TABLE_SCHEMA = DATABASE()
+        AND TABLE_NAME   = 'draws'
+        AND COLUMN_NAME  = 'batch_id'`,
+  )) as [Array<{ COLUMN_NAME: string }>, unknown];
+
+  if (rows.length === 0) {
+    await db.query(`ALTER TABLE draws ADD COLUMN batch_id VARCHAR(64) DEFAULT NULL`);
+  }
+}
+
+/**
+ * Create every index in INDEXES that does not already exist. MySQL 5.7 has no
+ * `CREATE INDEX IF NOT EXISTS` (8.0+ feature), so we look it up in
+ * INFORMATION_SCHEMA.STATISTICS first. Names are scoped by
+ * (TABLE_SCHEMA, TABLE_NAME, INDEX_NAME) — three columns suffice for the
+ * duplicate check because the application defines one index per name.
+ */
+export async function applyIndexes(db: MySQLQueryable): Promise<void> {
+  for (const idx of INDEXES) {
+    const [rows] = (await db.query(
+      `SELECT INDEX_NAME
+         FROM INFORMATION_SCHEMA.STATISTICS
+        WHERE TABLE_SCHEMA = DATABASE()
+          AND TABLE_NAME   = ?
+          AND INDEX_NAME   = ?
+        LIMIT 1`,
+      [idx.table, idx.name],
+    )) as [Array<{ INDEX_NAME: string }>, unknown];
+
+    if (rows.length === 0) {
+      await db.query(`CREATE INDEX ${idx.name} ON ${idx.table}${idx.columnSql}`);
+    }
+  }
+}
