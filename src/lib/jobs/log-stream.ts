@@ -1,10 +1,9 @@
 import { open, stat } from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
+import { openDb, DEFAULT_DB_PATH } from '../db/client';
+import { getPollIntervals, type PollConfig } from '../settings';
 
 const RAW_ROOT = resolve(process.cwd(), 'data/raw') + sep;
-
-export const DEFAULT_POLL_INTERVAL_MS = 250;
-export const DEFAULT_HEARTBEAT_INTERVAL_MS = 15_000;
 
 export function assertLogPathSafe(path: string): void {
   const abs = resolve(process.cwd(), path);
@@ -54,8 +53,24 @@ export interface TailOptions {
 
 export async function tailLog(opts: TailOptions): Promise<void> {
   assertLogPathSafe(opts.path);
-  const pollIntervalMs = opts.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
-  const heartbeatIntervalMs = opts.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS;
+  // 只在真的需要默认值时才开 DB —— openDb 是同步的（mkdir + schema + pragma），
+  // 对已显式指定间隔的调用方来说是纯开销，还会顺手在 cwd 下建出 data/ 目录。
+  // 心跳间隔只有在传了 onHeartbeat 时才有意义。
+  const needsDefaults =
+    opts.pollIntervalMs === undefined ||
+    (opts.onHeartbeat !== undefined && opts.heartbeatIntervalMs === undefined);
+  let intervals: PollConfig = { logPollMs: 0, heartbeatMs: 0 };
+  if (needsDefaults) {
+    // 读完立刻关连接 —— tailLog 可能跑很久（SSE 长连接），不能一直占着 sqlite 句柄。
+    const settingsDb = openDb(process.env.LOTTERY_DB ?? DEFAULT_DB_PATH);
+    try {
+      intervals = getPollIntervals(settingsDb);
+    } finally {
+      settingsDb.close();
+    }
+  }
+  const pollIntervalMs = opts.pollIntervalMs ?? intervals.logPollMs;
+  const heartbeatIntervalMs = opts.heartbeatIntervalMs ?? intervals.heartbeatMs;
   let offset = opts.fromOffset;
   let lastHeartbeat = Date.now();
 

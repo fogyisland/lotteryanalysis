@@ -194,15 +194,3 @@ describe('tailLog', () => {
     ).rejects.toBe(eacces);
   });
 });
-
-describe('默认常量', () => {
-  it('DEFAULT_POLL_INTERVAL_MS 是 250', async () => {
-    const { DEFAULT_POLL_INTERVAL_MS } = await import('../../src/lib/jobs/log-stream');
-    expect(DEFAULT_POLL_INTERVAL_MS).toBe(250);
-  });
-
-  it('DEFAULT_HEARTBEAT_INTERVAL_MS 是 15000', async () => {
-    const { DEFAULT_HEARTBEAT_INTERVAL_MS } = await import('../../src/lib/jobs/log-stream');
-    expect(DEFAULT_HEARTBEAT_INTERVAL_MS).toBe(15_000);
-  });
-});
