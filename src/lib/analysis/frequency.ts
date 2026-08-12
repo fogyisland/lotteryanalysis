@@ -17,17 +17,19 @@ export interface NumberFrequency {
  *   - last_seen 取最新 draw_date（draws 按 draw_date DESC 查入，首次写入即最新）
  *   - 输出按号码数字升序
  */
-export function mainNumberFrequency(db: Db, code: string, mainMax: number): NumberFrequency[] {
-  const rows = db.prepare(`
-    SELECT numbers_main, draw_date FROM draws WHERE game_code = ? ORDER BY draw_date DESC
-  `).all(code) as { numbers_main: string; draw_date: string }[];
+export async function mainNumberFrequency(db: Db, code: string, mainMax: number): Promise<NumberFrequency[]> {
+  const [rows] = await db.query(
+    `SELECT numbers_main, draw_date FROM draws WHERE game_code = ? ORDER BY draw_date DESC`,
+    [code],
+  );
+  const rowArr = rows as Array<{ numbers_main: string; draw_date: string }>;
 
   const counts = new Map<string, { count: number; last_seen: string | null }>();
   for (let n = 1; n <= mainMax; n++) {
     counts.set(String(n).padStart(2, '0'), { count: 0, last_seen: null });
   }
 
-  for (const r of rows) {
+  for (const r of rowArr) {
     const nums: string[] = JSON.parse(r.numbers_main);
     for (const num of nums) {
       const key = String(num).padStart(2, '0');

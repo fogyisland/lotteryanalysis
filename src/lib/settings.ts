@@ -13,11 +13,15 @@ const DEFAULTS = {
   last_triggered_date: null,
 } as const;
 
-export function readSetting<T>(
+export async function readSetting<T>(
   db: Db, key: SettingsKey, fallback: T, parse: (raw: string) => T,
-): T {
+): Promise<T> {
   try {
-    const row = db.prepare(`SELECT value FROM settings WHERE key=?`).get(key) as { value: string } | undefined;
+    const [rows] = await db.query(
+      `SELECT value FROM settings WHERE \`key\` = ?`,
+      [key],
+    );
+    const row = (rows as Array<{ value: string }>)[0];
     if (!row) return fallback;
     return parse(row.value);
   } catch {
@@ -25,14 +29,15 @@ export function readSetting<T>(
   }
 }
 
-export function writeSetting<T>(
+export async function writeSetting<T>(
   db: Db, key: SettingsKey, value: T,
   serialize: (v: T) => string = JSON.stringify,
-): void {
-  db.prepare(`
-    INSERT INTO settings(key, value) VALUES(?, ?)
-    ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=datetime('now')
-  `).run(key, serialize(value));
+): Promise<void> {
+  await db.query(
+    `INSERT INTO settings(\`key\`, value) VALUES(?, ?)
+     ON DUPLICATE KEY UPDATE value=VALUES(value), updated_at=NOW()`,
+    [key, serialize(value)],
+  );
 }
 
 function parseFireAt(raw: string): ScheduleConfig {
@@ -67,19 +72,19 @@ function ymd(d: Date): string {
   return `${y}-${m}-${day}`;
 }
 
-export function getScheduleTime(db: Db): ScheduleConfig {
+export async function getScheduleTime(db: Db): Promise<ScheduleConfig> {
   return readSetting(db, 'schedule', DEFAULTS.schedule, parseFireAt);
 }
 
-export function getAlertsConfig(db: Db): AlertsConfig {
+export async function getAlertsConfig(db: Db): Promise<AlertsConfig> {
   return readSetting(db, 'alerts', DEFAULTS.alerts, parseAlerts);
 }
 
-export function getPollIntervals(db: Db): PollConfig {
+export async function getPollIntervals(db: Db): Promise<PollConfig> {
   return readSetting(db, 'poll', DEFAULTS.poll, parsePoll);
 }
 
-export function getLastTriggeredDate(db: Db): string | null {
+export async function getLastTriggeredDate(db: Db): Promise<string | null> {
   return readSetting(db, 'last_triggered_date', null, (raw) => {
     const j = JSON.parse(raw);
     if (typeof j !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(j)) throw new Error('bad date');
@@ -87,6 +92,6 @@ export function getLastTriggeredDate(db: Db): string | null {
   });
 }
 
-export function markTriggeredToday(db: Db): void {
-  writeSetting(db, 'last_triggered_date', ymd(new Date()));
+export async function markTriggeredToday(db: Db): Promise<void> {
+  await writeSetting(db, 'last_triggered_date', ymd(new Date()));
 }
