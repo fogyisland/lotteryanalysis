@@ -77,5 +77,13 @@ CREATE TABLE IF NOT EXISTS jobs (
 
 CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status);
 CREATE INDEX IF NOT EXISTS idx_jobs_started ON jobs(started_at DESC);
+`;
+
+/**
+ * 依赖 draws.batch_id 的索引不能放进 SCHEMA：旧库里 draws 已存在且没有该列，
+ * `CREATE TABLE IF NOT EXISTS` 是 no-op，索引会在 applyMigrations 补列之前就炸。
+ * 因此由 client.ts 在 ALTER TABLE 之后单独执行。
+ */
+export const SCHEMA_POST_MIGRATION = `
 CREATE INDEX IF NOT EXISTS idx_draws_batch ON draws(game_code, batch_id);
 `;

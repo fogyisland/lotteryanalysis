@@ -1,7 +1,7 @@
 import Database from 'better-sqlite3';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { SCHEMA } from './schema';
+import { SCHEMA, SCHEMA_POST_MIGRATION } from './schema';
 
 export type Db = Database.Database;
 
@@ -34,5 +34,6 @@ export function openDb(path: string = DEFAULT_DB_PATH): Db {
 
   db.exec(SCHEMA);
   applyMigrations(db);
+  db.exec(SCHEMA_POST_MIGRATION);
   return db;
 }

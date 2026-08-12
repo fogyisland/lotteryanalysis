@@ -1,4 +1,8 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import Database from 'better-sqlite3';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { openDb } from '../../src/lib/db/client.js';
 import { upsertGame, upsertDraws } from '../../src/lib/db/upsert.js';
 import type { NormalizedDraw } from '../../src/lib/sources/types.js';
@@ -38,28 +42,70 @@ describe('schema 002: jobs 表 + draws.batch_id', () => {
     db.close();
   });
 
-  it('已存在的旧库（无 batch_id）启机时被加上 batch_id 列', () => {
-    // 模拟 legacy 库：先 exec 不带 batch_id 的旧 SCHEMA，再 openDb
-    const db = openDb(':memory:');
-    db.exec(`DROP TABLE draws`);
-    db.exec(`
-      CREATE TABLE draws (
-        game_code TEXT NOT NULL,
-        issue TEXT NOT NULL,
-        draw_date TEXT NOT NULL,
-        numbers_main TEXT NOT NULL,
-        numbers_special TEXT NOT NULL DEFAULT '[]',
-        sales_amount INTEGER, pool_amount INTEGER,
-        source_ref TEXT, fetched_at TEXT NOT NULL,
-        PRIMARY KEY (game_code, issue)
-      );
-    `);
-    // 此时 close，重新 open 触发 applyMigrations
-    db.close();
-    const db2 = openDb(':memory:');
-    const cols = db2.prepare(`PRAGMA table_info(draws)`).all() as { name: string }[];
-    expect(cols.map(c => c.name)).toContain('batch_id');
-    db2.close();
+  describe('已存在的旧库（无 batch_id）', () => {
+    let tmp: string;
+    let dbPath: string;
+
+    beforeEach(() => {
+      tmp = mkdtempSync(join(tmpdir(), 'legacy-db-'));
+      dbPath = join(tmp, 'legacy.db');
+      // 用裸 Database 建 legacy 状态：不能走 openDb（它会跑 SCHEMA + applyMigrations）。
+      // 落到真实文件，状态才能跨 close()/open() 存活——:memory: 每个连接是独立的库。
+      const legacy = new Database(dbPath);
+      legacy.exec(`
+        CREATE TABLE games (
+          code             TEXT PRIMARY KEY,
+          name             TEXT NOT NULL,
+          source           TEXT NOT NULL,
+          first_issue_date TEXT
+        );
+        CREATE TABLE draws (
+          game_code TEXT NOT NULL REFERENCES games(code),
+          issue TEXT NOT NULL,
+          draw_date TEXT NOT NULL,
+          numbers_main TEXT NOT NULL,
+          numbers_special TEXT NOT NULL DEFAULT '[]',
+          sales_amount INTEGER, pool_amount INTEGER,
+          source_ref TEXT, fetched_at TEXT NOT NULL,
+          PRIMARY KEY (game_code, issue)
+        );
+      `);
+      legacy.close();
+    });
+
+    afterEach(() => {
+      rmSync(tmp, { recursive: true, force: true });
+    });
+
+    it('启机时 openDb 不抛错并给 draws 加上 batch_id 列', () => {
+      // 前置断言：确认 fixture 真的是 legacy 状态（没有 batch_id）
+      const before = new Database(dbPath);
+      const beforeCols = before.prepare(`PRAGMA table_info(draws)`).all() as { name: string }[];
+      expect(beforeCols.map(c => c.name)).not.toContain('batch_id');
+      before.close();
+
+      const db = openDb(dbPath);
+      const cols = db.prepare(`PRAGMA table_info(draws)`).all() as { name: string }[];
+      expect(cols.map(c => c.name)).toContain('batch_id');
+      db.close();
+    });
+
+    it('迁移后 idx_draws_batch 索引存在', () => {
+      const db = openDb(dbPath);
+      const idx = db.prepare(
+        `SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_draws_batch'`
+      ).get() as { name: string } | undefined;
+      expect(idx).toBeDefined();
+      db.close();
+    });
+
+    it('openDb 幂等：第二次打开旧库不重复 ALTER', () => {
+      openDb(dbPath).close();
+      const db = openDb(dbPath);
+      const cols = db.prepare(`PRAGMA table_info(draws)`).all() as { name: string }[];
+      expect(cols.filter(c => c.name === 'batch_id')).toHaveLength(1);
+      db.close();
+    });
   });
 
   it('upsertDraws 第三个参数 batchId 写入每行', () => {
