@@ -11,8 +11,8 @@ export interface GameAdminRow {
 }
 
 /** 后台首页列表：每个彩种 + 上次采集时间 + 库内期数 */
-export function queryAdminListGames(db: Db): GameAdminRow[] {
-  return db.prepare(`
+export async function queryAdminListGames(db: Db): Promise<GameAdminRow[]> {
+  const [rows] = await db.query(`
     SELECT
       g.code, g.name, g.source, g.first_issue_date,
       (SELECT count(*) FROM draws d WHERE d.game_code = g.code) AS count,
@@ -20,19 +20,21 @@ export function queryAdminListGames(db: Db): GameAdminRow[] {
       (SELECT max(fetched_at) FROM draws d WHERE d.game_code = g.code) AS last_fetched_at
     FROM games g
     ORDER BY g.code
-  `).all() as GameAdminRow[];
+  `, []);
+  return rows as GameAdminRow[];
 }
 
 /** 单彩种最近 N 次采集时间（按 fetched_at 去重取最新一期） */
-export function queryRecentFetchTimes(
+export async function queryRecentFetchTimes(
   db: Db,
   code: string,
   limit = 5,
-): { fetched_at: string; issues: number }[] {
-  return db.prepare(`
+): Promise<{ fetched_at: string; issues: number }[]> {
+  const [rows] = await db.query(`
     SELECT fetched_at, count(*) AS issues
     FROM draws WHERE game_code = ?
     GROUP BY fetched_at
     ORDER BY fetched_at DESC LIMIT ?
-  `).all(code, limit) as { fetched_at: string; issues: number }[];
+  `, [code, limit]);
+  return rows as { fetched_at: string; issues: number }[];
 }
