@@ -18,8 +18,11 @@ export async function readLogFrom(
   let info;
   try {
     info = await stat(path);
-  } catch {
-    return { content: '', newOffset: from, fileExists: false };
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+      return { content: '', newOffset: from, fileExists: false };
+    }
+    throw err;
   }
   const size = info.size;
   if (from >= size) {
@@ -68,8 +71,12 @@ export async function tailLog(opts: TailOptions): Promise<void> {
           await fh.close();
         }
       }
-    } catch {
-      // file 不存在或 stat 失败 — 不推 chunk，继续轮询
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+        // 非 ENOENT（EACCES、磁盘错误等）— 让上层 route handler 接住并 surface
+        throw err;
+      }
+      // ENOENT: 文件还没出现，继续轮询
     }
     if (opts.onHeartbeat && Date.now() - lastHeartbeat >= heartbeatIntervalMs) {
       opts.onHeartbeat();
