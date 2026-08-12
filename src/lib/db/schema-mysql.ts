@@ -61,19 +61,7 @@
  *    literal below. Application SQL that touches these columns will need the
  *    same backticks once Tasks 4-9 migrate the query layer — the identifiers
  *    are unchanged on the JS side, only the SQL surface needs the wrapping.
- *
- * 9. SCHEMA_POST_MIGRATION is a legacy compatibility shim. The old client.ts
- *    (not yet rewritten in Task 3) imports {SCHEMA, SCHEMA_POST_MIGRATION}
- *    from ./schema and runs all three in sequence. With applyIndexes() now
- *    owning index creation, SCHEMA_POST_MIGRATION only needs to contain a
- *    no-op-friendly statement that succeeds on a fresh DB (it will throw
- *    ER_DUP_KEYNAME on a fresh deploy after applyIndexes, which client.ts
- *    will tolerate the same way the SQLite era tolerated pre-existing
- *    indexes). After Task 3 deletes client.ts this export can be removed.
  */
-export const SCHEMA_POST_MIGRATION = `
-CREATE INDEX idx_draws_batch ON draws(game_code, batch_id);
-`;
 
 export const SCHEMA = `
 CREATE TABLE IF NOT EXISTS games (
@@ -97,7 +85,6 @@ CREATE TABLE IF NOT EXISTS draws (
   PRIMARY KEY (game_code, issue),
   CONSTRAINT fk_draws_game
     FOREIGN KEY (game_code) REFERENCES games(code)
-    ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS prize_tiers (
