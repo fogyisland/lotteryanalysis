@@ -7,6 +7,12 @@ import * as runner from '../../src/lib/jobs/runner';
 import { writeSetting } from '../../src/lib/settings';
 import { openDb } from '../../src/lib/db/client';
 
+// revalidatePath requires a Next request context; under Vitest there is none,
+// so make it a no-op (matches the existing vi.mock('next/navigation', …) pattern).
+vi.mock('next/cache', () => ({
+  revalidatePath: () => {},
+}));
+
 const VALID_SESSION = { userId: 1, email: 'a@b.c', createdAt: 1 };
 
 let tmp: string;

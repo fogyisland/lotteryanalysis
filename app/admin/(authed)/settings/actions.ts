@@ -1,5 +1,6 @@
 'use server';
 
+import { revalidatePath } from 'next/cache';
 import { getSession } from '../../../../src/lib/auth/session';
 import { openDb, DEFAULT_DB_PATH } from '../../../../src/lib/db/client';
 import {
@@ -9,10 +10,9 @@ import {
 import { runScheduledCollect } from '../../../../src/lib/scheduler/run-scheduled';
 import { fireWebhook } from '../../../../src/lib/scheduler/alerts';
 import { JobRunningError } from '../../../../src/lib/jobs/runner';
-
-export type SaveError = 'no_session' | 'invalid_fire_at' | 'invalid_webhook_url'
-                      | 'invalid_interval' | 'unknown';
-export type SaveResult = { ok: true } | { ok: false; error: SaveError };
+import type {
+  SaveResult, RunNowResult, TestAlertResult,
+} from './action-types';
 
 export async function saveSettingsAction(formData: FormData): Promise<SaveResult> {
   const session = await getSession();
@@ -48,17 +48,13 @@ export async function saveSettingsAction(formData: FormData): Promise<SaveResult
     } finally {
       db.close();
     }
+    revalidatePath('/admin/settings');
     return { ok: true };
   } catch (e) {
     console.error('[settings] save failed:', e);
     return { ok: false, error: 'unknown' };
   }
 }
-
-export type RunNowError = 'no_session' | 'job_running' | 'unknown';
-export type RunNowResult =
-  | { ok: true; jobUuids: string[] }
-  | { ok: false; error: RunNowError; existingJobUuid?: string };
 
 export async function runNowAction(): Promise<RunNowResult> {
   const session = await getSession();
@@ -80,10 +76,6 @@ export async function runNowAction(): Promise<RunNowResult> {
     return { ok: false, error: 'unknown' };
   }
 }
-
-export type TestAlertResult =
-  | { ok: true }
-  | { ok: false; error: 'no_session' | 'no_webhook_url' | 'unknown' };
 
 export async function sendTestAlertAction(): Promise<TestAlertResult> {
   const session = await getSession();
