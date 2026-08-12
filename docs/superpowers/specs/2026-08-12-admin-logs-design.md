@@ -45,13 +45,14 @@
 │ Next.js Route Handler (stream/route.ts)                          │
 │   ├─ session check                                                │
 │   ├─ getJob(jobUuid); 404 if null                                │
-│   ├─ 路径校验：job.logPath 必须 resolve 后仍在 data/raw/ 下        │
+│   ├─ 路径校验：assertLogPathSafe — resolved 必须在 data/raw/ 下       │
+│   ├─ const from = parseInt(url.searchParams.get('from') ?? '0') │
+│   ├─ readLogFrom(logPath, from) → send 'data' event             │
 │   ├─ 若 status terminal：                                         │
-│   │    readLogFrom(logPath, 0) → send 'data' event               │
 │   │    send 'event: end\ndata: {status}\n\n' → close              │
 │   └─ 否则：                                                       │
-│        readLogFrom(logPath, from) → send 'data' event             │
-│        tailLog({ path, fromOffset, shouldStop: status terminal,   │
+│        tailLog({ path, fromOffset: from + contentBytes,           │
+│                  shouldStop: status terminal,                     │
 │                  onChunk: controller.enqueue,                     │
 │                  onHeartbeat: 15s 一条 })                         │
 │        controller.close()                                         │
@@ -77,7 +78,7 @@
 │              if now - lastHeartbeat > 15s:                         │
 │                 onHeartbeat() → send `:heartbeat\n\n`              │
 │                                                                  │
-│     路径校验：resolve(path) 必须 startsWith resolve(data/raw)      │
+│     路径校验：resolve(path) 必须 startsWith resolve(data/raw) + sep│
 └─────────────────────────────────────────────────────────────────┘
 ```
 
@@ -108,7 +109,9 @@ export async function readLogFrom(
   fileExists: boolean;
 }>;
 
-/** 把 path 限定在 data/raw/ 下；越界抛 Error。供 readLogFrom / tailLog 内部调用。 */
+/** 把 path 限定在 data/raw/ 下；越界抛 Error。供 readLogFrom / tailLog 内部调用。
+ *  比较方式：`path.resolve(process.cwd(), 'data/raw')` 作为根目录，加上 `path.sep` 作为
+ *  边界。`data/rawX/foo.log` 这种前缀相似但不是 data/raw/ 子路径的情况会被拒绝。 */
 export function assertLogPathSafe(path: string): void;
 
 /** 轮询 + 增量读取。shouldStop 返回 true 时退出（next tick 后）。 */
@@ -161,12 +164,13 @@ export function getJob(db: Db, jobUuid: string): Job | null;
 
 1-3. 同上
 4. Route handler：
-   - getJob.status='done'
-   - readLogFrom(logPath, 0) → 完整内容
-   - 发 `event: data\ndata: {完整 utf8}\n\n`
+   - getJob.status='done'（terminal）
+   - `from = parseInt(searchParams.get('from') ?? '0')` — page.tsx SSR 后客户端传的 fileSize
+   - `readLogFrom(logPath, from)` → 0 字节空内容（page 已经渲染过完整文件）
+   - 发 `event: data\ndata: \n\n`（空）
    - 发 `event: end\ndata: done\n\n`
    - controller.close()
-5. client append 内容 + close EventSource
+5. client 收 `data`（空） + `end` → close EventSource
 
 ### 场景 C：admin 打开页面时 collect.ts 尚未写出第一行
 
