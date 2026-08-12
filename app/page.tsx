@@ -6,8 +6,10 @@ function fmtYuan(cents: number | null): string {
   return `${(cents / 100).toLocaleString('en-US')} 元`;
 }
 
-export default function HomePage() {
-  const rows = GAMES.map((g) => ({ meta: g, summary: gameSummary(g.code) }));
+export default async function HomePage() {
+  const rows = await Promise.all(
+    GAMES.map(async (g) => ({ meta: g, summary: await gameSummary(g.code) })),
+  );
 
   const totals = rows.reduce(
     (acc, r) => {
