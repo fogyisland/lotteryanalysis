@@ -3,6 +3,9 @@ import { resolve, sep } from 'node:path';
 
 const RAW_ROOT = resolve(process.cwd(), 'data/raw') + sep;
 
+export const DEFAULT_POLL_INTERVAL_MS = 250;
+export const DEFAULT_HEARTBEAT_INTERVAL_MS = 15_000;
+
 export function assertLogPathSafe(path: string): void {
   const abs = resolve(process.cwd(), path);
   if (!(abs + sep).startsWith(RAW_ROOT) && abs !== RAW_ROOT.slice(0, -1)) {
@@ -51,8 +54,8 @@ export interface TailOptions {
 
 export async function tailLog(opts: TailOptions): Promise<void> {
   assertLogPathSafe(opts.path);
-  const pollIntervalMs = opts.pollIntervalMs ?? 250;
-  const heartbeatIntervalMs = opts.heartbeatIntervalMs ?? 15_000;
+  const pollIntervalMs = opts.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
+  const heartbeatIntervalMs = opts.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS;
   let offset = opts.fromOffset;
   let lastHeartbeat = Date.now();
 
