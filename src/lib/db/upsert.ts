@@ -1,16 +1,17 @@
-import type { Db } from './client';
+import { tx, type Db } from './client';
 import type { GameMeta, NormalizedDraw } from '../sources/types';
 
-export function upsertGame(db: Db, game: GameMeta): void {
-  db.prepare(`
-    INSERT INTO games (code, name, source) VALUES (?, ?, ?)
-    ON CONFLICT(code) DO UPDATE SET
-      name = excluded.name,
-      source = CASE
-        WHEN games.source = excluded.source THEN games.source
-        ELSE games.source || ',' || excluded.source
-      END
-  `).run(game.code, game.name, game.source);
+export async function upsertGame(db: Db, game: GameMeta): Promise<void> {
+  await db.query(
+    `INSERT INTO games (code, name, source) VALUES (?, ?, ?)
+     ON DUPLICATE KEY UPDATE
+       name = VALUES(name),
+       source = CASE
+         WHEN games.source = VALUES(source) THEN games.source
+         ELSE CONCAT(games.source, ',', VALUES(source))
+       END`,
+    [game.code, game.name, game.source],
+  );
 }
 
 /**
@@ -22,79 +23,76 @@ export function upsertGame(db: Db, game: GameMeta): void {
  * batchId 记录本批数据所属的采集任务，用于失败回滚（Task 4 引入）。
  * 不传则写 NULL——历史数据 / 重跑旧库时维持原样。
  */
-export function upsertDraws(
+export async function upsertDraws(
   db: Db,
   draws: NormalizedDraw[],
   batchId?: string | null,
-): void {
-  const insertDraw = db.prepare(`
-    INSERT INTO draws (
-      game_code, issue, draw_date, numbers_main, numbers_special,
-      sales_amount, pool_amount, source_ref, fetched_at, batch_id
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(game_code, issue) DO UPDATE SET
-      draw_date       = excluded.draw_date,
-      numbers_main    = excluded.numbers_main,
-      numbers_special = excluded.numbers_special,
-      sales_amount    = excluded.sales_amount,
-      pool_amount     = excluded.pool_amount,
-      source_ref      = excluded.source_ref,
-      fetched_at      = excluded.fetched_at,
-      batch_id        = excluded.batch_id
-  `);
-
-  const clearTiers = db.prepare('DELETE FROM prize_tiers WHERE game_code=? AND issue=?');
-  const clearRegions = db.prepare('DELETE FROM winner_regions WHERE game_code=? AND issue=?');
-
-  const insertTier = db.prepare(`
-    INSERT INTO prize_tiers (
-      game_code, issue, tier_key, tier_label, tier_order,
-      winner_count, prize_per_bet, total_prize
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-
-  const insertRegion = db.prepare(`
-    INSERT INTO winner_regions (game_code, issue, region, bet_count) VALUES (?, ?, ?, ?)
-  `);
-
+): Promise<void> {
   const now = new Date().toISOString();
 
-  const run = db.transaction((batch: NormalizedDraw[]) => {
-    for (const d of batch) {
-      insertDraw.run(
-        d.gameCode, d.issue, d.drawDate,
-        JSON.stringify(d.numbersMain), JSON.stringify(d.numbersSpecial),
-        d.salesAmount, d.poolAmount, d.sourceRef, now, batchId ?? null,
+  await tx(async (conn) => {
+    for (const d of draws) {
+      await conn.query(
+        `INSERT INTO draws (
+           game_code, issue, draw_date, numbers_main, numbers_special,
+           sales_amount, pool_amount, source_ref, fetched_at, batch_id
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           draw_date       = VALUES(draw_date),
+           numbers_main    = VALUES(numbers_main),
+           numbers_special = VALUES(numbers_special),
+           sales_amount    = VALUES(sales_amount),
+           pool_amount     = VALUES(pool_amount),
+           source_ref      = VALUES(source_ref),
+           fetched_at      = VALUES(fetched_at),
+           batch_id        = VALUES(batch_id)`,
+        [
+          d.gameCode, d.issue, d.drawDate,
+          JSON.stringify(d.numbersMain), JSON.stringify(d.numbersSpecial),
+          d.salesAmount, d.poolAmount, d.sourceRef, now, batchId ?? null,
+        ],
       );
 
-      clearTiers.run(d.gameCode, d.issue);
+      await conn.query('DELETE FROM prize_tiers WHERE game_code=? AND issue=?', [d.gameCode, d.issue]);
       for (const t of d.prizeTiers) {
-        insertTier.run(
-          d.gameCode, d.issue, t.tierKey, t.tierLabel, t.tierOrder,
-          t.winnerCount, t.prizePerBet, t.totalPrize,
+        await conn.query(
+          `INSERT INTO prize_tiers (
+             game_code, issue, tier_key, tier_label, \`tier_order\`,
+             winner_count, prize_per_bet, total_prize
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            d.gameCode, d.issue, t.tierKey, t.tierLabel, t.tierOrder,
+            t.winnerCount, t.prizePerBet, t.totalPrize,
+          ],
         );
       }
 
-      clearRegions.run(d.gameCode, d.issue);
+      await conn.query('DELETE FROM winner_regions WHERE game_code=? AND issue=?', [d.gameCode, d.issue]);
       for (const r of d.winnerRegions) {
-        insertRegion.run(d.gameCode, d.issue, r.region, r.betCount);
+        await conn.query(
+          'INSERT INTO winner_regions (game_code, issue, region, bet_count) VALUES (?, ?, ?, ?)',
+          [d.gameCode, d.issue, r.region, r.betCount],
+        );
       }
     }
   });
-
-  run(draws);
 }
 
-export function countDraws(db: Db, gameCode: string): number {
-  const row = db.prepare('SELECT count(*) AS c FROM draws WHERE game_code=?').get(gameCode) as { c: number };
-  return row.c;
+export async function countDraws(db: Db, gameCode: string): Promise<number> {
+  const [rows] = await db.query(
+    'SELECT count(*) AS c FROM draws WHERE game_code=?',
+    [gameCode],
+  );
+  const row = (rows as Array<{ c: number }>)[0];
+  return row?.c ?? 0;
 }
 
 /** first_issue_date 不硬编码，由实际采集到的最早一期回填 */
-export function backfillFirstIssueDate(db: Db, gameCode: string): void {
-  db.prepare(`
-    UPDATE games SET first_issue_date = (
-      SELECT min(draw_date) FROM draws WHERE game_code = ?
-    ) WHERE code = ?
-  `).run(gameCode, gameCode);
+export async function backfillFirstIssueDate(db: Db, gameCode: string): Promise<void> {
+  await db.query(
+    `UPDATE games SET first_issue_date = (
+       SELECT min(draw_date) FROM draws WHERE game_code = ?
+     ) WHERE code = ?`,
+    [gameCode, gameCode],
+  );
 }
