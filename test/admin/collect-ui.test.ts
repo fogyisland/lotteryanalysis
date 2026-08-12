@@ -89,3 +89,25 @@ describe('<RecentJobs />', () => {
     expect(out).toMatch(/12\.0s/);
   });
 });
+
+describe('collectErrorMessage()', () => {
+  // 直接覆盖 8 个 CollectError code；映射是类型穷举的 Record，
+  // 所以一旦 action-types.ts 新增 code 而此处未补，typecheck 会失败。
+  const cases: Array<[import('../../app/admin/(authed)/action-types').CollectError, string]> = [
+    ['no_session', '会话已过期，请重新登录'],
+    ['unknown_game', '未知彩种'],
+    ['job_running', '已有任务正在运行'],
+    ['spawn_failed', '启动采集进程失败'],
+    ['not_found', '记录不存在'],
+    ['not_running', '任务不在运行中'],
+    ['unknown_job', '未知任务'],
+    ['no_batch', '无对应批次数据'],
+  ];
+
+  for (const [code, expected] of cases) {
+    it(`映射 ${code} → 中文文案`, async () => {
+      const { collectErrorMessage } = await import('../../app/admin/(authed)/action-error-messages');
+      expect(collectErrorMessage(code)).toBe(expected);
+    });
+  }
+});

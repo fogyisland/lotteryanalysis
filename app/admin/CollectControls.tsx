@@ -3,11 +3,13 @@
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { triggerCollectAllAction } from './(authed)/actions';
+import { collectErrorMessage } from './(authed)/action-error-messages';
+import type { CollectError } from './(authed)/action-types';
 
 export function CollectControls() {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<CollectError | null>(null);
 
   const onClick = () => {
     if (!confirm('确认对所有彩种串行触发采集？')) return;
@@ -20,7 +22,7 @@ export function CollectControls() {
   };
 
   return (
-    <div style={{ marginBottom: 16, display: 'flex', gap: 12, alignItems: 'center' }}>
+    <div className="collect-controls">
       <button
         type="button"
         className="btn"
@@ -29,7 +31,7 @@ export function CollectControls() {
       >
         {isPending ? '启动中…' : '全量重跑所有彩种'}
       </button>
-      {err && <span style={{ color: 'crimson', fontSize: 13 }}>{err}</span>}
+      {err && <span className="collect-error">{collectErrorMessage(err)}</span>}
     </div>
   );
 }

@@ -5,13 +5,15 @@ import { useRouter } from 'next/navigation';
 import type { Job } from '../../src/lib/jobs/db';
 import { jobStatusBadge, jobDuration } from '../../src/lib/jobs/status';
 import { cancelJobAction, rollbackJobAction } from './(authed)/actions';
+import { collectErrorMessage } from './(authed)/action-error-messages';
+import type { CollectError } from './(authed)/action-types';
 
 const POLL_MS = 5000;
 
 export function RecentJobs({ jobs }: { jobs: Job[] }) {
   const router = useRouter();
   const [, startTransition] = useTransition();
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<CollectError | null>(null);
 
   useEffect(() => {
     const hasRunning = jobs.some(j => j.status === 'running' || j.status === 'pending');
@@ -40,7 +42,7 @@ export function RecentJobs({ jobs }: { jobs: Job[] }) {
 
   if (jobs.length === 0) {
     return (
-      <section className="recent-jobs" style={{ marginTop: 24 }}>
+      <section className="recent-jobs">
         <h3>Recent jobs</h3>
         <p className="muted">暂无任务</p>
       </section>
@@ -48,9 +50,9 @@ export function RecentJobs({ jobs }: { jobs: Job[] }) {
   }
 
   return (
-    <section className="recent-jobs" style={{ marginTop: 24 }}>
+    <section className="recent-jobs">
       <h3>Recent jobs</h3>
-      {err && <p style={{ color: 'crimson', fontSize: 13 }}>{err}</p>}
+      {err && <p className="collect-error">{collectErrorMessage(err)}</p>}
       <table className="draws">
         <thead>
           <tr>

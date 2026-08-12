@@ -208,3 +208,22 @@ form.inline { display: inline; }
   margin: 0 0 8px;
   color: var(--muted);
 }
+
+.collect-controls {
+  margin-bottom: 16px;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+.collect-row-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.collect-error {
+  color: crimson;
+  font-size: 13px;
+  margin: 0;
+}
