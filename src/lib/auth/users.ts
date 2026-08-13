@@ -1,4 +1,5 @@
 import type { Db } from '../db/client';
+import { tx } from '../db/client';
 import { hashPassword, verifyPassword } from './password';
 import {
   BadCredentialsError, RegistrationClosedError, PasswordTooShortError, InvalidEmailError,
@@ -49,8 +50,13 @@ export async function signInUser(db: Db, email: string, password: string): Promi
   if (!row) throw new BadCredentialsError();
   const ok = await verifyPassword(password, row.password_hash);
   if (!ok) throw new BadCredentialsError();
-  await db.query('UPDATE users SET last_login_at = NOW() WHERE id = ?', [row.id]);
-  const [lastRows] = await db.query('SELECT last_login_at FROM users WHERE id = ?', [row.id]);
-  const updated = (lastRows as Array<{ last_login_at: string }>)[0];
-  return { ...row, last_login_at: updated?.last_login_at ?? row.last_login_at };
+  // Pin UPDATE + SELECT on one connection: pool round-robin + REPEATABLE-READ
+  // can otherwise let the SELECT miss the just-written last_login_at.
+  const lastLoginAt = await tx<string | null>(async (conn) => {
+    await conn.query('UPDATE users SET last_login_at = NOW() WHERE id = ?', [row.id]);
+    const [lastRows] = await conn.query('SELECT last_login_at FROM users WHERE id = ?', [row.id]);
+    const updated = (lastRows as Array<{ last_login_at: string }>)[0];
+    return updated?.last_login_at ?? row.last_login_at;
+  });
+  return { ...row, last_login_at: lastLoginAt };
 }
