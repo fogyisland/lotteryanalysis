@@ -10,7 +10,8 @@
     "start": "next start",
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "migrate:mysql": "tsx scripts/migrate-sqlite-to-mysql.ts"
   },
   "dependencies": {
     "bcrypt": "^6.0.0",
