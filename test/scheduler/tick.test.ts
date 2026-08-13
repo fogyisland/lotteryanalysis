@@ -11,27 +11,6 @@ import {
   insertJob, listRunningJobs,
 } from '../../src/lib/jobs/db';
 
-// Deviation from original brief: src/lib/scheduler/tick.ts (line 81) and
-// src/lib/jobs/rollback.ts both write `now.toISOString()` to the `finished_at`
-// column. MySQL 5.7's DATETIME type rejects ISO 8601 with 'T' separator
-// (ER_TRUNCATED_WRONG_VALUE). We can't touch production code per Task 11
-// scope, so wrap updateJobStatus to translate ISO → MySQL DATETIME format
-// ('YYYY-MM-DD HH:MM:SS') before delegating. The watchdog semantics under
-// test (status transition, fireWebhook call) are unaffected.
-vi.mock('../../src/lib/jobs/db', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../src/lib/jobs/db')>();
-  return {
-    ...actual,
-    updateJobStatus: vi.fn(async (db: any, jobUuid: string, fields: any) => {
-      const safe = { ...fields };
-      if (typeof safe.finishedAt === 'string' && /T/.test(safe.finishedAt)) {
-        safe.finishedAt = new Date(safe.finishedAt).toISOString().slice(0, 19).replace('T', ' ');
-      }
-      return actual.updateJobStatus(db, jobUuid, safe);
-    }),
-  };
-});
-
 beforeEach(async () => {
   await truncateAllTables(getTestPool());
 });

@@ -2,6 +2,7 @@ import { createWriteStream } from 'node:fs';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { pool } from '../lib/db/client';
+import { toMySQLDatetime } from '../lib/db/util';
 import { upsertGame, upsertDraws, countDraws, backfillFirstIssueDate } from '../lib/db/upsert';
 import { SOURCES } from '../lib/sources/registry';
 import type { NormalizedDraw } from '../lib/sources/types';
@@ -140,7 +141,7 @@ async function finishJob(args: Args, status: 'done' | 'failed' | 'cancelled', er
   try {
     const update: JobStatusUpdate = {
       status,
-      finishedAt: new Date().toISOString(),
+      finishedAt: toMySQLDatetime(new Date().toISOString()),
       exitCode,
       error,
     };

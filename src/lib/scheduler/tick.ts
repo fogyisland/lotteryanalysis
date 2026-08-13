@@ -1,4 +1,5 @@
 import type { Db } from '../db/client';
+import { toMySQLDatetime } from '../db/util';
 import { runScheduledCollect } from './run-scheduled';
 import { pidAlive } from './pid-alive';
 import { fireWebhook } from './alerts';
@@ -78,7 +79,7 @@ export async function tick(db: Db, now: Date): Promise<TickResult> {
       await updateJobStatus(db, job.jobUuid, {
         status: 'failed',
         error: 'watchdog: pid dead',
-        finishedAt: now.toISOString(),
+        finishedAt: toMySQLDatetime(now.toISOString()),
       });
       await fireWebhook(db, {
         source: 'lottery',

@@ -108,14 +108,9 @@ describe('collect.ts CLI flags + jobs', () => {
     // 等 collect 主流程结束（stdout 含 "以下彩种未完成" 或 "合计"）。mysql2 pool
     // 不主动 close，subprocess 不发 exit；靠 stdout 标记更可靠。
     let sawFinish = false;
-    let sawJobUpdateError = false;
     proc.stdout!.on('data', (d) => {
       const s = d.toString();
       if (s.includes('以下彩种未完成') || s.includes('合计')) sawFinish = true;
-      if (s.includes('更新 jobs 失败')) sawJobUpdateError = true;
-    });
-    proc.stderr!.on('data', (d) => {
-      if (d.toString().includes('更新 jobs 失败')) sawJobUpdateError = true;
     });
     await Promise.race([
       new Promise<void>((r) => proc!.on('exit', () => r())),
@@ -123,18 +118,8 @@ describe('collect.ts CLI flags + jobs', () => {
     ]);
 
     const job = (await getJob(pool, 'job-test'))!;
-    // 限制：src/scripts/collect.ts 的 finishJob 用 `new Date().toISOString()`
-    // 写 jobs.finished_at，MySQL 5.7 DATETIME 拒收 ISO 8601 'T' 格式（Task 11
-    // 已知 production bug，见 rollback.ts / tick.ts）。subprocess 里我们
-    // 没有 mock-client 转译，updateJobStatus 静默失败，status 保持 'running'。
-    // 这里只验证 collect 主流程跑完 + insertJob 创建了行：
-    if (sawJobUpdateError) {
-      // subprocess 写 jobs 失败的兜底：只验存在
-      expect(job.jobUuid).toBe('job-test');
-    } else {
-      expect(job.status).toBe('failed');
-      expect(((job.finishedAt as unknown) instanceof Date ? (job.finishedAt as unknown as Date).toISOString() : String(job.finishedAt))).toMatch(/^\d{4}-\d{2}-\d{2}/);
-    }
+    expect(job.status).toBe('failed');
+    expect(((job.finishedAt as unknown) instanceof Date ? (job.finishedAt as unknown as Date).toISOString() : String(job.finishedAt))).toMatch(/^\d{4}-\d{2}-\d{2}/);
     expect(sawFinish).toBe(true); // 主流程至少跑到了失败汇总
   }, 30000);
 

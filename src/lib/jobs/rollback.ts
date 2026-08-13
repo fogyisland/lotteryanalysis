@@ -1,6 +1,7 @@
 import { rmSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { tx, pool, type Db } from '../db/client';
+import { toMySQLDatetime } from '../db/util';
 import { getJob, updateJobStatus } from './db';
 
 export class UnknownJobError extends Error {
@@ -29,7 +30,7 @@ export async function rollbackJob(db: Db, jobUuid: string): Promise<{ deletedDra
     deletedDraws = Number((info as { affectedRows: number }).affectedRows);
     await updateJobStatus(pool, jobUuid, {
       status: 'rolled_back',
-      finishedAt: new Date().toISOString(),
+      finishedAt: toMySQLDatetime(new Date().toISOString()),
     });
   });
 

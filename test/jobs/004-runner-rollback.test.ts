@@ -20,28 +20,6 @@ vi.mock('node:child_process', async () => {
   };
 });
 
-// Deviation from original brief: src/lib/jobs/rollback.ts uses
-// `new Date().toISOString()` for `finished_at`, which produces
-// "2026-08-13T03:50:26.245Z" — but `jobs.finished_at` is MySQL DATETIME
-// (not VARCHAR), and MySQL 5.7 rejects ISO 8601 with 'T' separator
-// (ER_TRUNCATED_WRONG_VALUE). We can't touch production code per Task 11's
-// scope, so wrap updateJobStatus to substitute the MySQL-safe format. The
-// rollback semantics under test (deletes, status transition, raw/log cleanup)
-// are unaffected — only the timestamp format is rewritten.
-vi.mock('../../src/lib/jobs/db', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../src/lib/jobs/db')>();
-  return {
-    ...actual,
-    updateJobStatus: vi.fn(async (db: any, jobUuid: string, fields: any) => {
-      const safe = { ...fields };
-      if (typeof safe.finishedAt === 'string' && /T/.test(safe.finishedAt)) {
-        safe.finishedAt = new Date(safe.finishedAt).toISOString().slice(0, 19).replace('T', ' ');
-      }
-      return actual.updateJobStatus(db, jobUuid, safe);
-    }),
-  };
-});
-
 const draw = (overrides: Partial<NormalizedDraw> = {}): NormalizedDraw => ({
   gameCode: 'ssq',
   issue: '2026001',
