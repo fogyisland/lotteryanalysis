@@ -1,88 +1,83 @@
-import { describe, it, expect, afterEach } from 'vitest';
-import { tmpdir } from 'node:os';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
-import { openDb } from '../src/lib/db/client.js';
-import type { Db } from '../src/lib/db/client.js';
+import './_lib/mock-client.js';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { getTestPool } from './setup.js';
+import { truncateAllTables } from './_lib/truncate.js';
 import { upsertGame, upsertDraws, countDraws, backfillFirstIssueDate } from '../src/lib/db/upsert.js';
 import type { NormalizedDraw } from '../src/lib/sources/types.js';
 
-describe('openDb', () => {
-  let db: Db | null = null;
-  let tmpDir: string | null = null;
+beforeEach(async () => {
+  await truncateAllTables(getTestPool());
+});
 
-  afterEach(() => {
-    db?.close();
-    db = null;
-    if (tmpDir) {
-      rmSync(tmpDir, { recursive: true, force: true });
-      tmpDir = null;
-    }
-  });
-
-  it(':memory: 创建内存库并初始化 4 张表', () => {
-    db = openDb(':memory:');
-    const tables = db.prepare(
-      "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name",
-    ).all() as { name: string }[];
+describe('schema 与外键', () => {
+  it('test schema 含全部 7 张表', async () => {
+    const pool = getTestPool();
+    const [tables] = await pool.query(
+      `SELECT TABLE_NAME AS name FROM information_schema.tables
+       WHERE TABLE_SCHEMA = DATABASE() ORDER BY TABLE_NAME`,
+    ) as [Array<{ name: string }>, unknown];
     const names = tables.map((t) => t.name);
     expect(names).toContain('games');
     expect(names).toContain('draws');
     expect(names).toContain('prize_tiers');
     expect(names).toContain('winner_regions');
+    expect(names).toContain('jobs');
+    expect(names).toContain('settings');
+    expect(names).toContain('users');
   });
 
-  it(':memory: 也会启用 foreign_keys', () => {
-    db = openDb(':memory:');
-    // brief 期望 'wal'，但 :memory: 在 SQLite 下始终返回 'memory'（审计 D1）；
-    // 所以只断言 foreign_keys 这条对 :memory: 也生效的字段。
-    expect(db.pragma('foreign_keys', { simple: true })).toBe(1);
+  it('prize_tiers 主键约束生效：同 (game,issue,tier) 重复插入抛错', async () => {
+    const pool = getTestPool();
+    await pool.query(
+      `INSERT INTO games(code, name, source) VALUES('ssq','双色球','cwl')`,
+    );
+    await pool.query(
+      `INSERT INTO draws(game_code, issue, draw_date, numbers_main, numbers_special, fetched_at)
+       VALUES('ssq','2024001','2024-01-01','["01"]','["02"]','2024-01-01T00:00:00Z')`,
+    );
+    await pool.query(
+      `INSERT INTO prize_tiers(game_code, issue, tier_key, tier_label, tier_order, winner_count)
+       VALUES('ssq','2024001','1','一等奖',0,1)`,
+    );
+    await expect(pool.query(
+      `INSERT INTO prize_tiers(game_code, issue, tier_key, tier_label, tier_order, winner_count)
+       VALUES('ssq','2024001','1','一等奖',0,1)`,
+    )).rejects.toThrow();
   });
 
-  it('文件型 DB 上 journal_mode = wal', () => {
-    tmpDir = mkdtempSync(join(tmpdir(), 'lottery-db-'));
-    const path = join(tmpDir, 'test.db');
-    db = openDb(path);
-    const journal = db.pragma('journal_mode') as { journal_mode: string }[];
-    expect(journal[0]!.journal_mode).toBe('wal');
-  });
+  it('draws 外键级联：删 draws → prize_tiers 自动删', async () => {
+    const pool = getTestPool();
+    await pool.query(
+      `INSERT INTO games(code, name, source) VALUES('ssq','双色球','cwl')`,
+    );
+    await pool.query(
+      `INSERT INTO draws(game_code, issue, draw_date, numbers_main, numbers_special, fetched_at)
+       VALUES('ssq','2024001','2024-01-01','["01"]','["02"]','2024-01-01T00:00:00Z')`,
+    );
+    await pool.query(
+      `INSERT INTO prize_tiers(game_code, issue, tier_key, tier_label, tier_order, winner_count)
+       VALUES('ssq','2024001','1','一等奖',0,1)`,
+    );
+    await pool.query(
+      `INSERT INTO winner_regions(game_code, issue, region, bet_count)
+       VALUES('ssq','2024001','湖南',1)`,
+    );
+    const [before] = await pool.query(
+      `SELECT count(*) AS c FROM winner_regions`,
+    ) as [Array<{ c: number }>, unknown];
+    expect(before[0]!.c).toBe(1);
 
-  it('prize_tiers 主键约束生效：同 (game,issue,tier) 重复插入抛错', () => {
-    db = openDb(':memory:');
-    db.exec(`
-      INSERT INTO games(code, name, source) VALUES('ssq','双色球','cwl');
-      INSERT INTO draws(game_code, issue, draw_date, numbers_main, numbers_special, fetched_at)
-        VALUES('ssq','2024001','2024-01-01','["01"]','["02"]','2024-01-01T00:00:00Z');
-      INSERT INTO prize_tiers(game_code, issue, tier_key, tier_label, tier_order, winner_count)
-        VALUES('ssq','2024001','1','一等奖',0,1);
-    `);
-    expect(() => {
-      db!.exec(`
-        INSERT INTO prize_tiers(game_code, issue, tier_key, tier_label, tier_order, winner_count)
-          VALUES('ssq','2024001','1','一等奖',0,1);
-      `);
-    }).toThrow();
-  });
+    await pool.query(`DELETE FROM draws WHERE game_code=?`, ['ssq']);
 
-  it('draws 外键级联：删 draws → prize_tiers 自动删', () => {
-    db = openDb(':memory:');
-    db.exec(`
-      INSERT INTO games(code, name, source) VALUES('ssq','双色球','cwl');
-      INSERT INTO draws(game_code, issue, draw_date, numbers_main, numbers_special, fetched_at)
-        VALUES('ssq','2024001','2024-01-01','["01"]','["02"]','2024-01-01T00:00:00Z');
-      INSERT INTO prize_tiers(game_code, issue, tier_key, tier_label, tier_order, winner_count)
-        VALUES('ssq','2024001','1','一等奖',0,1);
-      INSERT INTO winner_regions(game_code, issue, region, bet_count)
-        VALUES('ssq','2024001','湖南',1);
-    `);
-    const wcntBefore = db.prepare('SELECT count(*) AS c FROM winner_regions').get() as { c: number };
-    expect(wcntBefore.c).toBe(1);
-    db.prepare('DELETE FROM draws WHERE game_code=?').run('ssq');
-    const cnt = db.prepare('SELECT count(*) AS c FROM prize_tiers').get() as { c: number };
-    expect(cnt.c).toBe(0);
+    const [tiers] = await pool.query(
+      `SELECT count(*) AS c FROM prize_tiers`,
+    ) as [Array<{ c: number }>, unknown];
+    expect(tiers[0]!.c).toBe(0);
 
-    const wcnt = db.prepare('SELECT count(*) AS c FROM winner_regions').get() as { c: number };
-    expect(wcnt.c).toBe(0);
+    const [regions] = await pool.query(
+      `SELECT count(*) AS c FROM winner_regions`,
+    ) as [Array<{ c: number }>, unknown];
+    expect(regions[0]!.c).toBe(0);
   });
 });
 
@@ -108,120 +103,151 @@ function draw(overrides: Partial<NormalizedDraw> = {}): NormalizedDraw {
   };
 }
 
-function setup() {
-  const db = openDb(':memory:');
-  upsertGame(db, { code: 'ssq', name: '双色球', source: 'cwl' });
-  return db;
+async function setup() {
+  const pool = getTestPool();
+  await upsertGame(pool, { code: 'ssq', name: '双色球', source: 'cwl' });
+  return pool;
 }
 
 describe('upsertDraws', () => {
-  it('写入一期并能完整读回', () => {
-    const db = setup();
-    upsertDraws(db, [draw()]);
+  it('写入一期并能完整读回', async () => {
+    const pool = await setup();
+    await upsertDraws(pool, [draw()]);
 
-    const row = db.prepare('SELECT * FROM draws WHERE game_code=? AND issue=?').get('ssq', '2026091') as any;
+    const [rows] = await pool.query(
+      `SELECT * FROM draws WHERE game_code=? AND issue=?`,
+      ['ssq', '2026091'],
+    ) as [Array<Record<string, unknown>>, unknown];
+    const row = rows[0]!;
     expect(row.draw_date).toBe('2026-08-09');
-    expect(JSON.parse(row.numbers_main)).toEqual(['02', '13', '14', '16', '20', '24']);
-    expect(JSON.parse(row.numbers_special)).toEqual(['05']);
-    expect(row.sales_amount).toBe(36736227400);
+    expect(JSON.parse(row.numbers_main as string)).toEqual(['02', '13', '14', '16', '20', '24']);
+    expect(JSON.parse(row.numbers_special as string)).toEqual(['05']);
+    expect(Number(row.sales_amount)).toBe(36736227400);
 
-    const tiers = db.prepare('SELECT * FROM prize_tiers WHERE issue=? ORDER BY tier_order').all('2026091') as any[];
+    const [tiers] = await pool.query(
+      `SELECT * FROM prize_tiers WHERE issue=? ORDER BY tier_order`,
+      ['2026091'],
+    ) as [Array<Record<string, unknown>>, unknown];
     expect(tiers).toHaveLength(2);
-    expect(tiers[0].tier_key).toBe('1');
-    expect(tiers[0].tier_label).toBe('一等奖');
+    expect(tiers[0]!.tier_key).toBe('1');
+    expect(tiers[0]!.tier_label).toBe('一等奖');
 
-    const regions = db.prepare('SELECT * FROM winner_regions WHERE issue=? ORDER BY region').all('2026091') as any[];
+    const [regions] = await pool.query(
+      `SELECT * FROM winner_regions WHERE issue=? ORDER BY region`,
+      ['2026091'],
+    ) as [Array<Record<string, unknown>>, unknown];
     expect(regions.map((r) => r.region)).toEqual(['广东', '湖南']);
   });
 
-  it('重复写入同一批数据不产生任何变化', () => {
-    const db = setup();
+  it('重复写入同一批数据不产生任何变化', async () => {
+    const pool = await setup();
     const batch = [draw(), draw({ issue: '2026090', drawDate: '2026-08-06' })];
 
-    upsertDraws(db, batch);
-    const snapshot = () => ({
-      draws: db.prepare('SELECT game_code,issue,draw_date,numbers_main,numbers_special,sales_amount,pool_amount FROM draws ORDER BY issue').all(),
-      tiers: db.prepare('SELECT * FROM prize_tiers ORDER BY issue,tier_order').all(),
-      regions: db.prepare('SELECT * FROM winner_regions ORDER BY issue,region').all(),
+    await upsertDraws(pool, batch);
+    const snapshot = async () => ({
+      draws: (await pool.query(
+        `SELECT game_code,issue,draw_date,numbers_main,numbers_special,sales_amount,pool_amount FROM draws ORDER BY issue`,
+      ) as [unknown[], unknown])[0],
+      tiers: (await pool.query(
+        `SELECT * FROM prize_tiers ORDER BY issue,tier_order`,
+      ) as [unknown[], unknown])[0],
+      regions: (await pool.query(
+        `SELECT * FROM winner_regions ORDER BY issue,region`,
+      ) as [unknown[], unknown])[0],
     });
-    const before = snapshot();
+    const before = await snapshot();
 
-    upsertDraws(db, batch);
-    expect(snapshot()).toEqual(before);
-    expect(countDraws(db, 'ssq')).toBe(2);
+    await upsertDraws(pool, batch);
+    expect(await snapshot()).toEqual(before);
+    expect(await countDraws(pool, 'ssq')).toBe(2);
   });
 
-  it('官方事后订正数据时覆盖旧值', () => {
-    const db = setup();
-    upsertDraws(db, [draw({ poolAmount: 100 })]);
-    upsertDraws(db, [draw({ poolAmount: 999 })]);
+  it('官方事后订正数据时覆盖旧值', async () => {
+    const pool = await setup();
+    await upsertDraws(pool, [draw({ poolAmount: 100 })]);
+    await upsertDraws(pool, [draw({ poolAmount: 999 })]);
 
-    const row = db.prepare('SELECT pool_amount FROM draws WHERE issue=?').get('2026091') as any;
-    expect(row.pool_amount).toBe(999);
-    expect(countDraws(db, 'ssq')).toBe(1);
+    const [rows] = await pool.query(
+      `SELECT pool_amount FROM draws WHERE issue=?`,
+      ['2026091'],
+    ) as [Array<{ pool_amount: number }>, unknown];
+    expect(rows[0]!.pool_amount).toBe(999);
+    expect(await countDraws(pool, 'ssq')).toBe(1);
   });
 
-  it('奖级减少时清除残留的旧奖级行', () => {
-    const db = setup();
-    upsertDraws(db, [draw()]);
-    expect(db.prepare('SELECT count(*) c FROM prize_tiers').get() as any).toEqual({ c: 2 });
+  it('奖级减少时清除残留的旧奖级行', async () => {
+    const pool = await setup();
+    await upsertDraws(pool, [draw()]);
+    const [c1] = await pool.query(`SELECT count(*) c FROM prize_tiers`) as [Array<{ c: number }>, unknown];
+    expect(c1[0]!.c).toBe(2);
 
-    upsertDraws(db, [draw({
+    await upsertDraws(pool, [draw({
       prizeTiers: [
         { tierKey: '1', tierLabel: '一等奖', tierOrder: 0, winnerCount: 4, prizePerBet: 1000000000, totalPrize: null },
       ],
     })]);
-    expect(db.prepare('SELECT count(*) c FROM prize_tiers').get() as any).toEqual({ c: 1 });
+    const [c2] = await pool.query(`SELECT count(*) c FROM prize_tiers`) as [Array<{ c: number }>, unknown];
+    expect(c2[0]!.c).toBe(1);
   });
 
-  it('中奖地区为空时不写入任何行', () => {
-    const db = setup();
-    upsertDraws(db, [draw({ winnerRegions: [] })]);
-    expect(db.prepare('SELECT count(*) c FROM winner_regions').get() as any).toEqual({ c: 0 });
+  it('中奖地区为空时不写入任何行', async () => {
+    const pool = await setup();
+    await upsertDraws(pool, [draw({ winnerRegions: [] })]);
+    const [c] = await pool.query(`SELECT count(*) c FROM winner_regions`) as [Array<{ c: number }>, unknown];
+    expect(c[0]!.c).toBe(0);
   });
 
-  it('零注中奖的奖级正常写入且为 0', () => {
-    const db = setup();
-    upsertDraws(db, [draw({
+  it('零注中奖的奖级正常写入且为 0', async () => {
+    const pool = await setup();
+    await upsertDraws(pool, [draw({
       prizeTiers: [
         { tierKey: '1', tierLabel: '一等奖', tierOrder: 0, winnerCount: 0, prizePerBet: 0, totalPrize: null },
       ],
     })]);
-    const row = db.prepare('SELECT winner_count FROM prize_tiers').get() as any;
-    expect(row.winner_count).toBe(0);
+    const [rows] = await pool.query(`SELECT winner_count FROM prize_tiers`) as [Array<{ winner_count: number }>, unknown];
+    expect(rows[0]!.winner_count).toBe(0);
   });
 });
 
 describe('backfillFirstIssueDate', () => {
-  it('取该彩种最早的开奖日期回填到 games', () => {
-    const db = setup();
-    upsertDraws(db, [
+  it('取该彩种最早的开奖日期回填到 games', async () => {
+    const pool = await setup();
+    await upsertDraws(pool, [
       draw({ issue: '2026091', drawDate: '2026-08-09' }),
       draw({ issue: '2003001', drawDate: '2003-02-23' }),
     ]);
-    backfillFirstIssueDate(db, 'ssq');
+    await backfillFirstIssueDate(pool, 'ssq');
 
-    const row = db.prepare('SELECT first_issue_date FROM games WHERE code=?').get('ssq') as any;
-    expect(row.first_issue_date).toBe('2003-02-23');
+    const [rows] = await pool.query(
+      `SELECT first_issue_date FROM games WHERE code=?`,
+      ['ssq'],
+    ) as [Array<{ first_issue_date: string }>, unknown];
+    expect(rows[0]!.first_issue_date).toBe('2003-02-23');
   });
 });
 
 describe('upsertGame — 两源叠加', () => {
-  it('同一彩种被多个源覆盖时，source 字段以逗号拼接', () => {
-    const db = openDb(':memory:');
-    upsertGame(db, { code: 'ssq', name: '双色球', source: 'zhcw' });
-    upsertGame(db, { code: 'ssq', name: '双色球', source: 'cwl' });
+  it('同一彩种被多个源覆盖时，source 字段以逗号拼接', async () => {
+    const pool = getTestPool();
+    await upsertGame(pool, { code: 'ssq', name: '双色球', source: 'zhcw' });
+    await upsertGame(pool, { code: 'ssq', name: '双色球', source: 'cwl' });
 
-    const row = db.prepare('SELECT source FROM games WHERE code=?').get('ssq') as any;
-    expect(row.source).toBe('zhcw,cwl');
+    const [rows] = await pool.query(
+      `SELECT source FROM games WHERE code=?`,
+      ['ssq'],
+    ) as [Array<{ source: string }>, unknown];
+    expect(rows[0]!.source).toBe('zhcw,cwl');
   });
 
-  it('同一源重复注册不会重复拼接到 source', () => {
-    const db = openDb(':memory:');
-    upsertGame(db, { code: 'ssq', name: '双色球', source: 'zhcw' });
-    upsertGame(db, { code: 'ssq', name: '双色球', source: 'zhcw' });
+  it('同一源重复注册不会重复拼接到 source', async () => {
+    const pool = getTestPool();
+    await upsertGame(pool, { code: 'ssq', name: '双色球', source: 'zhcw' });
+    await upsertGame(pool, { code: 'ssq', name: '双色球', source: 'zhcw' });
 
-    const row = db.prepare('SELECT source FROM games WHERE code=?').get('ssq') as any;
-    expect(row.source).toBe('zhcw');
+    const [rows] = await pool.query(
+      `SELECT source FROM games WHERE code=?`,
+      ['ssq'],
+    ) as [Array<{ source: string }>, unknown];
+    expect(rows[0]!.source).toBe('zhcw');
   });
 });

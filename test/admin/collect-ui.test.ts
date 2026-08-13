@@ -1,10 +1,14 @@
 // @testing-library/react 未安装（且无 jsdom 环境），按 brief Step 1 的 fallback
 // 用 react-dom/server 的 renderToString 做结构断言。测试文件保持 .ts，
 // 因此用 createElement 而非 JSX（tsconfig include 只覆盖 test/**/*.ts）。
+import '../_lib/mock-client.js';
 import { describe, it, expect, vi } from 'vitest';
 import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import type { Job } from '../../src/lib/jobs/db';
+import { getTestPool } from '../setup.js';
+import { truncateAllTables } from '../_lib/truncate.js';
+import { listRecentJobs } from '../../src/lib/jobs/db';
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }),
@@ -92,15 +96,15 @@ describe('<RecentJobs />', () => {
 
 describe('RecentJobs 日志链接', () => {
   it('每行日志链接指向 /admin/logs/{jobUuid}', async () => {
-    const { openDb } = await import('../../src/lib/db/client');
-    const { listRecentJobs } = await import('../../src/lib/jobs/db');
-    const db = openDb(':memory:');
+    const pool = getTestPool();
+    await truncateAllTables(pool);
     // jobs.trigger_user_id 有 FK → users.id，需先插 user
-    db.prepare(`INSERT INTO users (id, email, password_hash) VALUES (1, 'a@b', 'x')`).run();
-    db.exec(`INSERT INTO jobs (job_uuid, game_code, scope, batch_id, status, log_path)
-             VALUES ('abc-1234', 'ssq', 'single', 'b1', 'done', 'data/raw/ssq/.log/x.log')`);
-    const jobs = listRecentJobs(db, 10);
-    db.close();
+    await pool.query(`INSERT INTO users (id, email, password_hash) VALUES (1, 'a@b', 'x')`);
+    await pool.query(
+      `INSERT INTO jobs (job_uuid, game_code, scope, batch_id, status, log_path, options)
+       VALUES ('abc-1234', 'ssq', 'single', 'b1', 'done', 'data/raw/ssq/.log/x.log', '{}')`,
+    );
+    const jobs = await listRecentJobs(pool, 10);
     expect(jobs).toHaveLength(1);
 
     const out = html(createElement(RecentJobs, { jobs }));

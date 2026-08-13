@@ -15,5 +15,16 @@ export default defineConfig({
     // `output: 'standalone'` 会把整个项目（含 test/）复制到 .next/standalone/,
     // 不排除的话 vitest 会把这些副本当成真实用例再跑一遍。
     exclude: ['**/node_modules/**', '**/dist/**', '.next/**'],
+    // Deviation from Task 10 brief (added by Task 11): all test files share
+    // the single per-run schema, and `beforeEach` TRUNCATEs every table. With
+    // vitest's default file parallelism, worker A's TRUNCATE would wipe rows
+    // mid-test in worker B. The named lock in test/_lib/truncate.ts only
+    // serializes within a truncate window — it doesn't prevent worker B's
+    // test from running its own queries against an empty table between
+    // worker A's TRUNCATE and worker A's INSERT. Forcing serial execution
+    // here is the lowest-risk fix without changing the schema-per-run design.
+    // The slow wall-clock cost (~10s × file count) is acceptable for a test
+    // suite that's expected to scale linearly as more tables/tests are added.
+    fileParallelism: false,
   },
 });

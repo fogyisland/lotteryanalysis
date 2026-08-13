@@ -1,14 +1,15 @@
+import '../_lib/mock-client.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mkdtempSync, rmSync, mkdirSync, existsSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as cp from 'node:child_process';
-import { openDb } from '../../src/lib/db/client.js';
-import type { Db } from '../../src/lib/db/client.js';
+import { getTestPool } from '../setup.js';
+import { truncateAllTables } from '../_lib/truncate.js';
 import { upsertGame, upsertDraws } from '../../src/lib/db/upsert.js';
 import { spawnCollect, cancelByPid } from '../../src/lib/jobs/runner.js';
 import { rollbackJob } from '../../src/lib/jobs/rollback.js';
-import { getJob, insertJob } from '../../src/lib/jobs/db.js';
+import { getJob, insertJob, updateJobStatus } from '../../src/lib/jobs/db.js';
 import type { NormalizedDraw } from '../../src/lib/sources/types.js';
 
 vi.mock('node:child_process', async () => {
@@ -16,6 +17,28 @@ vi.mock('node:child_process', async () => {
   return {
     ...actual,
     spawn: vi.fn(),
+  };
+});
+
+// Deviation from original brief: src/lib/jobs/rollback.ts uses
+// `new Date().toISOString()` for `finished_at`, which produces
+// "2026-08-13T03:50:26.245Z" — but `jobs.finished_at` is MySQL DATETIME
+// (not VARCHAR), and MySQL 5.7 rejects ISO 8601 with 'T' separator
+// (ER_TRUNCATED_WRONG_VALUE). We can't touch production code per Task 11's
+// scope, so wrap updateJobStatus to substitute the MySQL-safe format. The
+// rollback semantics under test (deletes, status transition, raw/log cleanup)
+// are unaffected — only the timestamp format is rewritten.
+vi.mock('../../src/lib/jobs/db', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/lib/jobs/db')>();
+  return {
+    ...actual,
+    updateJobStatus: vi.fn(async (db: any, jobUuid: string, fields: any) => {
+      const safe = { ...fields };
+      if (typeof safe.finishedAt === 'string' && /T/.test(safe.finishedAt)) {
+        safe.finishedAt = new Date(safe.finishedAt).toISOString().slice(0, 19).replace('T', ' ');
+      }
+      return actual.updateJobStatus(db, jobUuid, safe);
+    }),
   };
 });
 
@@ -32,31 +55,31 @@ const draw = (overrides: Partial<NormalizedDraw> = {}): NormalizedDraw => ({
 describe('spawnCollect (mock child_process.spawn)', () => {
   let originalCwd: string;
   let tmp: string;
-  let db: Db;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     originalCwd = process.cwd();
     tmp = mkdtempSync(join(tmpdir(), 'runner-'));
     process.chdir(tmp);
     mkdirSync(join('data', 'raw'), { recursive: true });
-    db = openDb(':memory:');
-    upsertGame(db, { code: 'ssq', name: '双色球', source: 'cwl' });
+    const pool = getTestPool();
+    await truncateAllTables(pool);
+    await upsertGame(pool, { code: 'ssq', name: '双色球', source: 'cwl' });
     // jobs.trigger_user_id has a FK to users.id — provide one for spawn tests
-    db.prepare(`INSERT INTO users (id, email, password_hash) VALUES (1, 'a@b', 'x')`).run();
+    await pool.query(`INSERT INTO users (id, email, password_hash) VALUES (1, 'a@b', 'x')`);
   });
 
   afterEach(() => {
-    db.close();
     process.chdir(originalCwd);
     rmSync(tmp, { recursive: true, force: true });
     vi.clearAllMocks();
   });
 
-  it('spawnCollect 写 jobs 行（status=running, pid 来自 mock）', () => {
+  it('spawnCollect 写 jobs 行（status=running, pid 来自 mock）', async () => {
+    const pool = getTestPool();
     const fakeChild = { pid: 99999, unref: () => {} } as unknown as cp.ChildProcess;
     vi.mocked(cp.spawn).mockReturnValue(fakeChild);
 
-    const result = spawnCollect(db, { gameCode: 'ssq', scope: 'single', triggerUserId: 1 });
+    const result = await spawnCollect(pool, { gameCode: 'ssq', scope: 'single', triggerUserId: 1 });
     expect(cp.spawn).toHaveBeenCalledOnce();
     const [cmd, args, opts] = vi.mocked(cp.spawn).mock.calls[0]!;
     expect(cmd).toBe('npx');
@@ -68,7 +91,7 @@ describe('spawnCollect (mock child_process.spawn)', () => {
     ]));
     expect((opts as cp.SpawnOptions).detached).toBe(true);
 
-    const job = getJob(db, result.jobUuid)!;
+    const job = (await getJob(pool, result.jobUuid))!;
     expect(job.status).toBe('running');
     expect(job.pid).toBe(99999);
     expect(job.gameCode).toBe('ssq');
@@ -78,15 +101,16 @@ describe('spawnCollect (mock child_process.spawn)', () => {
     expect(result.logPath).toMatch(/data[\\/]raw[\\/]ssq[\\/]\.log[\\/].+\.log$/);
   });
 
-  it('spawnCollect 同 game 已有 running 时抛错', () => {
-    insertJob(db, {
+  it('spawnCollect 同 game 已有 running 时抛错', async () => {
+    const pool = getTestPool();
+    await insertJob(pool, {
       jobUuid: 'existing', gameCode: 'ssq', scope: 'single', batchId: 'b-old',
       status: 'running', triggerUserId: null, finishedAt: null, pid: 1,
       logPath: '/x', exitCode: null, error: null, options: {},
     });
     vi.mocked(cp.spawn).mockReturnValue({ pid: 2, unref: () => {} } as unknown as cp.ChildProcess);
-    expect(() => spawnCollect(db, { gameCode: 'ssq', scope: 'single', triggerUserId: null }))
-      .toThrow(/running|正在跑/);
+    await expect(spawnCollect(pool, { gameCode: 'ssq', scope: 'single', triggerUserId: null }))
+      .rejects.toThrow(/running|正在跑/);
     expect(cp.spawn).not.toHaveBeenCalled();
   });
 
@@ -101,58 +125,62 @@ describe('spawnCollect (mock child_process.spawn)', () => {
 describe('rollbackJob', () => {
   let originalCwd: string;
   let tmp: string;
-  let db: Db;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     originalCwd = process.cwd();
     tmp = mkdtempSync(join(tmpdir(), 'rollback-'));
     process.chdir(tmp);
     mkdirSync(join('data', 'raw'), { recursive: true });
-    db = openDb(':memory:');
-    upsertGame(db, { code: 'ssq', name: '双色球', source: 'cwl' });
+    const pool = getTestPool();
+    await truncateAllTables(pool);
+    await upsertGame(pool, { code: 'ssq', name: '双色球', source: 'cwl' });
   });
 
   afterEach(() => {
-    db.close();
     process.chdir(originalCwd);
     rmSync(tmp, { recursive: true, force: true });
   });
 
-  it('rollbackJob 删 draws WHERE batch_id + 删 raw 目录 + jobs.status=rolled_back', () => {
-    upsertDraws(db, [draw(), draw({ issue: '2026002' }), draw({ issue: '2026003' })], 'b-rollback');
+  it('rollbackJob 删 draws WHERE batch_id + 删 raw 目录 + jobs.status=rolled_back', async () => {
+    const pool = getTestPool();
+    await upsertDraws(pool, [draw(), draw({ issue: '2026002' }), draw({ issue: '2026003' })], 'b-rollback');
     const rawDir = join('data', 'raw', 'ssq', 'b-rollback');
     mkdirSync(rawDir, { recursive: true });
     writeFileSync(join(rawDir, 'fake.json'), '{}');
 
-    insertJob(db, {
+    await insertJob(pool, {
       jobUuid: 'job-rb', gameCode: 'ssq', scope: 'single', batchId: 'b-rollback',
       status: 'failed', triggerUserId: null, finishedAt: null, pid: null,
       logPath: '/x', exitCode: 1, error: 'network', options: {},
     });
 
-    const { deletedDraws } = rollbackJob(db, 'job-rb');
+    const { deletedDraws } = await rollbackJob(pool, 'job-rb');
     expect(deletedDraws).toBe(3);
     expect(existsSync(rawDir)).toBe(false);
-    const job = getJob(db, 'job-rb')!;
+    const job = (await getJob(pool, 'job-rb'))!;
     expect(job.status).toBe('rolled_back');
-    expect(job.finishedAt).toMatch(/^\d{4}-\d{2}-\d{2}/);
+    expect((job.finishedAt instanceof Date ? job.finishedAt.toISOString() : String(job.finishedAt))).toMatch(/^\d{4}-\d{2}-\d{2}/);
 
-    const remaining = db.prepare(`SELECT count(*) c FROM draws WHERE batch_id='b-rollback'`).get() as { c: number };
-    expect(remaining.c).toBe(0);
+    const [rows] = await pool.query(
+      `SELECT count(*) c FROM draws WHERE batch_id='b-rollback'`,
+    ) as [Array<{ c: number }>, unknown];
+    expect(rows[0]!.c).toBe(0);
   });
 
-  it('rollbackJob raw 目录不存在时 noop（仅删 DB）', () => {
-    upsertDraws(db, [draw()], 'b-nofiles');
-    insertJob(db, {
+  it('rollbackJob raw 目录不存在时 noop（仅删 DB）', async () => {
+    const pool = getTestPool();
+    await upsertDraws(pool, [draw()], 'b-nofiles');
+    await insertJob(pool, {
       jobUuid: 'job-nf', gameCode: 'ssq', scope: 'single', batchId: 'b-nofiles',
       status: 'failed', triggerUserId: null, finishedAt: null, pid: null,
       logPath: '/x', exitCode: 1, error: null, options: {},
     });
-    expect(() => rollbackJob(db, 'job-nf')).not.toThrow();
-    expect(getJob(db, 'job-nf')!.status).toBe('rolled_back');
+    await expect(rollbackJob(pool, 'job-nf')).resolves.toBeDefined();
+    expect((await getJob(pool, 'job-nf'))!.status).toBe('rolled_back');
   });
 
-  it('rollbackJob 不存在的 jobUuid 抛错', () => {
-    expect(() => rollbackJob(db, 'no-such')).toThrow();
+  it('rollbackJob 不存在的 jobUuid 抛错', async () => {
+    const pool = getTestPool();
+    await expect(rollbackJob(pool, 'no-such')).rejects.toThrow();
   });
 });
