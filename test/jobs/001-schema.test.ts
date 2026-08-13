@@ -71,12 +71,17 @@ describe('已存在的旧库（无 batch_id）', () => {
     beforeCols = cols.map(c => c.name);
   });
 
-  // 为什么需要 afterEach：测试 DROP COLUMN batch_id 模拟「旧库」。如果不
-  // 在测试结束前恢复，同一 vitest run 里其他 test 文件（并行运行）会因
-  // batch_id 列缺失而挂。applyMigrations 是幂等的（INFORMATION_SCHEMA 检查），
-  // 重复调安全。
+  // 恢复 batch_id 列：测试用 DROP COLUMN 模拟「旧库」。MySQL 5.7 没有
+  // ADD COLUMN IF NOT EXISTS（8.0+ 才有），所以查 INFORMATION_SCHEMA 确认
+  // 列不存在再 ADD。applyMigrations 内部就是同样的查表逻辑。
   afterEach(async () => {
-    await applyMigrations(pool);
+    const [cols] = await pool.query(
+      `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'draws' AND COLUMN_NAME = 'batch_id'`,
+    ) as [Array<{ COLUMN_NAME: string }>, unknown];
+    if (cols.length === 0) {
+      await pool.query(`ALTER TABLE draws ADD COLUMN batch_id VARCHAR(64) DEFAULT NULL`);
+    }
   });
 
   it('applyMigrations 不抛错并给 draws 加上 batch_id 列', async () => {

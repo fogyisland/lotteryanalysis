@@ -159,7 +159,7 @@ describe('rollbackJob', () => {
     expect(existsSync(rawDir)).toBe(false);
     const job = (await getJob(pool, 'job-rb'))!;
     expect(job.status).toBe('rolled_back');
-    expect((job.finishedAt instanceof Date ? job.finishedAt.toISOString() : String(job.finishedAt))).toMatch(/^\d{4}-\d{2}-\d{2}/);
+    expect(((job.finishedAt as unknown) instanceof Date ? (job.finishedAt as unknown as Date).toISOString() : String(job.finishedAt))).toMatch(/^\d{4}-\d{2}-\d{2}/);
 
     const [rows] = await pool.query(
       `SELECT count(*) c FROM draws WHERE batch_id='b-rollback'`,

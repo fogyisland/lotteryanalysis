@@ -42,12 +42,11 @@ describe('jobs CRUD', () => {
     const pool = await setup();
     const inserted = await insertJob(pool, baseJob());
     expect(inserted.id).toBeGreaterThan(0);
-    expect((inserted.startedAt instanceof Date ? inserted.startedAt.toISOString() : String(inserted.startedAt))).toMatch(/^\d{4}-\d{2}-\d{2}/);
-    const fetched = await getJob(pool, 'job-1');
-    expect(fetched).not.toBeNull();
-    expect(fetched!.gameCode).toBe('ssq');
-    expect(fetched!.scope).toBe('single');
-    expect(fetched!.status).toBe('pending');
+    expect((inserted.startedAt as unknown instanceof Date ? (inserted.startedAt as unknown as Date).toISOString() : String(inserted.startedAt))).toMatch(/^\d{4}-\d{2}-\d{2}/);
+    const fetched = (await getJob(pool, 'job-1'))!;
+    expect(fetched.gameCode).toBe('ssq');
+    expect(fetched.scope).toBe('single');
+    expect(fetched.status).toBe('pending');
   });
 
   it('insertJob 重复 jobUuid 抛错', async () => {
@@ -62,7 +61,7 @@ describe('jobs CRUD', () => {
     await updateJobStatus(pool, 'job-1', {
       status: 'running', pid: 12345, finishedAt: null, exitCode: null, error: null,
     });
-    const fetched = await getJob(pool, 'job-1')!;
+    const fetched = (await getJob(pool, 'job-1'))!;
     expect(fetched.status).toBe('running');
     expect(fetched.pid).toBe(12345);
 
@@ -72,11 +71,11 @@ describe('jobs CRUD', () => {
     await updateJobStatus(pool, 'job-1', {
       status: 'done', finishedAt: '2026-08-12 10:00:00', exitCode: 0, error: null, pid: null,
     });
-    const fetched2 = await getJob(pool, 'job-1')!;
+    const fetched2 = (await getJob(pool, 'job-1'))!;
     expect(fetched2.status).toBe('done');
     // mysql2 给 DATETIME 返回 Date 对象；toISOString 等价 ISO8601 UTC 字符串。
-    const finishedStr = fetched2.finishedAt instanceof Date
-      ? fetched2.finishedAt.toISOString()
+    const finishedStr = (fetched2.finishedAt as unknown) instanceof Date
+      ? (fetched2.finishedAt as unknown as Date).toISOString()
       : String(fetched2.finishedAt);
     expect(finishedStr).toMatch(/^(2026-08-12T02:00:00|2026-08-12T10:00:00)/);
     expect(fetched2.exitCode).toBe(0);

@@ -15,11 +15,11 @@ vi.mock('next/navigation', () => ({
 // mock 三个 settings 读取 + 两个 client 组件，让 page 退化成同步 renderToString
 // 能渲染的 sync 版本。SettingsForm / RunNowButton / TestAlertButton 内部用
 // useState/useTransition，必须替换成纯函数组件才能 SSR-render。
-vi.mock('../../../src/lib/settings', async () => {
-  const actual = await vi.importActual<typeof import('../../../src/lib/settings')>('../../../src/lib/settings');
+vi.mock('../../src/lib/settings', async () => {
+  const actual = await vi.importActual<typeof import('../../src/lib/settings')>('../../src/lib/settings');
   return {
     ...actual,
-    getScheduleTime: vi.fn(async () => '02:30'),
+    getScheduleTime: vi.fn(async () => ({ fireAt: '02:30' })),
     getAlertsConfig: vi.fn(async () => ({ enabled: false, webhookUrl: null })),
     getPollIntervals: vi.fn(async () => ({ logPollMs: 250, heartbeatMs: 15000 })),
   };

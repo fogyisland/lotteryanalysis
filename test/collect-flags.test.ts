@@ -133,7 +133,7 @@ describe('collect.ts CLI flags + jobs', () => {
       expect(job.jobUuid).toBe('job-test');
     } else {
       expect(job.status).toBe('failed');
-      expect((job.finishedAt instanceof Date ? job.finishedAt.toISOString() : String(job.finishedAt))).toMatch(/^\d{4}-\d{2}-\d{2}/);
+      expect(((job.finishedAt as unknown) instanceof Date ? (job.finishedAt as unknown as Date).toISOString() : String(job.finishedAt))).toMatch(/^\d{4}-\d{2}-\d{2}/);
     }
     expect(sawFinish).toBe(true); // 主流程至少跑到了失败汇总
   }, 30000);
