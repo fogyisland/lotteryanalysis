@@ -9,8 +9,8 @@ export default function Numbers({
 }) {
   return (
     <span>
-      {main.map((n) => <span key={n} className="ball">{n}</span>)}
-      {hasSpecial && special.map((n) => <span key={`s${n}`} className="ball special">{n}</span>)}
+      {main.map((n, i) => <span key={`${i}-${n}`} className="ball">{n}</span>)}
+      {hasSpecial && special.map((n, i) => <span key={`s${i}-${n}`} className="ball special">{n}</span>)}
     </span>
   );
 }
