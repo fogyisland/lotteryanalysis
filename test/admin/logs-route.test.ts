@@ -1,7 +1,7 @@
+import '../_lib/mock-client.js';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { NextRequest } from 'next/server';
 import * as session from '../../src/lib/auth/session';
-import * as dbClient from '../../src/lib/db/client';
 import * as jobsDb from '../../src/lib/jobs/db';
 import * as logStream from '../../src/lib/jobs/log-stream';
 
@@ -21,12 +21,8 @@ describe('/admin/logs/[jobUuid]/stream SSE 多行 data 字段编码', () => {
     // mock session → 登录态
     vi.spyOn(session, 'getSession').mockResolvedValue(VALID_SESSION);
 
-    // mock openDb：返回任意对象即可（getJob 是 spyOn 后不会真的读 db）
-    const fakeDb = { close: () => undefined } as unknown as dbClient.Db;
-    vi.spyOn(dbClient, 'openDb').mockReturnValue(fakeDb);
-
     // mock getJob：terminal 状态跳过 tail 循环
-    vi.spyOn(jobsDb, 'getJob').mockReturnValue({
+    vi.spyOn(jobsDb, 'getJob').mockResolvedValue({
       id: 1,
       jobUuid: 'j-1',
       gameCode: 'ssq',

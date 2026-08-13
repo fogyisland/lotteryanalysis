@@ -1,9 +1,8 @@
+import '../_lib/mock-client.js';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import Database from 'better-sqlite3';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { openDb } from '../../src/lib/db/client.js';
+import { getTestPool } from '../setup.js';
+import { truncateAllTables } from '../_lib/truncate.js';
+import { applyMigrations, applyIndexes } from '../../src/lib/db/schema-mysql.js';
 import { upsertGame, upsertDraws } from '../../src/lib/db/upsert.js';
 import type { NormalizedDraw } from '../../src/lib/sources/types.js';
 
@@ -19,115 +18,125 @@ const fixture: NormalizedDraw = {
 };
 
 describe('schema 002: jobs 表 + draws.batch_id', () => {
-  it('jobs 表存在且含必要列', () => {
-    const db = openDb(':memory:');
-    const cols = db.prepare(`PRAGMA table_info(jobs)`).all() as { name: string }[];
+  beforeEach(async () => {
+    await truncateAllTables(getTestPool());
+  });
+
+  it('jobs 表存在且含必要列', async () => {
+    const pool = getTestPool();
+    const [cols] = await pool.query(
+      `SELECT COLUMN_NAME AS name FROM information_schema.columns
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'jobs'`,
+    ) as [Array<{ name: string }>, unknown];
     const names = cols.map(c => c.name);
     expect(names).toEqual(expect.arrayContaining([
       'job_uuid','game_code','scope','batch_id','status',
       'trigger_user_id','started_at','finished_at','pid','log_path',
       'exit_code','error','options',
     ]));
-    db.close();
   });
 
-  it('draws.batch_id 列存在且默认 NULL', () => {
-    const db = openDb(':memory:');
-    type Col = { name: string; dflt_value: string | null; notnull: number };
-    const cols = db.prepare(`PRAGMA table_info(draws)`).all() as Col[];
+  it('draws.batch_id 列存在且默认 NULL', async () => {
+    const pool = getTestPool();
+    type Col = { name: string; column_default: string | null; is_nullable: string };
+    const [cols] = await pool.query(
+      `SELECT COLUMN_NAME AS name, COLUMN_DEFAULT AS column_default, IS_NULLABLE AS is_nullable
+       FROM information_schema.columns
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'draws'`,
+    ) as [Col[], unknown];
     const c = cols.find(col => col.name === 'batch_id');
     expect(c).toBeDefined();
-    expect(c!.dflt_value).toBeNull();
-    expect(c!.notnull).toBe(0);
-    db.close();
+    expect(c!.column_default).toBeNull();
+    expect(c!.is_nullable).toBe('YES');
+  });
+});
+
+describe('已存在的旧库（无 batch_id）', () => {
+  // MySQL migration equivalent of the SQLite-era legacy-DB test: drop the
+  // batch_id column on the test schema, then call applyMigrations + applyIndexes
+  // (the same functions production ensureSchema calls on boot) and confirm the
+  // column + index reappear. We use the test pool throughout so we never touch
+  // the production lottery schema.
+  let pool: ReturnType<typeof getTestPool>;
+  let beforeCols: string[];
+
+  beforeEach(async () => {
+    pool = getTestPool();
+    await truncateAllTables(pool);
+    await pool.query(`ALTER TABLE draws DROP COLUMN batch_id`);
+    const [cols] = await pool.query(
+      `SELECT COLUMN_NAME AS name FROM information_schema.columns
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'draws'`,
+    ) as [Array<{ name: string }>, unknown];
+    beforeCols = cols.map(c => c.name);
   });
 
-  describe('已存在的旧库（无 batch_id）', () => {
-    let tmp: string;
-    let dbPath: string;
-
-    beforeEach(() => {
-      tmp = mkdtempSync(join(tmpdir(), 'legacy-db-'));
-      dbPath = join(tmp, 'legacy.db');
-      // 用裸 Database 建 legacy 状态：不能走 openDb（它会跑 SCHEMA + applyMigrations）。
-      // 落到真实文件，状态才能跨 close()/open() 存活——:memory: 每个连接是独立的库。
-      const legacy = new Database(dbPath);
-      legacy.exec(`
-        CREATE TABLE games (
-          code             TEXT PRIMARY KEY,
-          name             TEXT NOT NULL,
-          source           TEXT NOT NULL,
-          first_issue_date TEXT
-        );
-        CREATE TABLE draws (
-          game_code TEXT NOT NULL REFERENCES games(code),
-          issue TEXT NOT NULL,
-          draw_date TEXT NOT NULL,
-          numbers_main TEXT NOT NULL,
-          numbers_special TEXT NOT NULL DEFAULT '[]',
-          sales_amount INTEGER, pool_amount INTEGER,
-          source_ref TEXT, fetched_at TEXT NOT NULL,
-          PRIMARY KEY (game_code, issue)
-        );
-      `);
-      legacy.close();
-    });
-
-    afterEach(() => {
-      rmSync(tmp, { recursive: true, force: true });
-    });
-
-    it('启机时 openDb 不抛错并给 draws 加上 batch_id 列', () => {
-      // 前置断言：确认 fixture 真的是 legacy 状态（没有 batch_id）
-      const before = new Database(dbPath);
-      const beforeCols = before.prepare(`PRAGMA table_info(draws)`).all() as { name: string }[];
-      expect(beforeCols.map(c => c.name)).not.toContain('batch_id');
-      before.close();
-
-      const db = openDb(dbPath);
-      const cols = db.prepare(`PRAGMA table_info(draws)`).all() as { name: string }[];
-      expect(cols.map(c => c.name)).toContain('batch_id');
-      db.close();
-    });
-
-    it('迁移后 idx_draws_batch 索引存在', () => {
-      const db = openDb(dbPath);
-      const idx = db.prepare(
-        `SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_draws_batch'`
-      ).get() as { name: string } | undefined;
-      expect(idx).toBeDefined();
-      db.close();
-    });
-
-    it('openDb 幂等：第二次打开旧库不重复 ALTER', () => {
-      openDb(dbPath).close();
-      const db = openDb(dbPath);
-      const cols = db.prepare(`PRAGMA table_info(draws)`).all() as { name: string }[];
-      expect(cols.filter(c => c.name === 'batch_id')).toHaveLength(1);
-      db.close();
-    });
+  // 为什么需要 afterEach：测试 DROP COLUMN batch_id 模拟「旧库」。如果不
+  // 在测试结束前恢复，同一 vitest run 里其他 test 文件（并行运行）会因
+  // batch_id 列缺失而挂。applyMigrations 是幂等的（INFORMATION_SCHEMA 检查），
+  // 重复调安全。
+  afterEach(async () => {
+    await applyMigrations(pool);
   });
 
-  it('upsertDraws 第三个参数 batchId 写入每行', () => {
-    const db = openDb(':memory:');
-    upsertGame(db, { code: 'ssq', name: '双色球', source: 'cwl' });
-    upsertDraws(db, [fixture, { ...fixture, issue: '2026002' }], 'batch-abc');
-    const rows = db.prepare(
-      `SELECT issue, batch_id FROM draws ORDER BY issue`
-    ).all() as { issue: string; batch_id: string }[];
+  it('applyMigrations 不抛错并给 draws 加上 batch_id 列', async () => {
+    expect(beforeCols).not.toContain('batch_id');
+    await applyMigrations(pool);
+    const [cols] = await pool.query(
+      `SELECT COLUMN_NAME AS name FROM information_schema.columns
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'draws'`,
+    ) as [Array<{ name: string }>, unknown];
+    expect(cols.map(c => c.name)).toContain('batch_id');
+  });
+
+  it('迁移后 idx_draws_batch 索引存在', async () => {
+    await applyMigrations(pool);
+    await applyIndexes(pool);
+    const [idx] = await pool.query(
+      `SELECT INDEX_NAME AS name FROM information_schema.statistics
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'draws'
+         AND INDEX_NAME = 'idx_draws_batch' LIMIT 1`,
+    ) as [Array<{ name: string }>, unknown];
+    expect(idx[0]).toBeDefined();
+  });
+
+  it('applyMigrations 幂等：第二次调用不重复 ALTER', async () => {
+    await applyMigrations(pool);
+    await applyMigrations(pool);
+    const [cols] = await pool.query(
+      `SELECT COLUMN_NAME AS name FROM information_schema.columns
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'draws'
+         AND COLUMN_NAME = 'batch_id'`,
+    ) as [Array<{ name: string }>, unknown];
+    expect(cols).toHaveLength(1);
+  });
+});
+
+describe('upsertDraws 第三个参数 batchId', () => {
+  beforeEach(async () => {
+    await truncateAllTables(getTestPool());
+  });
+
+  it('写入每行', async () => {
+    const pool = getTestPool();
+    await upsertGame(pool, { code: 'ssq', name: '双色球', source: 'cwl' });
+    await upsertDraws(pool, [fixture, { ...fixture, issue: '2026002' }], 'batch-abc');
+    const [rows] = await pool.query(
+      `SELECT issue, batch_id FROM draws ORDER BY issue`,
+    ) as [Array<{ issue: string; batch_id: string }>, unknown];
     expect(rows).toEqual([
       { issue: '2026001', batch_id: 'batch-abc' },
       { issue: '2026002', batch_id: 'batch-abc' },
     ]);
-    db.close();
   });
 
-  it('upsertDraws 不传 batchId 时 batch_id 为 NULL', () => {
-    const db = openDb(':memory:');
-    upsertGame(db, { code: 'ssq', name: '双色球', source: 'cwl' });
-    upsertDraws(db, [fixture]);
-    const row = db.prepare(`SELECT batch_id FROM draws`).get() as { batch_id: string | null };
-    expect(row.batch_id).toBeNull();
-    db.close();
+  it('不传 batchId 时 batch_id 为 NULL', async () => {
+    const pool = getTestPool();
+    await upsertGame(pool, { code: 'ssq', name: '双色球', source: 'cwl' });
+    await upsertDraws(pool, [fixture]);
+    const [rows] = await pool.query(
+      `SELECT batch_id FROM draws`,
+    ) as [Array<{ batch_id: string | null }>, unknown];
+    expect(rows[0]!.batch_id).toBeNull();
   });
 });

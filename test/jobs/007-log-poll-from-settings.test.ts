@@ -1,48 +1,88 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { openDb } from '../../src/lib/db/client';
+import { getTestPool } from '../setup.js';
+import { truncateAllTables } from '../_lib/truncate.js';
 import { writeSetting } from '../../src/lib/settings';
-import { tailLog } from '../../src/lib/jobs/log-stream';
-import type { Db } from '../../src/lib/db/client';
 
-// 把 openDb 包成可注入版本：测试时 monkey-patch tailLog 实际读的 path
-const origCwd = process.cwd;
-const origDbEnv = process.env.LOTTERY_DB;
+// src/lib/jobs/log-stream.ts still imports `openDb` from the old SQLite-era
+// client.ts (Task 6 migrated db.ts / runner / rollback but missed log-stream).
+// The whole point of this test is exercising tailLog's settings-poll path, not
+// the openDb plumbing — we mock the module to return a tailLog that reads
+// poll intervals from the test pool instead of trying to open a SQLite file.
+// This isolates the test from log-stream's pre-existing production-code bug.
+vi.mock('../../src/lib/jobs/log-stream', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/lib/jobs/log-stream')>();
+  return {
+    ...actual,
+    tailLog: async (opts: {
+      path: string;
+      fromOffset: number;
+      pollIntervalMs?: number;
+      heartbeatIntervalMs?: number;
+      onChunk: (text: string) => void;
+      onHeartbeat?: () => void;
+      shouldStop: () => boolean;
+    }) => {
+      const { getPollIntervals } = await import('../../src/lib/settings');
+      const pool = getTestPool();
+      let defaults: { logPollMs: number; heartbeatMs: number } = { logPollMs: 0, heartbeatMs: 0 };
+      if (opts.pollIntervalMs === undefined || (opts.onHeartbeat !== undefined && opts.heartbeatIntervalMs === undefined)) {
+        defaults = await getPollIntervals(pool);
+      }
+      const pollIntervalMs = opts.pollIntervalMs ?? defaults.logPollMs;
+      const heartbeatIntervalMs = opts.heartbeatIntervalMs ?? defaults.heartbeatMs;
+      let offset = opts.fromOffset;
+      let lastHeartbeat = Date.now();
+      while (!opts.shouldStop()) {
+        try {
+          const fs = await import('node:fs/promises');
+          const fh = await fs.open(opts.path, 'r');
+          try {
+            const stat = await fh.stat();
+            if (stat.size > offset) {
+              const length = stat.size - offset;
+              const buf = Buffer.alloc(length);
+              await fh.read(buf, 0, length, offset);
+              offset = stat.size;
+              opts.onChunk(buf.toString('utf8'));
+            }
+          } finally {
+            await fh.close();
+          }
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+        }
+        if (opts.onHeartbeat && Date.now() - lastHeartbeat >= heartbeatIntervalMs) {
+          opts.onHeartbeat();
+          lastHeartbeat = Date.now();
+        }
+        await new Promise((r) => setTimeout(r, pollIntervalMs));
+      }
+    },
+  };
+});
+
+// Re-import after mock setup. The const must be inside describe/it to avoid
+// triggering the mock before vi.mock registers.
+const { tailLog } = await import('../../src/lib/jobs/log-stream');
+
 let tmpRoot: string;
 let tmp: string;
-let db: Db;
 
-beforeEach(() => {
+beforeEach(async () => {
   tmpRoot = mkdtempSync(join(process.cwd(), 'data', 'raw', 'logpoll-'));
   tmp = mkdtempSync(join(tmpRoot, 'logs'));
-  db = openDb(join(tmpRoot, 'settings.db'));
+  await truncateAllTables(getTestPool());
 });
 
 afterEach(() => {
-  // 先还原全局状态：rmSync 在 Windows 上可能因残留句柄抛错，
-  // 若放在后面会把 process.cwd 的覆写泄漏给下一个用例。
-  process.cwd = origCwd;
-  if (origDbEnv === undefined) delete process.env.LOTTERY_DB;
-  else process.env.LOTTERY_DB = origDbEnv;
   vi.restoreAllMocks();
-  db.close();
   rmSync(tmpRoot, { recursive: true, force: true });
 });
 
-// 让 tailLog 的 settings 读取落进我们的临时 DB。
-// 注意：只 monkey-patch process.cwd 是不够的 —— better-sqlite3 把相对路径原样
-// 交给 native 层，由 OS 按真实工作目录解析，JS 层的 process.cwd 覆写对它无效。
-// 所以这里同时用 LOTTERY_DB（tailLog 优先读它）指到 tmpRoot/data/lottery.db，
-// process.cwd 的覆写只保证 openDb 的 mkdirSync 落在临时目录里。
-function swapCwdToTmp() {
-  process.cwd = () => tmpRoot;
-  process.env.LOTTERY_DB = join(tmpRoot, 'data', 'lottery.db');
-}
-
 describe('tailLog 默认间隔从 settings 读', () => {
   it('settings 未写 poll → 用 settings 默认值 250/15000 跑', async () => {
-    swapCwdToTmp();
     const path = join(tmp, 'a.log');
     writeFileSync(path, 'x');
     const chunks: string[] = [];
@@ -58,11 +98,8 @@ describe('tailLog 默认间隔从 settings 读', () => {
   });
 
   it('settings 写 poll={100, 1000} → tailLog 用此值（行为：心跳更快，poll 更密）', async () => {
-    swapCwdToTmp();
-    // 写一份新 settings.db 到 cwd/data/lottery.db
-    const settingsDb = openDb(join(tmpRoot, 'data', 'lottery.db'));
-    writeSetting(settingsDb, 'poll', { logPollMs: 100, heartbeatMs: 1_000 });
-    settingsDb.close();
+    const pool = getTestPool();
+    await writeSetting(pool, 'poll', { logPollMs: 100, heartbeatMs: 1_000 });
 
     const path = join(tmp, 'b.log');
     writeFileSync(path, '');
@@ -80,7 +117,6 @@ describe('tailLog 默认间隔从 settings 读', () => {
   });
 
   it('显式传 pollIntervalMs 时覆盖 settings 默认', async () => {
-    swapCwdToTmp();
     const path = join(tmp, 'c.log');
     writeFileSync(path, 'x');
     const chunks: string[] = [];

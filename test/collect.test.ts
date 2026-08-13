@@ -1,17 +1,19 @@
 // test/collect.test.ts
+import './_lib/mock-client.js';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SOURCES } from '../src/lib/sources/registry.js';
-import { openDb } from '../src/lib/db/client.js';
+import { getTestPool } from './setup.js';
 import { upsertGame, upsertDraws, countDraws } from '../src/lib/db/upsert.js';
+import { truncateAllTables } from './_lib/truncate.js';
 
 describe('collect --replay 端到端', () => {
   let originalCwd: string;
   let tmp: string;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     originalCwd = process.cwd();
     tmp = mkdtempSync(join(tmpdir(), 'collect-'));
     process.chdir(tmp);
@@ -21,6 +23,7 @@ describe('collect --replay 端到端', () => {
       join('data', 'raw', 'pl3', '1.json'),
       JSON.stringify({ value: { list: [] } }),
     );
+    await truncateAllTables(getTestPool());
   });
 
   afterEach(() => {
@@ -34,9 +37,9 @@ describe('collect --replay 端到端', () => {
     for await (const d of pl3.fetchAll({ replay: true })) draws.push(d);
     expect(draws).toEqual([]);
 
-    const db = openDb(':memory:');
-    upsertGame(db, { code: 'pl3', name: '排列3', source: 'sporttery' });
-    upsertDraws(db, draws);
-    expect(countDraws(db, 'pl3')).toBe(0);
+    const pool = getTestPool();
+    await upsertGame(pool, { code: 'pl3', name: '排列3', source: 'sporttery' });
+    await upsertDraws(pool, draws);
+    expect(await countDraws(pool, 'pl3')).toBe(0);
   });
 });
