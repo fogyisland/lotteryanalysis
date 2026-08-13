@@ -3,40 +3,13 @@ import { writeFileSync, readFileSync, unlinkSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { getPoolConfig } from '../src/lib/db/config.js';
 import { SCHEMA, applyIndexes, applyMigrations } from '../src/lib/db/schema-mysql.js';
+import { loadEnvLocal } from './_lib/env.js';
 
 // Load MYSQL_* env vars from .env.local. vitest spawns globalSetup in a fresh
 // Node process — unlike `next dev` / `next test`, we don't inherit Next.js's
-// auto-loading. We deliberately do NOT use `@next/env.loadEnvConfig`: its
-// IIFE bundle relies on `require("fs")` resolving to a real fs module, but
-// Vite (vitest's loader) stubs CJS require calls in transformed modules and
-// `loadEnvConfig` returns `loadedEnvFiles: []` in this environment. A 10-line
-// parser is the lowest-risk fix; the file format we need (KEY=VALUE, #
-// comments, optional single/double-quoted value) is what `.env.local` in
-// this project actually uses — see `.env.example` for the shape.
+// auto-loading. See test/_lib/env.ts for why we don't use `@next/env.loadEnvConfig`
+// here (Vite's CJS-require stub breaks its fs access).
 loadEnvLocal();
-
-function loadEnvLocal(): void {
-  const envPath = resolve(process.cwd(), '.env.local');
-  if (!existsSync(envPath)) return;
-  const content = readFileSync(envPath, 'utf8');
-  for (const rawLine of content.split('\n')) {
-    const line = rawLine.trim();
-    if (!line || line.startsWith('#')) continue;
-    const eq = line.indexOf('=');
-    if (eq === -1) continue;
-    const key = line.slice(0, eq).trim();
-    let val = line.slice(eq + 1).trim();
-    if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
-      val = val.slice(1, -1);
-    }
-    // Don't override vars already set in the shell — same precedence rule
-    // `@next/env` uses (process.env wins). Lets CI set MYSQL_HOST=db and
-    // override .env.local without editing files.
-    if (process.env[key] === undefined) {
-      process.env[key] = val;
-    }
-  }
-}
 
 /**
  * Vitest globalSetup entrypoint. Runs once per `vitest` invocation in a separate

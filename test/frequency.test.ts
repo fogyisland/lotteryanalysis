@@ -30,7 +30,7 @@ describe('mainNumberFrequency', () => {
   it('统计每号出现次数，last_seen 取最新一期', async () => {
     const pool = getTestPool();
     await upsertGame(pool, { code: 'ssq', name: '双色球', source: 'cwl' });
-    await upsertDraws(pool, [
+    await upsertDraws([
       draw('2024001', '2024-01-01', ['01', '02', '03', '04', '05', '06']),
       draw('2024002', '2024-01-03', ['01', '07', '08', '09', '10', '11']),
     ]);
@@ -50,7 +50,7 @@ describe('mainNumberFrequency', () => {
   it('超出 mainMax 的号码忽略', async () => {
     const pool = getTestPool();
     await upsertGame(pool, { code: 'ssq', name: '双色球', source: 'cwl' });
-    await upsertDraws(pool, [
+    await upsertDraws([
       draw('2024001', '2024-01-01', ['99', '01', '02', '03', '04', '05']),
     ]);
     const f = await mainNumberFrequency(pool, 'ssq', 33);
@@ -61,7 +61,7 @@ describe('mainNumberFrequency', () => {
   it('号码按数字升序输出', async () => {
     const pool = getTestPool();
     await upsertGame(pool, { code: 'ssq', name: '双色球', source: 'cwl' });
-    await upsertDraws(pool, [draw('2024001', '2024-01-01', ['05', '01', '03'])]);
+    await upsertDraws([draw('2024001', '2024-01-01', ['05', '01', '03'])]);
     const f = await mainNumberFrequency(pool, 'ssq', 33);
     const numbers = f.map((x) => x.number);
     expect(numbers).toEqual([...numbers].sort((a, b) => Number(a) - Number(b)));

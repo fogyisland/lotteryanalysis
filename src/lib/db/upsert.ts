@@ -24,7 +24,6 @@ export async function upsertGame(db: Db, game: GameMeta): Promise<void> {
  * 不传则写 NULL——历史数据 / 重跑旧库时维持原样。
  */
 export async function upsertDraws(
-  db: Db,
   draws: NormalizedDraw[],
   batchId?: string | null,
 ): Promise<void> {

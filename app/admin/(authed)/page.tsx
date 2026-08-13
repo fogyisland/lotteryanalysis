@@ -1,7 +1,6 @@
 // app/admin/(authed)/page.tsx
 import { adminListGames } from '../../lib/db';
 import { listRecentJobs } from '../../../src/lib/jobs/db';
-import { pool } from '../../../src/lib/db/client';
 import { AdminTable } from '../AdminTable';
 import { CollectControls } from '../CollectControls';
 import { RecentJobs } from '../RecentJobs';
@@ -12,7 +11,7 @@ export default async function AdminPage() {
   // adminListGames → 内部 readPool（connectionLimit: 1, 轻量读连接）
   // listRecentJobs  → 共享 writer pool（jobs 表未来会被采集更新，写连接已就绪）
   const rows = await adminListGames();
-  const jobs = await listRecentJobs(pool, 20);
+  const jobs = await listRecentJobs(20);
 
   return (
     <>

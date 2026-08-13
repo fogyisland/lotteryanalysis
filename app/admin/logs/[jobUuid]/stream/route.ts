@@ -1,5 +1,4 @@
 import { NextRequest } from 'next/server';
-import { pool } from '../../../../../src/lib/db/client';
 import { getJob } from '../../../../../src/lib/jobs/db';
 import { getSession } from '../../../../../src/lib/auth/session';
 import { readLogFrom, tailLog } from '../../../../../src/lib/jobs/log-stream';
@@ -25,7 +24,7 @@ export async function GET(
   }
 
   const { jobUuid } = await params;
-  const job = await getJob(pool, jobUuid);
+  const job = await getJob(jobUuid);
   if (!job) {
     return new Response('not_found', { status: 404 });
   }
@@ -72,7 +71,7 @@ export async function GET(
 
         // tailLog 退出后再查一次 status，发 end event
         let finalStatus = job.status;
-        const j = await getJob(pool, jobUuid);
+        const j = await getJob(jobUuid);
         if (j) finalStatus = j.status;
         safeEnqueue(encoder.encode(`event: end\ndata: ${finalStatus}\n\n`));
         controller.close();

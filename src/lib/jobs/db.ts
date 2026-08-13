@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import type { Db } from '../db/client';
+import { pool } from '../db/client';
+import { firstRow } from '../db/util';
 
 export type JobStatus =
   | 'pending' | 'running' | 'done' | 'failed' | 'cancelled' | 'rolled_back';
@@ -62,6 +63,14 @@ interface JobRow {
 }
 
 function rowToJob(r: JobRow): Job {
+  let options: Record<string, unknown> = {};
+  try {
+    options = r.options ? (JSON.parse(r.options) as Record<string, unknown>) : {};
+  } catch {
+    // Malformed JSON: don't crash on read — surface the row without options
+    // so callers can still see status/logPath/etc.
+    options = {};
+  }
   return {
     id: r.id,
     jobUuid: r.job_uuid,
@@ -76,7 +85,7 @@ function rowToJob(r: JobRow): Job {
     logPath: r.log_path,
     exitCode: r.exit_code,
     error: r.error,
-    options: r.options ? (JSON.parse(r.options) as { replay?: boolean }) : {},
+    options: options as { replay?: boolean },
   };
 }
 
@@ -88,8 +97,8 @@ const COLUMN_MAP: Record<keyof JobStatusUpdate, string> = {
   error: 'error',
 };
 
-export async function insertJob(db: Db, job: JobInsert): Promise<Job> {
-  await db.query(
+export async function insertJob(job: JobInsert): Promise<Job> {
+  await pool.query(
     `INSERT INTO jobs (
        job_uuid, game_code, scope, batch_id, status,
        trigger_user_id, finished_at, pid, log_path,
@@ -101,13 +110,13 @@ export async function insertJob(db: Db, job: JobInsert): Promise<Job> {
       job.exitCode, job.error, JSON.stringify(job.options ?? {}),
     ],
   );
-  const fetched = await getJob(db, job.jobUuid);
+  const fetched = await getJob(job.jobUuid);
   if (!fetched) throw new Error('insertJob succeeded but getJob returned null');
   return fetched;
 }
 
 export async function updateJobStatus(
-  db: Db, jobUuid: string, fields: JobStatusUpdate,
+  jobUuid: string, fields: JobStatusUpdate,
 ): Promise<void> {
   const sets: string[] = [];
   const args: (string | number | null)[] = [];
@@ -118,46 +127,45 @@ export async function updateJobStatus(
   }
   if (sets.length === 0) return;
   args.push(jobUuid);
-  await db.query(`UPDATE jobs SET ${sets.join(', ')} WHERE job_uuid = ?`, args);
+  await pool.query(`UPDATE jobs SET ${sets.join(', ')} WHERE job_uuid = ?`, args);
 }
 
-export async function getJob(db: Db, jobUuid: string): Promise<Job | null> {
-  const [rows] = await db.query(
+export async function getJob(jobUuid: string): Promise<Job | null> {
+  const [rows] = await pool.query(
     `SELECT * FROM jobs WHERE job_uuid = ?`,
     [jobUuid],
   );
-  const row = (rows as JobRow[])[0];
+  const row = firstRow<JobRow>(rows);
   return row ? rowToJob(row) : null;
 }
 
-export async function findRunningJobForGame(db: Db, gameCode: string): Promise<Job | null> {
-  const [rows] = await db.query(
+export async function findRunningJobForGame(gameCode: string): Promise<Job | null> {
+  const [rows] = await pool.query(
     `SELECT * FROM jobs WHERE game_code = ? AND status = 'running' LIMIT 1`,
     [gameCode],
   );
-  const row = (rows as JobRow[])[0];
+  const row = firstRow<JobRow>(rows);
   return row ? rowToJob(row) : null;
 }
 
-export async function listRecentJobs(db: Db, limit = 20): Promise<Job[]> {
-  const [rows] = await db.query(
+export async function listRecentJobs(limit = 20): Promise<Job[]> {
+  const [rows] = await pool.query(
     `SELECT * FROM jobs ORDER BY started_at DESC LIMIT ?`,
     [limit],
   );
   return (rows as JobRow[]).map(rowToJob);
 }
 
-export async function getJobDrawCount(db: Db, batchId: string, gameCode: string): Promise<number> {
-  const [rows] = await db.query(
+export async function getJobDrawCount(batchId: string, gameCode: string): Promise<number> {
+  const [rows] = await pool.query(
     `SELECT count(*) AS c FROM draws WHERE game_code = ? AND batch_id = ?`,
     [gameCode, batchId],
   );
-  const row = (rows as Array<{ c: number }>)[0];
-  return row?.c ?? 0;
+  return firstRow<{ c: number }>(rows)?.c ?? 0;
 }
 
-export async function listRunningJobs(db: Db): Promise<Job[]> {
-  const [rows] = await db.query(
+export async function listRunningJobs(): Promise<Job[]> {
+  const [rows] = await pool.query(
     `SELECT * FROM jobs WHERE status = 'running' ORDER BY started_at ASC`,
     [],
   );

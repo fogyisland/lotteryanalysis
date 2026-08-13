@@ -2,32 +2,13 @@ import { createPool, type Pool } from 'mysql2/promise';
 import { readFileSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { getPoolConfig } from '../src/lib/db/config.js';
+import { loadEnvLocal } from './_lib/env.js';
 
 // Load MYSQL_* env vars from .env.local. Each test worker is a fresh Node
 // process spawned by vitest, and globalSetup's env doesn't propagate to it.
-// See test/global-setup.ts for why we don't use `@next/env.loadEnvConfig`
-// here (Vite's CJS-require stub breaks its fs access).
+// See test/_lib/env.ts for why we don't use `@next/env.loadEnvConfig` here
+// (Vite's CJS-require stub breaks its fs access).
 loadEnvLocal();
-
-function loadEnvLocal(): void {
-  const envPath = resolve(process.cwd(), '.env.local');
-  if (!existsSync(envPath)) return;
-  const content = readFileSync(envPath, 'utf8');
-  for (const rawLine of content.split('\n')) {
-    const line = rawLine.trim();
-    if (!line || line.startsWith('#')) continue;
-    const eq = line.indexOf('=');
-    if (eq === -1) continue;
-    const key = line.slice(0, eq).trim();
-    let val = line.slice(eq + 1).trim();
-    if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
-      val = val.slice(1, -1);
-    }
-    if (process.env[key] === undefined) {
-      process.env[key] = val;
-    }
-  }
-}
 
 /**
  * Per-test-file worker setup. Runs in each vitest worker process, after

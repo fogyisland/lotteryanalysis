@@ -280,7 +280,11 @@ async function runMigration(dryRun: boolean): Promise<void> {
       console.log('Dry run. MySQL row counts (must be 0 for a clean run):');
       for (const r of results) {
         const actual = await rowCount(conn, r.table);
-        console.log(`  ${r.table.padEnd(16)} ${fmt(actual)} (delta ${fmt(actual - 0)})`);
+        // delta vs expected post-migration (= 0 for clean run); surfaces
+        // leftover rows from a prior aborted run.
+        const delta = actual - 0;
+        const note = delta === 0 ? 'clean' : `+${fmt(delta)} from prior migration`;
+        console.log(`  ${r.table.padEnd(16)} ${fmt(actual)} (${note})`);
       }
     } else {
       console.log('Migration complete. MySQL row counts:');

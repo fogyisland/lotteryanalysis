@@ -1,6 +1,5 @@
 'use server';
 
-import { pool } from '../../../src/lib/db/client';
 import { getSession } from '../../../src/lib/auth/session';
 import { SOURCES } from '../../../src/lib/sources/registry';
 import { spawnCollect, cancelByPid, JobRunningError } from '../../../src/lib/jobs/runner';
@@ -19,7 +18,7 @@ export async function triggerCollectAction(gameCode: string): Promise<TriggerRes
   }
 
   try {
-    const { jobUuid } = await spawnCollect(pool, {
+    const { jobUuid } = await spawnCollect({
       gameCode,
       scope: 'single',
       triggerUserId: session.userId,
@@ -40,7 +39,7 @@ export async function triggerCollectAllAction(): Promise<TriggerAllResult> {
   const jobUuids: string[] = [];
   for (const source of SOURCES) {
     try {
-      const { jobUuid } = await spawnCollect(pool, {
+      const { jobUuid } = await spawnCollect({
         gameCode: source.code,
         scope: 'all',
         triggerUserId: session.userId,
@@ -60,7 +59,7 @@ export async function cancelJobAction(jobUuid: string): Promise<CancelResult> {
   const session = await getSession();
   if (!session) return { ok: false, error: 'no_session' };
 
-  const job = await getJob(pool, jobUuid);
+  const job = await getJob(jobUuid);
   if (!job) return { ok: false, error: 'not_found' };
   if (job.status !== 'running' || job.pid === null) {
     return { ok: false, error: 'not_running' };
@@ -74,7 +73,7 @@ export async function rollbackJobAction(jobUuid: string): Promise<RollbackResult
   if (!session) return { ok: false, error: 'no_session' };
 
   try {
-    const { deletedDraws } = await rollbackJob(pool, jobUuid);
+    const { deletedDraws } = await rollbackJob(jobUuid);
     return { ok: true, deletedDraws };
   } catch (e) {
     if (e instanceof UnknownJobError) return { ok: false, error: 'unknown_job' };

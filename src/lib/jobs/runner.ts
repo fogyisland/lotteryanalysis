@@ -1,7 +1,6 @@
 import { spawn, type ChildProcess, type SpawnOptions as NodeSpawnOptions } from 'node:child_process';
 import { join, dirname } from 'node:path';
 import { mkdirSync } from 'node:fs';
-import type { Db } from '../db/client';
 import { findRunningJobForGame, insertJob, updateJobStatus, randomUUID } from './db';
 
 export interface SpawnOptions {
@@ -26,15 +25,15 @@ export class JobRunningError extends Error {
   }
 }
 
-export async function spawnCollect(db: Db, opts: SpawnOptions): Promise<SpawnResult> {
-  const existing = await findRunningJobForGame(db, opts.gameCode);
+export async function spawnCollect(opts: SpawnOptions): Promise<SpawnResult> {
+  const existing = await findRunningJobForGame(opts.gameCode);
   if (existing) throw new JobRunningError(existing.jobUuid);
 
   const jobUuid = randomUUID();
   const batchId = randomUUID();
   const logPath = join('data', 'raw', opts.gameCode, '.log', `${batchId}.log`);
 
-  await insertJob(db, {
+  await insertJob({
     jobUuid,
     gameCode: opts.gameCode,
     scope: opts.scope,
@@ -68,7 +67,7 @@ export async function spawnCollect(db: Db, opts: SpawnOptions): Promise<SpawnRes
   };
   const child: ChildProcess = spawn('npx', args, spawnOpts);
 
-  await updateJobStatus(db, jobUuid, { status: 'running', pid: child.pid ?? null });
+  await updateJobStatus(jobUuid, { status: 'running', pid: child.pid ?? null });
   child.unref();
 
   return { jobUuid, batchId, pid: child.pid ?? null, logPath };

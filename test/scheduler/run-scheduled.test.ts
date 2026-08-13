@@ -18,7 +18,7 @@ describe('runScheduledCollect', () => {
   it('遍历 SOURCES 去重后逐个 spawnCollect', async () => {
     const pool = getTestPool();
     const unique = [...new Set(SOURCES.map((s) => s.code))];
-    const spy = vi.spyOn(runner, 'spawnCollect').mockImplementation(async (_db, o) => ({
+    const spy = vi.spyOn(runner, 'spawnCollect').mockImplementation(async (o) => ({
       jobUuid: `j-${o.gameCode}`,
       batchId: 'b',
       pid: 1,
@@ -27,7 +27,7 @@ describe('runScheduledCollect', () => {
     const r = await runScheduledCollect(pool);
     expect(spy).toHaveBeenCalledTimes(unique.length);
     for (const call of spy.mock.calls) {
-      expect(call[1]).toMatchObject({ scope: 'all', replay: false });
+      expect(call[0]).toMatchObject({ scope: 'all', replay: false });
     }
     expect(r.jobUuids.length).toBe(unique.length);
     expect(r.skippedGames).toEqual([]);
@@ -36,7 +36,7 @@ describe('runScheduledCollect', () => {
   it('spawnCollect 抛 JobRunningError → 该 game 进 skippedGames', async () => {
     const pool = getTestPool();
     let calls = 0;
-    vi.spyOn(runner, 'spawnCollect').mockImplementation(async (_db, o) => {
+    vi.spyOn(runner, 'spawnCollect').mockImplementation(async (o) => {
       calls++;
       if (o.gameCode === 'ssq' && calls === 1) {
         throw new runner.JobRunningError('existing-uuid');

@@ -1,6 +1,6 @@
 import { rmSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { tx, pool, type Db } from '../db/client';
+import { tx } from '../db/client';
 import { toMySQLDatetime } from '../db/util';
 import { getJob, updateJobStatus } from './db';
 
@@ -16,8 +16,8 @@ export class NoBatchError extends Error {
   }
 }
 
-export async function rollbackJob(db: Db, jobUuid: string): Promise<{ deletedDraws: number }> {
-  const job = await getJob(db, jobUuid);
+export async function rollbackJob(jobUuid: string): Promise<{ deletedDraws: number }> {
+  const job = await getJob(jobUuid);
   if (!job) throw new UnknownJobError(jobUuid);
   if (!job.batchId) throw new NoBatchError(jobUuid);
 
@@ -28,7 +28,7 @@ export async function rollbackJob(db: Db, jobUuid: string): Promise<{ deletedDra
       [job.gameCode, job.batchId],
     );
     deletedDraws = Number((info as { affectedRows: number }).affectedRows);
-    await updateJobStatus(pool, jobUuid, {
+    await updateJobStatus(jobUuid, {
       status: 'rolled_back',
       finishedAt: toMySQLDatetime(new Date().toISOString()),
     });

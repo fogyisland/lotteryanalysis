@@ -14,6 +14,6 @@ cp "$SERVICE_FILE" /etc/systemd/system/lottery.service
 systemctl daemon-reload
 systemctl enable lottery.service
 echo "installed. now:"
-echo "  1. cp .env.example /opt/lottery/.env  (set SESSION_SECRET, LOTTERY_DB)"
+echo "  1. cp .env.example /opt/lottery/.env  (set SESSION_SECRET, MYSQL_HOST, MYSQL_USER, MYSQL_PASSWORD, MYSQL_DATABASE)"
 echo "  2. systemctl start lottery.service"
 echo "  3. systemctl status lottery.service"

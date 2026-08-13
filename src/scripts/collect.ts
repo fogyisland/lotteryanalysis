@@ -2,7 +2,7 @@ import { createWriteStream } from 'node:fs';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { pool } from '../lib/db/client';
-import { toMySQLDatetime } from '../lib/db/util';
+import { firstRow, toMySQLDatetime } from '../lib/db/util';
 import { upsertGame, upsertDraws, countDraws, backfillFirstIssueDate } from '../lib/db/upsert';
 import { SOURCES } from '../lib/sources/registry';
 import type { NormalizedDraw } from '../lib/sources/types';
@@ -103,7 +103,7 @@ async function main(): Promise<void> {
       continue;
     }
 
-    await upsertDraws(pool, draws, args.batchId);
+    await upsertDraws(draws, args.batchId);
     await backfillFirstIssueDate(pool, source.code);
 
     const total = await countDraws(pool, source.code);
@@ -111,7 +111,7 @@ async function main(): Promise<void> {
       'SELECT min(draw_date) AS d FROM draws WHERE game_code=?',
       [source.code],
     );
-    const earliest = (earliestRows as Array<{ d: string | null }>)[0];
+    const earliest = firstRow<{ d: string | null }>(earliestRows);
     const secs = ((Date.now() - started) / 1000).toFixed(1);
 
     console.log(
@@ -121,7 +121,7 @@ async function main(): Promise<void> {
   }
 
   const [grandRows] = await pool.query('SELECT count(*) AS c FROM draws', []);
-  const grand = (grandRows as Array<{ c: number }>)[0] ?? { c: 0 };
+  const grand = firstRow<{ c: number }>(grandRows) ?? { c: 0 };
   console.log(`\n合计 ${fmt(grand.c)} 期`);
 
   if (cancelled) {
@@ -145,7 +145,7 @@ async function finishJob(args: Args, status: 'done' | 'failed' | 'cancelled', er
       exitCode,
       error,
     };
-    await updateJobStatus(pool, args.jobId, update);
+    await updateJobStatus(args.jobId, update);
   } catch (e) {
     console.error(`[!] 更新 jobs 失败：${(e as Error).message}`);
   }

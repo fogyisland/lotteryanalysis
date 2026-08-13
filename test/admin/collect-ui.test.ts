@@ -104,7 +104,7 @@ describe('RecentJobs 日志链接', () => {
       `INSERT INTO jobs (job_uuid, game_code, scope, batch_id, status, log_path, options)
        VALUES ('abc-1234', 'ssq', 'single', 'b1', 'done', 'data/raw/ssq/.log/x.log', '{}')`,
     );
-    const jobs = await listRecentJobs(pool, 10);
+    const jobs = await listRecentJobs(10);
     expect(jobs).toHaveLength(1);
 
     const out = html(createElement(RecentJobs, { jobs }));

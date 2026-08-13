@@ -5,3 +5,13 @@
 export function toMySQLDatetime(iso: string): string {
   return iso.slice(0, 19).replace('T', ' ');
 }
+
+// mysql2 returns `pool.query()` rows as `RowDataPacket[]`. The pattern
+// `(rows as Array<{...}>)[0]!` shows up everywhere we extract a single row
+// for a COUNT/SELECT-LIMIT-1 lookup — non-null assertion is required
+// because TS doesn't narrow `rows[0]` from `T | undefined` through a cast.
+// This helper centralizes the cast + lookup so callers get `T | undefined`
+// directly without needing the `!`.
+export function firstRow<T>(rows: unknown): T | undefined {
+  return (rows as T[])[0];
+}

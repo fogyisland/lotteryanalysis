@@ -57,7 +57,7 @@ describe('spawnCollect (mock child_process.spawn)', () => {
     const fakeChild = { pid: 99999, unref: () => {} } as unknown as cp.ChildProcess;
     vi.mocked(cp.spawn).mockReturnValue(fakeChild);
 
-    const result = await spawnCollect(pool, { gameCode: 'ssq', scope: 'single', triggerUserId: 1 });
+    const result = await spawnCollect({ gameCode: 'ssq', scope: 'single', triggerUserId: 1 });
     expect(cp.spawn).toHaveBeenCalledOnce();
     const [cmd, args, opts] = vi.mocked(cp.spawn).mock.calls[0]!;
     expect(cmd).toBe('npx');
@@ -69,7 +69,7 @@ describe('spawnCollect (mock child_process.spawn)', () => {
     ]));
     expect((opts as cp.SpawnOptions).detached).toBe(true);
 
-    const job = (await getJob(pool, result.jobUuid))!;
+    const job = (await getJob(result.jobUuid))!;
     expect(job.status).toBe('running');
     expect(job.pid).toBe(99999);
     expect(job.gameCode).toBe('ssq');
@@ -81,13 +81,13 @@ describe('spawnCollect (mock child_process.spawn)', () => {
 
   it('spawnCollect 同 game 已有 running 时抛错', async () => {
     const pool = getTestPool();
-    await insertJob(pool, {
+    await insertJob({
       jobUuid: 'existing', gameCode: 'ssq', scope: 'single', batchId: 'b-old',
       status: 'running', triggerUserId: null, finishedAt: null, pid: 1,
       logPath: '/x', exitCode: null, error: null, options: {},
     });
     vi.mocked(cp.spawn).mockReturnValue({ pid: 2, unref: () => {} } as unknown as cp.ChildProcess);
-    await expect(spawnCollect(pool, { gameCode: 'ssq', scope: 'single', triggerUserId: null }))
+    await expect(spawnCollect({ gameCode: 'ssq', scope: 'single', triggerUserId: null }))
       .rejects.toThrow(/running|正在跑/);
     expect(cp.spawn).not.toHaveBeenCalled();
   });
@@ -121,21 +121,21 @@ describe('rollbackJob', () => {
 
   it('rollbackJob 删 draws WHERE batch_id + 删 raw 目录 + jobs.status=rolled_back', async () => {
     const pool = getTestPool();
-    await upsertDraws(pool, [draw(), draw({ issue: '2026002' }), draw({ issue: '2026003' })], 'b-rollback');
+    await upsertDraws([draw(), draw({ issue: '2026002' }), draw({ issue: '2026003' })], 'b-rollback');
     const rawDir = join('data', 'raw', 'ssq', 'b-rollback');
     mkdirSync(rawDir, { recursive: true });
     writeFileSync(join(rawDir, 'fake.json'), '{}');
 
-    await insertJob(pool, {
+    await insertJob({
       jobUuid: 'job-rb', gameCode: 'ssq', scope: 'single', batchId: 'b-rollback',
       status: 'failed', triggerUserId: null, finishedAt: null, pid: null,
       logPath: '/x', exitCode: 1, error: 'network', options: {},
     });
 
-    const { deletedDraws } = await rollbackJob(pool, 'job-rb');
+    const { deletedDraws } = await rollbackJob('job-rb');
     expect(deletedDraws).toBe(3);
     expect(existsSync(rawDir)).toBe(false);
-    const job = (await getJob(pool, 'job-rb'))!;
+    const job = (await getJob('job-rb'))!;
     expect(job.status).toBe('rolled_back');
     expect(((job.finishedAt as unknown) instanceof Date ? (job.finishedAt as unknown as Date).toISOString() : String(job.finishedAt))).toMatch(/^\d{4}-\d{2}-\d{2}/);
 
@@ -147,18 +147,18 @@ describe('rollbackJob', () => {
 
   it('rollbackJob raw 目录不存在时 noop（仅删 DB）', async () => {
     const pool = getTestPool();
-    await upsertDraws(pool, [draw()], 'b-nofiles');
-    await insertJob(pool, {
+    await upsertDraws([draw()], 'b-nofiles');
+    await insertJob({
       jobUuid: 'job-nf', gameCode: 'ssq', scope: 'single', batchId: 'b-nofiles',
       status: 'failed', triggerUserId: null, finishedAt: null, pid: null,
       logPath: '/x', exitCode: 1, error: null, options: {},
     });
-    await expect(rollbackJob(pool, 'job-nf')).resolves.toBeDefined();
-    expect((await getJob(pool, 'job-nf'))!.status).toBe('rolled_back');
+    await expect(rollbackJob('job-nf')).resolves.toBeDefined();
+    expect((await getJob('job-nf'))!.status).toBe('rolled_back');
   });
 
   it('rollbackJob 不存在的 jobUuid 抛错', async () => {
     const pool = getTestPool();
-    await expect(rollbackJob(pool, 'no-such')).rejects.toThrow();
+    await expect(rollbackJob('no-such')).rejects.toThrow();
   });
 });

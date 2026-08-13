@@ -1,4 +1,4 @@
-import type { Db } from '../db/client';
+import { pool } from '../db/client';
 import { toMySQLDatetime } from '../db/util';
 import { runScheduledCollect } from './run-scheduled';
 import { pidAlive } from './pid-alive';
@@ -33,14 +33,14 @@ function ymd(d: Date): string {
   return `${y}-${m}-${day}`;
 }
 
-export async function tick(db: Db, now: Date): Promise<TickResult> {
+export async function tick(now: Date): Promise<TickResult> {
   const result: TickResult = { scheduleTriggered: false, watchdogRecovered: 0 };
 
   // 调度分支：只在 settings 表里实际存在 schedule 行且 fireAt 合法时才触发。
   // 不走 getScheduleTime()，因为它会在解析失败时回退到默认值，会让 watchdog
   // 测试（不写 schedule）也误触发 dispatch 并真实 spawn 8 个 job。
   let fireAt: Date | null = null;
-  const [schedRows] = await db.query(
+  const [schedRows] = await pool.query(
     `SELECT value FROM settings WHERE \`key\` = 'schedule'`,
     [],
   );
@@ -55,14 +55,14 @@ export async function tick(db: Db, now: Date): Promise<TickResult> {
   }
   if (fireAt && now >= fireAt) {
     const todayKey = ymd(now);
-    const last = await getLastTriggeredDate(db);
+    const last = await getLastTriggeredDate(pool);
     if (last !== todayKey) {
       try {
-        await runScheduledCollect(db, { triggerUserId: null });
-        await markTriggeredToday(db);
+        await runScheduledCollect(pool, { triggerUserId: null });
+        await markTriggeredToday(pool);
         result.scheduleTriggered = true;
       } catch (e) {
-        await fireWebhook(db, {
+        await fireWebhook(pool, {
           source: 'lottery',
           event: 'schedule_failed',
           ts: now.toISOString(),
@@ -73,15 +73,15 @@ export async function tick(db: Db, now: Date): Promise<TickResult> {
   }
 
   // watchdog
-  for (const job of await listRunningJobs(db)) {
+  for (const job of await listRunningJobs()) {
     // pid=null 直接视为死（fail-fast），不依赖 pidAlive 的实现细节
     if (job.pid === null || !pidAlive(job.pid)) {
-      await updateJobStatus(db, job.jobUuid, {
+      await updateJobStatus(job.jobUuid, {
         status: 'failed',
         error: 'watchdog: pid dead',
         finishedAt: toMySQLDatetime(now.toISOString()),
       });
-      await fireWebhook(db, {
+      await fireWebhook(pool, {
         source: 'lottery',
         event: 'watchdog',
         ts: now.toISOString(),
@@ -96,8 +96,7 @@ export async function tick(db: Db, now: Date): Promise<TickResult> {
 
 export async function runTickSafely(): Promise<TickResult | undefined> {
   try {
-    const { pool } = await import('../db/client');
-    return await tick(pool, new Date());
+    return await tick(new Date());
   } catch (e) {
     console.error('[scheduler] tick failed:', e);
     return undefined;

@@ -39,7 +39,7 @@ describe('collect --replay 端到端', () => {
 
     const pool = getTestPool();
     await upsertGame(pool, { code: 'pl3', name: '排列3', source: 'sporttery' });
-    await upsertDraws(pool, draws);
+    await upsertDraws(draws);
     expect(await countDraws(pool, 'pl3')).toBe(0);
   });
 });

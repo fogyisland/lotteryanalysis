@@ -93,7 +93,7 @@ describe('collect.ts CLI flags + jobs', () => {
   it('--job-id 指向的 jobs 行在退出时被更新为 failed (空响应)', async () => {
     const dbPath = join(tmp, 't.db');
     const pool = getTestPool();
-    await insertJob(pool, {
+    await insertJob({
       jobUuid: 'job-test',
       gameCode: 'pl3', scope: 'single', batchId: 'b-test',
       status: 'running',
@@ -117,7 +117,7 @@ describe('collect.ts CLI flags + jobs', () => {
       new Promise<void>((r) => setTimeout(() => { try { proc!.kill('SIGTERM'); } catch {} r(); }, 8000)),
     ]);
 
-    const job = (await getJob(pool, 'job-test'))!;
+    const job = (await getJob('job-test'))!;
     expect(job.status).toBe('failed');
     expect(((job.finishedAt as unknown) instanceof Date ? (job.finishedAt as unknown as Date).toISOString() : String(job.finishedAt))).toMatch(/^\d{4}-\d{2}-\d{2}/);
     expect(sawFinish).toBe(true); // 主流程至少跑到了失败汇总
@@ -130,7 +130,7 @@ describe('collect.ts CLI flags + jobs', () => {
   it.skipIf(IS_WIN)('SIGTERM 触发后 jobs.status 被更新为 cancelled', async () => {
     const dbPath = join(tmp, 't.db');
     const pool = getTestPool();
-    await insertJob(pool, {
+    await insertJob({
       jobUuid: 'job-cancel',
       gameCode: 'ssq', scope: 'single', batchId: 'b-cancel',
       status: 'running',
@@ -146,7 +146,7 @@ describe('collect.ts CLI flags + jobs', () => {
     proc.kill('SIGTERM');
     await new Promise<void>((r) => proc!.on('exit', () => r()));
 
-    const job = (await getJob(pool, 'job-cancel'))!;
+    const job = (await getJob('job-cancel'))!;
     expect(['cancelled', 'failed']).toContain(job.status); // 取决于 SIGTERM 到达时机
   }, 30000);
 });

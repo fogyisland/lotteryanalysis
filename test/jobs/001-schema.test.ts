@@ -125,7 +125,7 @@ describe('upsertDraws 第三个参数 batchId', () => {
   it('写入每行', async () => {
     const pool = getTestPool();
     await upsertGame(pool, { code: 'ssq', name: '双色球', source: 'cwl' });
-    await upsertDraws(pool, [fixture, { ...fixture, issue: '2026002' }], 'batch-abc');
+    await upsertDraws([fixture, { ...fixture, issue: '2026002' }], 'batch-abc');
     const [rows] = await pool.query(
       `SELECT issue, batch_id FROM draws ORDER BY issue`,
     ) as [Array<{ issue: string; batch_id: string }>, unknown];
@@ -138,7 +138,7 @@ describe('upsertDraws 第三个参数 batchId', () => {
   it('不传 batchId 时 batch_id 为 NULL', async () => {
     const pool = getTestPool();
     await upsertGame(pool, { code: 'ssq', name: '双色球', source: 'cwl' });
-    await upsertDraws(pool, [fixture]);
+    await upsertDraws([fixture]);
     const [rows] = await pool.query(
       `SELECT batch_id FROM draws`,
     ) as [Array<{ batch_id: string | null }>, unknown];

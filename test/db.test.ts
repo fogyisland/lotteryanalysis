@@ -112,7 +112,7 @@ async function setup() {
 describe('upsertDraws', () => {
   it('写入一期并能完整读回', async () => {
     const pool = await setup();
-    await upsertDraws(pool, [draw()]);
+    await upsertDraws([draw()]);
 
     const [rows] = await pool.query(
       `SELECT * FROM draws WHERE game_code=? AND issue=?`,
@@ -143,7 +143,7 @@ describe('upsertDraws', () => {
     const pool = await setup();
     const batch = [draw(), draw({ issue: '2026090', drawDate: '2026-08-06' })];
 
-    await upsertDraws(pool, batch);
+    await upsertDraws(batch);
     const snapshot = async () => ({
       draws: (await pool.query(
         `SELECT game_code,issue,draw_date,numbers_main,numbers_special,sales_amount,pool_amount FROM draws ORDER BY issue`,
@@ -157,15 +157,15 @@ describe('upsertDraws', () => {
     });
     const before = await snapshot();
 
-    await upsertDraws(pool, batch);
+    await upsertDraws(batch);
     expect(await snapshot()).toEqual(before);
     expect(await countDraws(pool, 'ssq')).toBe(2);
   });
 
   it('官方事后订正数据时覆盖旧值', async () => {
     const pool = await setup();
-    await upsertDraws(pool, [draw({ poolAmount: 100 })]);
-    await upsertDraws(pool, [draw({ poolAmount: 999 })]);
+    await upsertDraws([draw({ poolAmount: 100 })]);
+    await upsertDraws([draw({ poolAmount: 999 })]);
 
     const [rows] = await pool.query(
       `SELECT pool_amount FROM draws WHERE issue=?`,
@@ -177,11 +177,11 @@ describe('upsertDraws', () => {
 
   it('奖级减少时清除残留的旧奖级行', async () => {
     const pool = await setup();
-    await upsertDraws(pool, [draw()]);
+    await upsertDraws([draw()]);
     const [c1] = await pool.query(`SELECT count(*) c FROM prize_tiers`) as [Array<{ c: number }>, unknown];
     expect(c1[0]!.c).toBe(2);
 
-    await upsertDraws(pool, [draw({
+    await upsertDraws([draw({
       prizeTiers: [
         { tierKey: '1', tierLabel: '一等奖', tierOrder: 0, winnerCount: 4, prizePerBet: 1000000000, totalPrize: null },
       ],
@@ -192,14 +192,14 @@ describe('upsertDraws', () => {
 
   it('中奖地区为空时不写入任何行', async () => {
     const pool = await setup();
-    await upsertDraws(pool, [draw({ winnerRegions: [] })]);
+    await upsertDraws([draw({ winnerRegions: [] })]);
     const [c] = await pool.query(`SELECT count(*) c FROM winner_regions`) as [Array<{ c: number }>, unknown];
     expect(c[0]!.c).toBe(0);
   });
 
   it('零注中奖的奖级正常写入且为 0', async () => {
     const pool = await setup();
-    await upsertDraws(pool, [draw({
+    await upsertDraws([draw({
       prizeTiers: [
         { tierKey: '1', tierLabel: '一等奖', tierOrder: 0, winnerCount: 0, prizePerBet: 0, totalPrize: null },
       ],
@@ -212,7 +212,7 @@ describe('upsertDraws', () => {
 describe('backfillFirstIssueDate', () => {
   it('取该彩种最早的开奖日期回填到 games', async () => {
     const pool = await setup();
-    await upsertDraws(pool, [
+    await upsertDraws([
       draw({ issue: '2026091', drawDate: '2026-08-09' }),
       draw({ issue: '2003001', drawDate: '2003-02-23' }),
     ]);
