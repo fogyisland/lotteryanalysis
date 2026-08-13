@@ -8,7 +8,7 @@ export default async function NumbersPage({ params }: { params: Promise<{ code: 
   const meta = getGameMeta(code);
   if (!meta) notFound();
 
-  const freq = mainNumberFrequency(code, meta.mainMax);
+  const freq = await mainNumberFrequency(code, meta.mainMax);
 
   const totalDraws = freq.reduce((s, r) => s + r.count, 0) / meta.mainCount;
   const avgPerNumber = totalDraws > 0 ? totalDraws / meta.mainMax : 0;

@@ -1,6 +1,6 @@
 import { open, stat } from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
-import { openDb, DEFAULT_DB_PATH } from '../db/client';
+import { pool } from '../db/client';
 import { getPollIntervals, type PollConfig } from '../settings';
 
 const RAW_ROOT = resolve(process.cwd(), 'data/raw') + sep;
@@ -61,13 +61,8 @@ export async function tailLog(opts: TailOptions): Promise<void> {
     (opts.onHeartbeat !== undefined && opts.heartbeatIntervalMs === undefined);
   let intervals: PollConfig = { logPollMs: 0, heartbeatMs: 0 };
   if (needsDefaults) {
-    // 读完立刻关连接 —— tailLog 可能跑很久（SSE 长连接），不能一直占着 sqlite 句柄。
-    const settingsDb = openDb(process.env.LOTTERY_DB ?? DEFAULT_DB_PATH);
-    try {
-      intervals = getPollIntervals(settingsDb);
-    } finally {
-      settingsDb.close();
-    }
+    // pool 是 module-level 单例，无需手动开/关。getPollIntervals 是 async。
+    intervals = await getPollIntervals(pool);
   }
   const pollIntervalMs = opts.pollIntervalMs ?? intervals.logPollMs;
   const heartbeatIntervalMs = opts.heartbeatIntervalMs ?? intervals.heartbeatMs;

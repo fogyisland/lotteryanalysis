@@ -34,10 +34,13 @@ function statusBadge(fetchedAt: string | null): { className: string; label: stri
   return { className: 'admin-badge', label: `${days} 天前` };
 }
 
-export function AdminTable({ rows }: { rows: GameAdminRow[] }) {
+export async function AdminTable({ rows }: { rows: GameAdminRow[] }) {
   if (rows.length === 0) {
     return <p className="empty">数据库无彩种记录</p>;
   }
+  const fetchesByCode = Object.fromEntries(
+    await Promise.all(rows.map(async (r) => [r.code, await recentFetchTimes(r.code, 5)] as const)),
+  );
   return (
     <table className="draws">
       <thead>
@@ -55,7 +58,7 @@ export function AdminTable({ rows }: { rows: GameAdminRow[] }) {
         {rows.map((r) => {
           const badge = statusBadge(r.last_fetched_at);
           const archives = listArchives(r.code);
-          const fetches = recentFetchTimes(r.code, 5);
+          const fetches = fetchesByCode[r.code] ?? [];
           return (
             <Fragment key={r.code}>
               <tr>

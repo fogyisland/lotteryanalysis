@@ -8,7 +8,7 @@ export default async function TrendPage({ params }: { params: Promise<{ code: st
   const meta = getGameMeta(code);
   if (!meta) notFound();
 
-  const rows = yearlyStats(code).map((r) => ({
+  const rows = (await yearlyStats(code)).map((r) => ({
     year: r.year,
     total_sales_yuan: r.total_sales !== null ? r.total_sales / 100 : null,
     avg_pool_yuan: r.avg_pool !== null ? r.avg_pool / 100 : null,

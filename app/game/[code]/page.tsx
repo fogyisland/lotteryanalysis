@@ -11,10 +11,10 @@ function fmtYuan(cents: number | null): string {
 export default async function GamePage({ params }: { params: Promise<{ code: string }> }) {
   const { code } = await params;
   const meta = getGameMeta(code);
-  const summary = gameSummary(code);
+  const summary = await gameSummary(code);
   if (!meta || !summary) notFound();
 
-  const draws = recentDraws(code, 50);
+  const draws = await recentDraws(code, 50);
 
   return (
     <>

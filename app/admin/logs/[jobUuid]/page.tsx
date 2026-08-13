@@ -1,6 +1,5 @@
 import { notFound, redirect } from 'next/navigation';
 import { readFile, stat } from 'node:fs/promises';
-import { openDb, DEFAULT_DB_PATH } from '../../../../src/lib/db/client';
 import { getJob } from '../../../../src/lib/jobs/db';
 import { getSession } from '../../../../src/lib/auth/session';
 import { LogStream } from './LogStream';
@@ -16,13 +15,7 @@ export default async function LogPage({
   }
 
   const { jobUuid } = await params;
-  const db = openDb(process.env.LOTTERY_DB ?? DEFAULT_DB_PATH);
-  let job;
-  try {
-    job = getJob(db, jobUuid);
-  } finally {
-    db.close();
-  }
+  const job = (await getJob(jobUuid))!;
   if (!job) notFound();
 
   let initialContent = '';
