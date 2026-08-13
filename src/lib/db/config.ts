@@ -44,6 +44,10 @@ export function getPoolConfig(): PoolOptions {
     database,
     connectionLimit,
     waitForConnections: true,
+    // Needed by `ensureSchema()` which runs the 7-statement SCHEMA via a single
+    // `pool.query()`; mysql2 defaults to single-statement. Safe here because all
+    // call sites use `?` placeholders (no SQL injection surface).
+    multipleStatements: true,
     // 默认即可：charset utf8mb4 / dateStrings false / timezone local
   };
 }

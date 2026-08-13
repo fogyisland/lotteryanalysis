@@ -18,3 +18,6 @@ data/raw/
 .env.local
 
 tsconfig.tsbuildinfo
+
+# Test infrastructure state (written by test/global-setup.ts, consumed by test/setup.ts)
+test/.test-schema
