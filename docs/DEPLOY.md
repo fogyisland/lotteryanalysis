@@ -7,6 +7,7 @@
 - nginx（可选，用于 TLS）
 - 一个非 root 用户 `lottery`，主目录 `/opt/lottery`
 - 数据目录 `/var/lib/lottery/`
+- MySQL 5.7+（推荐 8.0；见下方「MySQL 部署」）
 
 ## 安装
 
@@ -32,8 +33,14 @@ NODE_ENV=production
 PORT=6660
 DATA_DIR=/var/lib/lottery
 SESSION_SECRET=<openssl rand -base64 48>   # ≥32 字节
-LOTTERY_DB=/var/lib/lottery/lottery.db
 LOTTERY_RAW_ROOT=/var/lib/lottery/raw
+# MySQL（详见下方「MySQL 部署」）
+MYSQL_HOST=...
+MYSQL_PORT=3306
+MYSQL_USER=lottery
+MYSQL_PASSWORD=...
+MYSQL_DATABASE=lottery
+MYSQL_POOL_SIZE=10
 ```
 
 生成 `SESSION_SECRET`：
@@ -49,7 +56,12 @@ sudo mkdir -p /var/lib/lottery/raw
 sudo chown -R lottery:lottery /var/lib/lottery
 ```
 
-### 4. 构建
+### 4. 配置 MySQL
+
+详见下方「[MySQL 部署](#mysql-部署)」小节。建库、建用户、跑迁移脚本、确认
+行数后再继续。
+
+### 5. 构建
 
 ```bash
 sudo -u lottery npm run build
@@ -64,20 +76,20 @@ sudo -u lottery cp -r .next/static .next/standalone/.next/
 > 结果是无样式、未 hydrate 的页面。本项目没有 `public/` 目录，
 > 所以只需要复制 `static`。每次重新 build 后都要重复这一步。
 
-### 5. 安装 systemd 服务
+### 6. 安装 systemd 服务
 
 ```bash
 sudo scripts/install-systemd.sh
 ```
 
-### 6. 启动
+### 7. 启动
 
 ```bash
 sudo systemctl start lottery.service
 sudo systemctl status lottery.service
 ```
 
-### 7. 配置 nginx（可选）
+### 8. 配置 nginx（可选）
 
 ```bash
 sudo cp deploy/nginx.conf /etc/nginx/sites-available/lottery
@@ -129,7 +141,11 @@ sudo -u lottery cp -r .next/static .next/standalone/.next/
 sudo systemctl start lottery.service
 ```
 
-数据 `/var/lib/lottery/lottery.db` 不在 git 内 — 回滚代码不影响数据。
+业务数据在 MySQL `lottery` 库里，不在 git 内 — 回滚代码不影响数据。
+SQLite 归档 `data/lottery.db` 仅在仓库 checkout 时存在（被 .gitignore 排除，
+部署目标无此文件）。如果回滚到 Tasks 1-12 之前的版本，代码会读
+`LOTTERY_DB` 路径下的 SQLite — 但生产 MySQL 部署下该路径不存在，
+回滚前请确认目标 commit 期望的 DB 类型。
 
 ## 升级
 
@@ -151,13 +167,23 @@ sudo systemctl start lottery.service
 
 ## 备份
 
+业务数据在 MySQL。`/var/lib/lottery/` 下只有少量文件（`raw/` 里的采集源
+原始 HTML、`data/lottery.db` 归档 — 本项目已切到 MySQL，应用层不再读）。
+
 ```bash
-sudo systemctl stop lottery.service
-sudo tar czf lottery-backup-$(date +%F).tar.gz /var/lib/lottery
-sudo systemctl start lottery.service
+# MySQL 逻辑备份（推荐，跨版本兼容）
+sudo mysqldump --single-transaction --routines --triggers \
+  -u root -p lottery > lottery-backup-$(date +%F).sql
+
+# MySQL 物理备份（更快，恢复需停服）
+# 用 mysqlbackup / Percona XtraBackup 等工具
+
+# 同时备份 raw/（采集源原始 HTML，重放需要）
+sudo tar czf lottery-raw-$(date +%F).tar.gz /var/lib/lottery/raw
 ```
 
-停服再打包是为了避免拷到写入中的 SQLite（WAL 未 checkpoint）。
+`/var/lib/lottery/data/lottery.db` 保留为归档（应用不再读，但留个底）。
+如要清理，删除前确认 MySQL 已迁入完成 + 验证过行数。
 
 ## 故障排查
 
@@ -166,6 +192,113 @@ sudo systemctl start lottery.service
 | 启动失败 exit 1 | `journalctl -u lottery.service -n 50` |
 | SESSION_SECRET 报错 | `.env` 里 `SESSION_SECRET` ≥32 字节 |
 | 502 Bad Gateway | `systemctl status lottery`；6660 端口是否监听 |
-| /admin 无限重定向 | 浏览器清 cookie；DB 中 users 表是否被清 |
+| /admin 无限重定向 | 浏览器清 cookie；MySQL `users` 表是否被清 |
 | 页面无样式 / 按钮点击无反应 | 漏了 `cp -r .next/static .next/standalone/.next/`；看浏览器 console 是否 `/_next/static/...` 404 |
-| DB 只读 / SQLITE_CANTOPEN | `/var/lib/lottery` 属主是否 `lottery`；unit 里 `ReadWritePaths=/var/lib/lottery` 是否覆盖了 `LOTTERY_DB` 路径 |
+| MySQL 连接错误（`ETIMEDOUT` / `ECONNREFUSED`） | `MYSQL_HOST` / `MYSQL_PORT`；`systemctl status mysql` 或 `mysqladmin ping` |
+| `ER_ACCESS_DENIED_ERROR` | `.env` 里 `MYSQL_USER` / `MYSQL_PASSWORD` 与 MySQL 用户匹配 |
+| `ER_BAD_DB_ERROR`（database doesn't exist） | `MYSQL_DATABASE` 库未建；`mysql -e "CREATE DATABASE lottery DEFAULT CHARSET utf8mb4 COLLATE utf8mb4_unicode_ci;"` |
+| `ER_TRUNCATED_WRONG_VALUE` for DATETIME | 见下方「MySQL 部署 → 已知问题」 |
+| `npm test` 4 个 e2e 失败 | `test/auth/e2e.test.ts` 的 4 个 — pre-existing，与本次迁移无关 |
+| `npm run typecheck` 33 errors | `app/admin/*` / `app/game/*` / `src/lib/jobs/log-stream.ts` 内的 pre-existing 类型错误，与本次迁移无关 |
+
+## MySQL 部署
+
+### 准备数据库
+
+```sql
+CREATE DATABASE lottery
+  DEFAULT CHARACTER SET utf8mb4
+  DEFAULT COLLATE utf8mb4_unicode_ci;
+```
+
+业务账号（不要用 root 跑生产）：
+
+```sql
+CREATE USER 'lottery'@'10.0.%' IDENTIFIED BY '<strong-password>';
+GRANT ALL PRIVILEGES ON lottery.* TO 'lottery'@'10.0.%';
+FLUSH PRIVILEGES;
+```
+
+把 `%` 换成实际允许连的网段（localhost / 内网 IP 段）。`ALL PRIVILEGES`
+仅限 `lottery.*` 库，不给全局权限；DDL（CREATE/ALTER/DROP）+ DML 全
+包，因为迁移脚本会建表（`ensureSchema()`）且 `applyMigrations()` 会
+`ALTER TABLE draws ADD COLUMN batch_id` 应对历史实例。
+
+### 运行迁移
+
+```bash
+cd /opt/lottery
+sudo -u lottery npm run migrate:mysql -- --dry-run
+```
+
+dry-run 输出 7 张表的预期行数：
+
+```
+[dry-run] games            expected rows: 8
+[dry-run] draws            expected rows: 37,862
+[dry-run] prize_tiers      expected rows: 222,888
+[dry-run] winner_regions   expected rows: 16,225
+[dry-run] jobs             expected rows: 8
+[dry-run] users            expected rows: 0
+[dry-run] settings         expected rows: 4
+```
+
+并对比 MySQL 当前行数 — `delta` 表示 dry-run 后会插入多少。第一次部署
+delta 应当等于 expected rows（库是空的）；重跑则取决于是否已迁移过
+（脚本会 TRUNCATE 然后 INSERT，所以 delta 始终等于 expected）。
+
+确认无误后真实运行：
+
+```bash
+sudo -u lottery npm run migrate:mysql
+```
+
+脚本在单事务内：失败自动 rollback。`prize_tiers` 22 万行可能慢，
+分批插入（`BATCH_SIZE=5000`），有进度日志。失败时检查
+`journalctl` / 控制台报错，常见原因见下方「故障排查」。
+
+迁移完成后用 MySQL 客户端核对行数（应等于上面 dry-run 期望值）：
+
+```sql
+SELECT 'games' tbl, COUNT(*) cnt FROM games
+UNION ALL SELECT 'draws', COUNT(*) FROM draws
+UNION ALL SELECT 'prize_tiers', COUNT(*) FROM prize_tiers
+UNION ALL SELECT 'winner_regions', COUNT(*) FROM winner_regions
+UNION ALL SELECT 'jobs', COUNT(*) FROM jobs
+UNION ALL SELECT 'users', COUNT(*) FROM users
+UNION ALL SELECT 'settings', COUNT(*) FROM settings;
+```
+
+### 启动 Next.js
+
+回到上方「安装 → 5. 构建 → 6. systemd → 7. 启动」流程。`.env` 里
+6 个 `MYSQL_*` 变量必须齐全；`db client` 在 module-load 时 fail-fast，
+缺一个直接 `Error: MYSQL_HOST is required`（同 `SESSION_SECRET` 模式）。
+
+启动后行为：
+
+- 浏览器 `http://localhost:6660/` → 公开页面（前端 React Server Component 查
+  MySQL `draws` / `games`，无样式问题查上方「故障排查」）
+- 浏览器 `http://localhost:6660/admin` → 同之前，缺 `SESSION_SECRET` 报
+  错（与本次迁移无关，沿用现有行为）
+
+### 已知问题
+
+- **DATETIME 转换**：`src/lib/db/util.ts#toMySQLDatetime()` 处理 ISO 8601 → MySQL
+  `DATETIME` 字符串。Task 11.5 已修；不再出现 `ER_TRUNCATED_WRONG_VALUE`。
+  若再出现，检查是否有新写入路径忘了走 helper。
+
+- **`ADD COLUMN IF NOT EXISTS`**：`schema-mysql.ts#applyMigrations()` 用
+  `INFORMATION_SCHEMA.COLUMNS` 查存在性再 `ALTER`，**不依赖** MySQL 8.0+
+  的 `IF NOT EXISTS` 语法。所以 MySQL 5.7 也能跑（项目本地用 5.7.44 验证过）。
+  简报里说「MySQL ≥ 8.0.29」是早期口径，实际放宽到 5.7+。
+
+- **pre-existing 测试/类型错误**：`npm test` 4 个 `test/auth/e2e.test.ts`
+  失败（pre-existing，与 MySQL 迁移无关，Task 11 前后行为一致），
+  `npm run typecheck` 33 errors（pre-existing UI/admin 组件类型问题，
+  单独 tracking）。本次任务不动这两类问题。
+
+- **数据回填**：迁移后 `jobs` 表只有 8 行（应用层调度产生的），`users`
+  表 0 行（需通过 `/admin/login` 首次注册）。这两张表是 dry-run 之后的
+  写入，迁移脚本不会写。
+
