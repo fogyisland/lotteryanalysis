@@ -1,0 +1,5 @@
+# Trained LSTM model artifacts
+# model.json committed (architecture + topology)
+# weights.bin gitignored (large binary, regenerable via `npm run train:lstm`)
+*.bin
+!model.json

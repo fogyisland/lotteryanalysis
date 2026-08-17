@@ -11,9 +11,11 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
-    "migrate:mysql": "tsx scripts/migrate-sqlite-to-mysql.ts"
+    "migrate:mysql": "tsx scripts/migrate-sqlite-to-mysql.ts",
+    "train:lstm": "tsx scripts/train-lstm.ts"
   },
   "dependencies": {
+    "@tensorflow/tfjs": "^4.22.0",
     "bcrypt": "^6.0.0",
     "better-sqlite3": "^11.7.0",
     "iron-session": "^8.0.4",
@@ -25,6 +27,7 @@
     "recharts": "^3.10.1"
   },
   "devDependencies": {
+    "@tensorflow/tfjs-node": "^4.22.0",
     "@types/bcrypt": "^6.0.0",
     "@types/better-sqlite3": "^7.6.12",
     "@types/node": "^22.10.2",

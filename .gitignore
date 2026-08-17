@@ -1,5 +1,11 @@
 node_modules/
-data/
+# Ignore data/ contents but allow predict engine LSTM model topology
+data/*
+!data/models/
+!data/models/*
+!data/models/*.json
+# Re-ignore the weights binaries (gitignored by inner data/models/.gitignore too)
+data/models/*.bin
 .next/
 .next/standalone/
 *.log
