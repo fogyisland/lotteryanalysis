@@ -1,0 +1,99 @@
+import type { ScoringInput, ScoringProvider } from '../types';
+import { GAME_META } from '../game-meta';
+
+const ALPHA = 0.01; // Smoothing for transition matrix
+
+// Build per-position transition matrix: for each position k, construct
+//   T_k[i][j] = count(j follows i in position k) / count(i in position k) + smoothing
+// Average across positions to get final N-dim score.
+
+export class MarkovProvider implements ScoringProvider {
+  readonly name = 'markov' as const;
+
+  async score(input: ScoringInput): Promise<number[]> {
+    const { draws, maxNum, gameCode } = input;
+    const N = maxNum;
+    if (draws.length === 0) return new Array(N).fill(1 / N);
+
+    const meta = GAME_META[gameCode];
+    const pickCount = meta.mainPick;
+
+    // kl8: no fixed positions — use 1-step co-occurrence
+    if (gameCode === 'kl8') {
+      return this.scoreCoOccurrence(draws, N);
+    }
+
+    // Position-based: for each position k (0..pickCount-1), build N×N transition matrix
+    const positionScores: number[][] = Array.from({ length: pickCount }, () => new Array(N).fill(0));
+
+    for (let k = 0; k < pickCount; k++) {
+      const trans = Array.from({ length: N }, () => new Array(N).fill(0));
+      const rowCounts = new Array(N).fill(0);
+
+      for (let t = 1; t < draws.length; t++) {
+        const prev = draws[t - 1]![k]!;
+        const curr = draws[t]![k]!;
+        if (prev >= 1 && prev <= N && curr >= 1 && curr <= N) {
+          trans[prev - 1]![curr - 1]!++;
+          rowCounts[prev - 1]!++;
+        }
+      }
+
+      // Use last draw's number at position k as state
+      const lastDraw = draws[draws.length - 1]!;
+      const last = lastDraw[k];
+      if (last === undefined || last < 1 || last > N) {
+        // No state available, contribute uniform
+        for (let i = 0; i < N; i++) positionScores[k]![i] = 1 / N;
+        continue;
+      }
+
+      const stateRow = trans[last - 1]!;
+      const rowCount = rowCounts[last - 1]!;
+      for (let j = 0; j < N; j++) {
+        positionScores[k]![j] = (stateRow[j]! + ALPHA) / (rowCount + ALPHA * N);
+      }
+    }
+
+    // Average across positions
+    const out = new Array(N).fill(0);
+    for (let i = 0; i < N; i++) {
+      let sum = 0;
+      for (let k = 0; k < pickCount; k++) sum += positionScores[k]![i]!;
+      out[i] = sum / pickCount;
+    }
+
+    // L1 normalize
+    const total = out.reduce((a, b) => a + b, 0);
+    if (total === 0) return new Array(N).fill(1 / N);
+    return out.map((s) => s / total);
+  }
+
+  // For kl8: P(j appears next draw | i just appeared) = co-occurrence estimate
+  private scoreCoOccurrence(draws: number[][], N: number): number[] {
+    const coOcc = new Array(N).fill(0);
+    const lastDraw = draws[draws.length - 1]!;
+    const seenLast = new Set(lastDraw);
+
+    for (let t = 1; t < draws.length; t++) {
+      const prev = new Set(draws[t - 1]!);
+      const curr = new Set(draws[t]!);
+      for (const i of prev) {
+        if (i >= 1 && i <= N) {
+          for (const j of curr) {
+            if (j >= 1 && j <= N) coOcc[j - 1]!++;
+          }
+        }
+      }
+    }
+
+    const out = new Array(N).fill(0);
+    for (let i = 0; i < N; i++) {
+      out[i] = (coOcc[i]! + ALPHA) / (draws.length + ALPHA * N);
+    }
+
+    const total = out.reduce((a, b) => a + b, 0);
+    if (total === 0) return new Array(N).fill(1 / N);
+    return out.map((s) => s / total);
+  }
+}
