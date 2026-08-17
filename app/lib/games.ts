@@ -2,6 +2,8 @@
  * 彩种元数据——主号码范围由玩法规则决定，不随数据源变化。
  * 用于号码频次图、走势图等可视化页面。
  */
+export type GameCode = 'ssq' | '3d' | 'qlc' | 'kl8' | 'dlt' | 'pl3' | 'pl5' | 'qxc';
+
 export interface GameMeta {
   code: string;
   name: string;
