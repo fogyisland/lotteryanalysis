@@ -72,8 +72,6 @@ export class MarkovProvider implements ScoringProvider {
   // For kl8: P(j appears next draw | i just appeared) = co-occurrence estimate
   private scoreCoOccurrence(draws: number[][], N: number): number[] {
     const coOcc = new Array(N).fill(0);
-    const lastDraw = draws[draws.length - 1]!;
-    const seenLast = new Set(lastDraw);
 
     for (let t = 1; t < draws.length; t++) {
       const prev = new Set(draws[t - 1]!);

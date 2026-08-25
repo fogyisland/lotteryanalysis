@@ -43,8 +43,17 @@ export default function PredictOutput({ result }: { result: PredictResult }) {
         </tbody>
       </table>
 
+      {result.providerVersions.dl === 'fallback' && (
+        <div className="predict-fallback-notice">
+          ⚠ LSTM 模型未加载，DL 推荐使用启发式替补。
+        </div>
+      )}
+
       <h3>Per-number heatmap</h3>
-      <div className="predict-heatmap" style={{ gridTemplateColumns: 'repeat(11, 36px)' }}>
+      <div
+        className="predict-heatmap"
+        style={{ gridTemplateColumns: `repeat(${Math.min(10, result.perNumberScores.length)}, 36px)` }}
+      >
         {result.perNumberScores.map((s) => {
           const intensity = s.score / maxScore;
           const bg = `rgba(25, 118, 210, ${intensity})`;
@@ -63,7 +72,7 @@ export default function PredictOutput({ result }: { result: PredictResult }) {
       <button onClick={copyText}>Copy as text</button>
 
       <p className="muted" style={{ marginTop: '1rem', fontSize: '0.85rem' }}>
-        for entertainment only · dl={result.providerVersions.dl} · {result.computedAt}
+        for entertainment only · dl={result.providerVersions.dl} · {new Date(result.computedAt).toLocaleString('zh-CN')}
       </p>
     </div>
   );
