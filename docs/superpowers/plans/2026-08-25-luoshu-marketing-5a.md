@@ -1584,19 +1584,18 @@ export default function PricingBlock() {
 
 import { useState } from 'react';
 import Container from './Container';
-import { readFaq } from '../../../src/lib/marketing/content';
 import styles from './Faq.module.css';
 
-const faq = readFaq();
+interface FaqItem { q: string; a: string; }
 
-export default function Faq() {
+export default function Faq({ items }: { items: FaqItem[] }) {
   const [openIdx, setOpenIdx] = useState<number | null>(0);
   return (
     <section className={styles.section}>
       <Container>
         <h2 className={styles.heading}>常见问题</h2>
         <div className={styles.list}>
-          {faq.items.map((item, i) => (
+          {items.map((item, i) => (
             <details
               key={i}
               open={openIdx === i}
@@ -1661,6 +1660,7 @@ import GameGrid from './components/marketing/GameGrid';
 import ApiSnippet from './components/marketing/ApiSnippet';
 import PricingBlock from './components/marketing/PricingBlock';
 import Faq from './components/marketing/Faq';
+import { readFaq } from '../src/lib/marketing/content';
 
 export const metadata = {
   title: '九宫数理，洛书之美',
@@ -1668,6 +1668,7 @@ export const metadata = {
 };
 
 export default function HomePage() {
+  const { items: faqItems } = readFaq();
   return (
     <>
       <Hero />
@@ -1675,7 +1676,7 @@ export default function HomePage() {
       <GameGrid />
       <ApiSnippet />
       <PricingBlock />
-      <Faq />
+      <Faq items={faqItems} />
     </>
   );
 }
@@ -2341,7 +2342,7 @@ export default function StatusBoard({ initial }: { initial: SystemStatus }) {
           <div key={s.name} className={styles.row}>
             <span className={styles.name}>{s.name}</span>
             <Badge variant={s.status === 'healthy' ? 'emerald' : s.status === 'degraded' ? 'amber' : 'crimson'}>
-              {STATUS_LABEL[s.status] ??]}
+              {STATUS_LABEL[s.status] ?? s.status}
             </Badge>
             {s.latencyMs !== undefined && <span className={styles.latency}>{s.latencyMs} ms</span>}
             {s.detail && <span className={styles.detail}>{s.detail}</span>}
