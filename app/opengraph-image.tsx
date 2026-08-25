@@ -1,0 +1,50 @@
+import { ImageResponse } from 'next/og';
+
+export const alt = '洛书数洛 · 九宫数理，洛书之美';
+export const size = { width: 1280, height: 640 };
+export const contentType = 'image/png';
+
+export default function OpengraphImage() {
+  return new ImageResponse(
+    (
+      <div
+        style={{
+          width: '100%',
+          height: '100%',
+          background: '#0a0a0f',
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
+          color: '#e8e8ed',
+          padding: 80,
+        }}
+      >
+        <div
+          style={{
+            fontSize: 96,
+            fontWeight: 700,
+            color: '#d4af37',
+            fontFamily: 'serif',
+            marginBottom: 24,
+          }}
+        >
+          洛书数洛
+        </div>
+        <div
+          style={{
+            fontSize: 36,
+            color: '#5fb8d4',
+            marginBottom: 16,
+          }}
+        >
+          九宫数理，洛书之美
+        </div>
+        <div style={{ fontSize: 24, color: '#8a8a92' }}>
+          开源彩票数据 + 数理预测 · REST API + Web 控制台
+        </div>
+      </div>
+    ),
+    { ...size },
+  );
+}

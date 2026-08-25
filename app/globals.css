@@ -1,822 +1,181 @@
 /*
- * Dark theme tokens. Surfaces stack in luminance: page < card < raised.
- * Accents use distinct hues for semantic roles so charts and badges stay legible.
- * (Card-from-#fff-to-#17171c is a deliberate, sharp drop — dark mode should feel like night.)
- *
- * 4-theme system via [data-theme="..."] on <html>:
- *   - dark (default): the original look the app shipped with
- *   - light: white surfaces, near-black text
- *   - ocean: blue tones, deep navy surfaces
- *   - forest: green tones, dark mossy surfaces
- *
- * Default :root rules = dark so the file renders sensibly even before the
- * pre-hydration script (see app/layout.tsx) gets to set data-theme.
+ * 洛书数洛 · 玄黑主题
+ * 玄 #0a0a0f  · 琅 #5fb8d4 · 金 #d4af37 · 朱 #c1272d · 翠 #5acf8e · 琥 #f0b04a
  */
-:root,
-[data-theme="dark"] {
-  --bg: #0f0f12;        /* page background */
-  --card: #17171c;      /* default card surface */
-  --raised: #1f1f25;    /* raised surface (table headers, hovered cards) */
-  --fg: #e5e5e7;        /* primary text */
-  --muted: #8a8a92;     /* secondary text */
-  --border: #2a2a32;    /* subtle separator */
+:root {
+  /* 背景层 */
+  --bg: #0a0a0f;
+  --surface: #14141c;
+  --surface-raised: #1f1f25;
 
-  --accent: #ff5a5a;    /* red — sales, main ball, danger callouts */
-  --accent-pool: #5a9eff; /* blue — pool, special ball */
-  --accent-positive: #5acf8e; /* green — healthy / live / done */
-  --accent-warn: #f0b04a; /* amber — pending / running */
+  /* 文字层 */
+  --fg: #e8e8ed;
+  --muted: #8a8a92;
+  --dim: #5a5a64;
 
-  --shadow-card: 0 4px 14px rgba(0, 0, 0, 0.4);
-  --shadow-raised: 0 6px 20px rgba(0, 0, 0, 0.55);
+  /* 强调色 */
+  --jade: #5fb8d4;
+  --jade-dark: #4a9bb8;
+  --gold: #d4af37;
+  --crimson: #c1272d;
+  --emerald: #5acf8e;
+  --amber: #f0b04a;
 
-  --hover-tint: rgba(255, 255, 255, 0.02); /* table row hover */
+  /* 边框 & 阴影 */
+  --border: #1f1f25;
+  --border-strong: #2a2a35;
+  --shadow-card: 0 4px 16px rgba(0, 0, 0, 0.4);
+  --shadow-hover: 0 8px 24px rgba(0, 0, 0, 0.6);
 
-  /* Translucent tints built from accent colors — used for status pills. */
-  --tint-accent: rgba(255, 90, 90, 0.15);
-  --tint-pool: rgba(90, 158, 255, 0.15);
-  --tint-positive: rgba(90, 207, 142, 0.15);
-  --tint-warn: rgba(240, 176, 74, 0.15);
-  --tint-muted: rgba(138, 138, 146, 0.15);
+  /* 字体 */
+  --font-serif: var(--font-noto-serif), 'Source Han Serif SC', 'STSong', serif;
+  --font-sans: var(--font-inter), var(--font-noto-sans), system-ui, -apple-system, sans-serif;
+  --font-mono: var(--font-jetbrains), ui-monospace, 'SF Mono', monospace;
 
-  --log-stream-bg: #0a0a0d;   /* terminal aesthetic for log output */
-  --log-stream-fg: #d4d4d4;
-
-  --header-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+  /* 圆角 */
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
 }
 
-[data-theme="light"] {
-  --bg: #f7f7f8;
-  --card: #ffffff;
-  --raised: #f0f0f3;
-  --fg: #1c1c20;
-  --muted: #6a6a72;
-  --border: #e2e2e6;
-
-  --accent: #d63b3b;
-  --accent-pool: #2c6cd1;
-  --accent-positive: #1f9b5e;
-  --accent-warn: #c47a1f;
-
-  --shadow-card: 0 4px 14px rgba(0, 0, 0, 0.08);
-  --shadow-raised: 0 6px 20px rgba(0, 0, 0, 0.12);
-
-  --hover-tint: rgba(0, 0, 0, 0.02);
-
-  --tint-accent: rgba(214, 59, 59, 0.12);
-  --tint-pool: rgba(44, 108, 209, 0.12);
-  --tint-positive: rgba(31, 155, 94, 0.12);
-  --tint-warn: rgba(196, 122, 31, 0.12);
-  --tint-muted: rgba(106, 106, 114, 0.12);
-
-  --log-stream-bg: #1a1a1d;
-  --log-stream-fg: #d4d4d4;
-
-  --header-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
+* {
+  box-sizing: border-box;
 }
 
-[data-theme="ocean"] {
-  --bg: #0f1f2e;
-  --card: #16273a;
-  --raised: #1f3148;
-  --fg: #e2ecf6;
-  --muted: #8aa1bd;
-  --border: #233a55;
-
-  --accent: #5a9eff;
-  --accent-pool: #7ed0ff;
-  --accent-positive: #5acf8e;
-  --accent-warn: #f0b04a;
-
-  --shadow-card: 0 4px 14px rgba(0, 0, 0, 0.45);
-  --shadow-raised: 0 6px 20px rgba(0, 0, 0, 0.6);
-
-  --hover-tint: rgba(255, 255, 255, 0.03);
-
-  --tint-accent: rgba(90, 158, 255, 0.18);
-  --tint-pool: rgba(126, 208, 255, 0.18);
-  --tint-positive: rgba(90, 207, 142, 0.18);
-  --tint-warn: rgba(240, 176, 74, 0.18);
-  --tint-muted: rgba(138, 161, 189, 0.18);
-
-  --log-stream-bg: #0a1622;
-  --log-stream-fg: #d4e4f4;
-
-  --header-shadow: 0 2px 10px rgba(0, 0, 0, 0.4);
-}
-
-[data-theme="forest"] {
-  --bg: #0f1f15;
-  --card: #16261c;
-  --raised: #1f3026;
-  --fg: #e2f0e6;
-  --muted: #8aa897;
-  --border: #233a2c;
-
-  --accent: #5acf8e;
-  --accent-pool: #6ab9ff;
-  --accent-positive: #c8e66e;
-  --accent-warn: #f0b04a;
-
-  --shadow-card: 0 4px 14px rgba(0, 0, 0, 0.45);
-  --shadow-raised: 0 6px 20px rgba(0, 0, 0, 0.6);
-
-  --hover-tint: rgba(255, 255, 255, 0.03);
-
-  --tint-accent: rgba(90, 207, 142, 0.18);
-  --tint-pool: rgba(106, 185, 255, 0.18);
-  --tint-positive: rgba(200, 230, 110, 0.18);
-  --tint-warn: rgba(240, 176, 74, 0.18);
-  --tint-muted: rgba(138, 168, 151, 0.18);
-
-  --log-stream-bg: #0a1612;
-  --log-stream-fg: #d4eedb;
-
-  --header-shadow: 0 2px 10px rgba(0, 0, 0, 0.4);
-}
-
-* { box-sizing: border-box; }
-
-html, body { height: 100%; }
-
-body {
+html, body {
   margin: 0;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', sans-serif;
+  padding: 0;
   background: var(--bg);
   color: var(--fg);
-  line-height: 1.5;
+  font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
-  transition: background 0.2s ease, color 0.2s ease;
 }
 
 a {
-  color: var(--accent-pool);
-  text-decoration: none;
-}
-a:hover { text-decoration: underline; }
-
-:focus-visible {
-  outline: 2px solid var(--accent-pool);
-  outline-offset: 2px;
-  border-radius: 4px;
-}
-
-.container {
-  max-width: 1080px;
-  margin: 0 auto;
-  padding: 24px 16px;
-}
-
-/* Header: solid card surface so navigation stays anchored at the top. */
-header.app {
-  background: var(--card);
-  border-bottom: 1px solid var(--border);
-  padding: 16px 0;
-  box-shadow: var(--header-shadow);
-}
-
-header.app .container {
-  display: flex;
-  align-items: center;
-  gap: 24px;
-}
-
-header.app h1 {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 600;
-  letter-spacing: 0.2px;
-}
-
-nav.games {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  font-size: 14px;
-}
-
-nav.games a {
-  color: var(--fg);
-  padding: 6px 12px;
-  border-radius: 8px;
-  background: var(--raised);
-  border: 1px solid var(--border);
-  transition: background 0.15s ease, border-color 0.15s ease;
-}
-
-nav.games a:hover {
-  background: var(--card);
-  border-color: var(--accent-pool);
+  color: var(--jade);
   text-decoration: none;
 }
 
-/*
- * Theme toggle: sits in the header right-side; four small color swatch
- * buttons + active marker. The container is `header-actions` so it
- * pushes to the right via margin-left:auto.
- */
-.header-actions {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 12px;
+a:hover {
+  color: var(--jade-dark);
 }
 
-.theme-toggle {
-  display: inline-flex;
-  gap: 6px;
-  padding: 4px;
-  background: var(--raised);
-  border: 1px solid var(--border);
-  border-radius: 999px;
-}
-
-.theme-toggle button {
-  width: 26px;
-  height: 26px;
-  border-radius: 50%;
-  border: 2px solid var(--border);
-  cursor: pointer;
-  padding: 0;
-  background: transparent;
-  transition: transform 0.1s ease, border-color 0.15s ease, box-shadow 0.15s ease;
-}
-
-.theme-toggle button:hover {
-  transform: scale(1.05);
-}
-
-.theme-toggle button.active {
-  border-color: var(--fg);
-  box-shadow: 0 0 0 2px var(--accent-pool);
-}
-
-.theme-toggle .swatch-dark { background: #0f0f12; }
-.theme-toggle .swatch-light { background: #f7f7f8; }
-.theme-toggle .swatch-ocean { background: #0f1f2e; }
-.theme-toggle .swatch-forest { background: #0f1f15; }
-
-h2 {
-  font-size: 20px;
-  margin: 28px 0 14px;
-  font-weight: 600;
-  letter-spacing: 0.2px;
-}
-
-/* Card grid: tighter gutters for higher information density. */
-.cards {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 14px;
-}
-
-/*
- * Card platform: 12px radius + heavier shadow. Hover lifts to a deeper shadow
- * and subtly shifts to the raised tone — the only animation in the file.
- */
-.card {
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 18px;
-  box-shadow: var(--shadow-card);
-  transition: transform 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
-}
-
-a > .card:hover {
-  background: linear-gradient(180deg, var(--raised) 0%, var(--card) 100%);
-  box-shadow: var(--shadow-raised);
-  transform: translateY(-1px);
-}
-
-.card h3 {
-  margin: 0 0 12px;
-  font-size: 16px;
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  font-weight: 600;
-}
-
-.card h3 .code {
-  font-size: 11px;
-  color: var(--muted);
-  font-family: ui-monospace, "SFMono-Regular", Menlo, monospace;
-}
-
-/*
- * Stat rows: emphasised value, tabular numerals so numeric columns align
- * even when font metrics shift between pages.
- */
-.card .stat {
-  display: flex;
-  justify-content: space-between;
-  font-size: 14px;
-  margin: 8px 0;
-  gap: 12px;
-}
-
-.card .stat .label { color: var(--muted); }
-
-.card .stat .value {
-  font-variant-numeric: tabular-nums;
-  font-weight: 500;
+h1, h2, h3, h4, h5, h6 {
+  font-family: var(--font-serif);
+  font-weight: 700;
+  margin: 0 0 0.5em;
   color: var(--fg);
 }
 
-/* Tables: same elevation as cards so they feel like first-class surfaces. */
-table.draws {
-  width: 100%;
-  border-collapse: separate;
-  border-spacing: 0;
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  overflow: hidden;
-  box-shadow: var(--shadow-card);
-}
+h1 { font-size: 2.5rem; letter-spacing: -0.01em; }
+h2 { font-size: 1.875rem; }
+h3 { font-size: 1.375rem; }
 
-table.draws th, table.draws td {
-  padding: 10px 14px;
-  text-align: left;
-  font-size: 13px;
-  border-bottom: 1px solid var(--border);
-}
-
-table.draws th {
-  background: var(--raised);
-  font-weight: 600;
-  color: var(--muted);
-  text-transform: uppercase;
-  font-size: 11px;
-  letter-spacing: 0.5px;
-}
-
-table.draws tbody tr:last-child td { border-bottom: none; }
-
-table.draws tbody tr:hover { background: var(--hover-tint); }
-
-/* Monospace issue numbers so columns line up in the table. */
-table.draws code,
-code {
-  font-family: ui-monospace, "SFMono-Regular", Menlo, monospace;
-  font-size: 12px;
-  color: var(--fg);
-  background: var(--raised);
-  padding: 2px 6px;
-  border-radius: 4px;
-}
-
-/* Balls: keep red/blue palette — works on dark. Slight inner shadow for depth. */
-.ball {
-  display: inline-block;
-  min-width: 32px;
-  padding: 3px 8px;
-  margin-right: 4px;
-  border-radius: 16px;
-  background: var(--accent);
-  color: #fff;
-  text-align: center;
-  font-size: 12px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.2);
-}
-
-.ball.special {
-  background: var(--accent-pool);
-}
-
-.empty {
-  padding: 24px;
-  text-align: center;
-  color: var(--muted);
-  background: var(--card);
-  border: 1px dashed var(--border);
-  border-radius: 12px;
+code, pre {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
 }
 
 .muted {
   color: var(--muted);
-  font-size: 13px;
+  font-size: 0.875rem;
 }
 
-/* Admin badges — translucent backgrounds so they sit comfortably on either card or raised. */
+/* Admin 兼容（旧 token 重新映射） */
 .admin-badge {
   display: inline-block;
-  background: var(--tint-warn);
-  color: var(--accent-warn);
-  font-size: 11px;
-  padding: 3px 10px;
-  border-radius: 10px;
-  font-weight: 500;
-  letter-spacing: 0.2px;
-}
-
-.admin-badge.live    { background: var(--tint-positive); color: var(--accent-positive); }
-.admin-badge.error   { background: var(--tint-accent);    color: var(--accent); }
-
-/*
- * Buttons: filled primary on accent red. Secondary ghost used for inline actions
- * (日志/取消) — both stay legible on either card or raised backgrounds.
- */
-.btn {
-  display: inline-block;
-  padding: 7px 16px;
-  background: var(--accent);
-  color: #fff;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  cursor: pointer;
-  font-size: 13px;
-  font-weight: 500;
-  font-family: inherit;
-  transition: background 0.15s ease, transform 0.05s ease;
-}
-
-.btn:hover    { filter: brightness(1.1); text-decoration: none; }
-.btn:active   { transform: translateY(1px); }
-.btn[disabled] { background: var(--raised); color: var(--muted); cursor: not-allowed; }
-
-.btn-ghost {
-  background: var(--raised);
-  color: var(--fg);
-  border-color: var(--border);
-}
-.btn-ghost:hover { background: var(--card); border-color: var(--accent-pool); }
-
-form.inline { display: inline; }
-
-.btn-collect {
+  padding: 2px 10px;
+  border-radius: 999px;
   font-size: 12px;
-  padding: 5px 12px;
-  margin-right: 4px;
-}
-
-.btn-danger {
-  background: var(--tint-accent);
-  color: var(--accent);
-  border: 1px solid var(--accent);
-}
-.btn-danger:hover {
-  background: var(--accent);
-  color: #fff;
-}
-
-/*
- * Job status pills: tint + foreground colour from one accent scale so the user
- * can read status from colour first and label second.
- */
-.job-status {
-  display: inline-block;
-  padding: 3px 10px;
-  border-radius: 4px;
-  font-size: 11px;
-  font-weight: 500;
-}
-.job-status.pending,
-.job-status.running    { background: var(--tint-warn);     color: var(--accent-warn); }
-.job-status.done       { background: var(--tint-positive); color: var(--accent-positive); }
-.job-status.failed     { background: var(--tint-accent);    color: var(--accent); }
-.job-status.cancelled  { background: var(--tint-muted);     color: var(--muted); }
-.job-status.rolled-back{ background: var(--tint-pool);      color: var(--accent-pool); }
-
-.recent-jobs h3 {
-  font-size: 14px;
-  margin: 24px 0 8px;
-  color: var(--muted);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-}
-
-.collect-controls {
-  margin-bottom: 16px;
-  display: flex;
-  gap: 12px;
-  align-items: center;
-}
-
-.collect-row-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.collect-error {
-  color: var(--accent);
-  font-size: 13px;
-  margin: 0;
-}
-
-/* Login: card-centred layout so the dark backdrop reads as intentional. */
-.login-container {
-  display: flex;
-  justify-content: center;
-  padding: 48px 0;
-}
-
-.login-form {
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 28px 32px;
-  width: 100%;
-  max-width: 380px;
-  box-shadow: var(--shadow-card);
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.login-form h1 {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 600;
-}
-
-.login-form label {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  font-size: 13px;
-  color: var(--muted);
-}
-
-.login-form input {
-  padding: 9px 12px;
-  background: var(--raised);
+  background: var(--surface-raised);
   color: var(--fg);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  font-size: 14px;
-  font-family: inherit;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
+.admin-badge.live   { background: rgba(90, 207, 142, 0.15); color: var(--emerald); }
+.admin-badge.error  { background: rgba(193, 39, 45, 0.15); color: var(--crimson); }
 
-.login-form input::placeholder { color: var(--muted); }
-
-.login-form input:focus {
-  outline: none;
-  border-color: var(--accent-pool);
-  box-shadow: 0 0 0 3px var(--tint-pool);
-}
-
-.login-form .error {
-  color: var(--accent);
-  font-size: 13px;
-  margin: 0;
-}
-
-/* Admin secondary surfaces (logs page) keep a slightly thicker border so users
- * can tell at a glance they are inside the admin section. */
-.admin-main {
-  margin-top: 8px;
-}
-
-.log-header { margin-bottom: 16px; }
-.log-header h1 {
-  font-size: 18px;
-  margin: 12px 0;
-  font-weight: 600;
-}
-
-.log-meta {
-  display: grid;
-  grid-template-columns: 80px 1fr;
-  gap: 4px 12px;
-  font-size: 13px;
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 14px 16px;
-  box-shadow: var(--shadow-card);
-}
-.log-meta dt { color: var(--muted); }
-.log-meta dd { margin: 0; }
-
-.log-stream-section { margin-top: 16px; }
-
-.log-status {
-  font-size: 12px;
-  margin-bottom: 6px;
-}
-
-/*
- * Log stream stays in terminal aesthetic — dark surfaces even in light UI
- * because it represents raw log output, not a styled surface. Each theme
- * picks a slightly different log-stream-bg/fg so the rest of the page
- * stays coherent.
- */
-.log-stream {
-  background: var(--log-stream-bg);
-  color: var(--log-stream-fg);
-  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
-  font-size: 12px;
-  line-height: 1.45;
-  padding: 12px;
-  border-radius: 10px;
-  max-height: 70vh;
-  overflow-y: auto;
-  white-space: pre-wrap;
-  word-break: break-all;
-  margin: 0;
-  border: 1px solid var(--border);
-}
-
-/*
- * Analysis tabs: 6-button bar above content. Active tab has the accent
- * border + filled background, inactive tabs use the muted surface. Tab
- * content cards use `.tab-card` so Task B can theme per-tab if needed.
- */
-.analysis-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin: 12px 0 16px;
-  padding: 6px;
-  background: var(--raised);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  width: fit-content;
-}
-
-.analysis-tabs button {
-  padding: 7px 14px;
-  font-size: 13px;
-  font-family: inherit;
-  background: transparent;
-  color: var(--muted);
-  border: 1px solid transparent;
-  border-radius: 6px;
-  cursor: pointer;
-  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
-}
-
-.analysis-tabs button:hover {
-  color: var(--fg);
-  background: var(--card);
-}
-
-.analysis-tabs button.active {
-  background: var(--card);
-  color: var(--fg);
-  border-color: var(--accent-pool);
-  font-weight: 500;
-}
-
-.tab-card {
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 24px;
-  box-shadow: var(--shadow-card);
-  min-height: 240px;
-}
-
-.tab-card h3 {
-  margin: 0 0 8px;
-  font-size: 16px;
-  font-weight: 600;
-}
-
-.tab-card .tab-sub {
-  margin: 0 0 16px;
-  color: var(--muted);
-  font-size: 13px;
-}
-
-.tab-card .tab-todo {
-  color: var(--accent-warn);
-  font-size: 13px;
-  font-weight: 500;
-}
-
-/* Predict engine styles */
+/* predict-engine classes — re-mapped to dark tokens */
 .predict-banner {
-  background: #fff3cd;
-  color: #856404;
+  background: var(--surface-raised);
+  color: var(--amber);
+  border: 1px solid var(--amber);
   padding: 0.75rem 1rem;
-  border-radius: 4px;
+  border-radius: var(--radius-md);
   display: flex;
   align-items: center;
   gap: 0.5rem;
   margin: 1rem 0;
   font-size: 0.9rem;
-  border: 1px solid #ffeaa7;
 }
-
-.predict-banner-icon {
-  font-size: 1.2rem;
-}
-
+.predict-banner-icon { font-size: 1.2rem; }
 .predict-modal-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.5);
+  background: rgba(0, 0, 0, 0.7);
   display: flex;
   align-items: center;
   justify-content: center;
   z-index: 1000;
 }
-
 .predict-modal {
-  background: white;
+  background: var(--surface);
+  color: var(--fg);
   padding: 2rem;
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   max-width: 480px;
   width: 90%;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2);
+  box-shadow: var(--shadow-hover);
+  border: 1px solid var(--border);
 }
-
-.predict-modal h3 {
-  margin-top: 0;
-  color: #d32f2f;
-}
-
+.predict-modal h3 { margin-top: 0; color: var(--crimson); }
 .predict-modal-button {
-  background: #1976d2;
-  color: white;
+  background: var(--jade);
+  color: var(--bg);
   border: none;
   padding: 0.75rem 1.5rem;
-  border-radius: 4px;
+  border-radius: var(--radius-md);
   cursor: pointer;
   font-size: 1rem;
   margin-top: 1rem;
+  font-weight: 500;
 }
-
-.predict-modal-button:hover {
-  background: #1565c0;
-}
-
-.predict-heatmap {
-  display: grid;
-  gap: 4px;
-  margin: 1rem 0;
-}
-
+.predict-modal-button:hover { background: var(--jade-dark); }
+.predict-heatmap { display: grid; gap: 4px; margin: 1rem 0; }
 .predict-heatmap-cell {
   display: flex;
   align-items: center;
   justify-content: center;
   width: 36px;
   height: 36px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   font-size: 0.85rem;
   font-weight: 500;
-  background: #e0e0e0;
+  background: var(--surface-raised);
+  color: var(--fg);
 }
-
-.predict-tabs {
-  display: flex;
-  border-bottom: 1px solid #ccc;
-  margin: 1rem 0;
-}
-
+.predict-tabs { display: flex; border-bottom: 1px solid var(--border); margin: 1rem 0; }
 .predict-tab {
   padding: 0.5rem 1rem;
   cursor: pointer;
   border: none;
   background: transparent;
   border-bottom: 2px solid transparent;
+  color: var(--muted);
+  font-family: var(--font-sans);
+  font-size: 0.95rem;
 }
-
-.predict-tab.active {
-  border-bottom-color: #1976d2;
-  color: #1976d2;
-  font-weight: 500;
-}
-
-.predict-form {
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
+.predict-tab.active { border-bottom-color: var(--jade); color: var(--jade); font-weight: 500; }
+.predict-form { display: flex; flex-direction: column; gap: 1rem; margin: 1rem 0; }
+.predict-form label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.9rem; color: var(--fg); }
+.predict-form input[type="range"] { width: 100%; accent-color: var(--jade); }
+.predict-output-table { width: 100%; border-collapse: collapse; margin: 1rem 0; color: var(--fg); }
+.predict-output-table th, .predict-output-table td { padding: 0.5rem; text-align: left; border-bottom: 1px solid var(--border); }
+.predict-output-table th { background: var(--surface-raised); font-weight: 500; }
+.predict-fallback-notice {
+  background: rgba(240, 176, 74, 0.1);
+  border: 1px solid var(--amber);
+  color: var(--amber);
+  padding: 0.75rem 1rem;
+  border-radius: var(--radius-md);
   margin: 1rem 0;
-}
-
-.predict-form label {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
   font-size: 0.9rem;
-}
-
-.predict-form input[type="range"] {
-  width: 100%;
-}
-
-.predict-output-table {
-  width: 100%;
-  border-collapse: collapse;
-  margin: 1rem 0;
-}
-
-.predict-output-table th,
-.predict-output-table td {
-  padding: 0.5rem;
-  text-align: left;
-  border-bottom: 1px solid #eee;
-}
-
-.predict-output-table th {
-  background: #f5f5f5;
-  font-weight: 500;
 }
