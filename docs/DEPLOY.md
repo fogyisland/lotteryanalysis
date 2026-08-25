@@ -302,3 +302,50 @@ UNION ALL SELECT 'settings', COUNT(*) FROM settings;
   表 0 行（需通过 `/admin/login` 首次注册）。这两张表是 dry-run 之后的
   写入，迁移脚本不会写。
 
+## Predict Engine Models
+
+The prediction engine uses one trained LSTM model per lottery game. Models are
+trained offline and committed as JSON artifacts.
+
+### First-time deployment
+
+```bash
+# 1. Install dependencies (includes tfjs-node)
+npm install
+
+# 2. Train models (one game or all in parallel)
+npm run train:lstm -- ssq        # ~5-10 min per game
+npm run train:lstm -- --all      # all 8 games in parallel
+
+# 3. Verify artifacts
+ls data/models/
+# Expected: ssq-model.json, dlt-model.json, ..., qlc-model.json
+#          + corresponding .weights.bin files
+
+# 4. Restart Next.js to load models
+npm run dev     # or pm2 restart lottery
+```
+
+### Without trained models
+
+If models are missing, the DlProvider falls back to a Dirichlet heuristic and
+displays "LSTM 模型未加载，使用启发式替补" in the UI. The engine still works
+with Bayes + Markov only.
+
+### Retraining
+
+Re-run `npm run train:lstm -- <gameCode>` any time. The script is idempotent
+and produces deterministic artifacts from MySQL data.
+
+### Storage
+
+- model.json: ~50KB per game, committed (topology only)
+- weights.bin: ~1MB per game, gitignored (parameters)
+
+### Production deployment
+
+- tfjs-node requires native bindings matching the server platform (linux-x64,
+  darwin-arm64, etc.). Use `npm ci --platform=linux --arch=x64` for production.
+- If deployment fails to load native bindings, the fallback (Bayes + Markov)
+  still works.
+
