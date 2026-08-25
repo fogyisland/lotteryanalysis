@@ -1,5 +1,5 @@
-import { GAMES } from './lib/games';
-import { gameSummary } from './lib/db';
+import { GAMES } from '../lib/games';
+import { gameSummary } from '../lib/db';
 
 function fmtYuan(cents: number | null): string {
   if (cents === null) return '—';
