@@ -1,8 +1,26 @@
+import Hero from '../components/marketing/Hero';
+import Features from '../components/marketing/Features';
+import GameGrid from '../components/marketing/GameGrid';
+import ApiSnippet from '../components/marketing/ApiSnippet';
+import PricingBlock from '../components/marketing/PricingBlock';
+import Faq from '../components/marketing/Faq';
+import { readFaq } from '../../src/lib/marketing/content';
+
+export const metadata = {
+  title: '九宫数理，洛书之美',
+  description: '开源彩票数据 + 数理预测，REST API + Web 控制台。',
+};
+
 export default function HomePage() {
+  const { items: faqItems } = readFaq();
   return (
-    <section>
-      <h1>洛书数洛</h1>
-      <p className="muted">5A landing 占位 — Task 4 填充</p>
-    </section>
+    <>
+      <Hero />
+      <Features />
+      <GameGrid />
+      <ApiSnippet />
+      <PricingBlock />
+      <Faq items={faqItems} />
+    </>
   );
 }

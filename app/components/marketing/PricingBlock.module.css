@@ -1,0 +1,19 @@
+.section { padding: 64px 0; }
+.card {
+  max-width: 480px;
+  margin: 0 auto;
+  text-align: center;
+  background: var(--surface);
+  border: 1px solid var(--gold);
+  border-radius: var(--radius-lg);
+  padding: 48px;
+}
+.heading { font-size: 2rem; color: var(--gold); margin-bottom: 32px; }
+.list {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 32px;
+  color: var(--fg);
+  font-size: 1rem;
+  line-height: 2;
+}

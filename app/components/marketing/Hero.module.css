@@ -1,0 +1,38 @@
+.hero {
+  padding: 96px 0 64px;
+  background: radial-gradient(circle at 50% 0%, rgba(95, 184, 212, 0.08), transparent 60%);
+}
+.inner { max-width: 720px; margin: 0 auto; text-align: center; }
+.title {
+  font-size: 4rem;
+  letter-spacing: -0.02em;
+  margin: 0 0 12px;
+  color: var(--gold);
+}
+.taglineEn {
+  font-size: 1.25rem;
+  color: var(--jade);
+  margin: 0 0 32px;
+  font-style: italic;
+}
+.subtitle {
+  font-size: 1.125rem;
+  color: var(--muted);
+  margin: 0 0 48px;
+  line-height: 1.6;
+}
+.ctas { display: flex; gap: 16px; justify-content: center; margin-bottom: 64px; }
+.stats {
+  display: flex;
+  gap: 48px;
+  justify-content: center;
+  padding-top: 32px;
+  border-top: 1px solid var(--border);
+}
+.stat { color: var(--muted); font-size: 0.875rem; }
+.stat strong { color: var(--fg); font-family: var(--font-serif); font-size: 1.125rem; margin-right: 6px; }
+
+@media (max-width: 768px) {
+  .title { font-size: 2.5rem; }
+  .stats { flex-wrap: wrap; gap: 24px; }
+}

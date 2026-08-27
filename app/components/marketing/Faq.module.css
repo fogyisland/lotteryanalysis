@@ -1,0 +1,28 @@
+.section { padding: 64px 0; }
+.heading { text-align: center; margin-bottom: 32px; }
+.list { max-width: 720px; margin: 0 auto; }
+.item {
+  border-bottom: 1px solid var(--border);
+  padding: 16px 0;
+}
+.q {
+  font-family: var(--font-serif);
+  font-size: 1.0625rem;
+  color: var(--fg);
+  cursor: pointer;
+  list-style: none;
+  font-weight: 500;
+}
+.q::before {
+  content: '▸ ';
+  color: var(--jade);
+  margin-right: 8px;
+  display: inline-block;
+  transition: transform 0.15s;
+}
+.item[open] .q::before { content: '▾ '; }
+.a {
+  color: var(--muted);
+  line-height: 1.7;
+  margin: 12px 0 0 24px;
+}

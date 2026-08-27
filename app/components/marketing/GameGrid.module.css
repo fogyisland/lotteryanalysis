@@ -1,0 +1,21 @@
+.section { padding: 64px 0; }
+.heading { text-align: center; margin-bottom: 48px; }
+.grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 20px;
+}
+.card { display: flex; flex-direction: column; align-items: center; text-align: center; }
+.name { font-size: 1rem; margin: 12px 0 4px; color: var(--fg); }
+.code {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--dim);
+  letter-spacing: 0.1em;
+  margin: 0 0 16px;
+}
+.predict { font-size: 0.875rem; color: var(--jade); margin-top: auto; }
+
+@media (max-width: 768px) {
+  .grid { grid-template-columns: repeat(2, 1fr); }
+}
