@@ -58,10 +58,21 @@ async function numberFrequency(
 
 /**
  * 主号码频次统计。
- * mainMax 决定号码范围（双色球 33 / 3D 10 / 七乐彩 30 / 快乐8 80 / 大乐透 35 / 排列3 10 / 排列5 10 / 七星彩 14）。
+ *
+ * `min` / `max` 是主号闭区间，来自彩票目录（src/lib/lottery/catalog.ts）：
+ *   双色球 1–33、七乐彩 1–30、快乐8 1–80、大乐透 1–35、
+ *   3D/排列3/排列5/七星彩 0–9。
+ *
+ * 数字型彩种的 0 是合法号码，必须由调用方把 min 传成 0——早期版本在这里
+ * 写死 min = 1，导致 3D/排列3/排列5/七星彩的 0 从来没被统计过。
  */
-export async function mainNumberFrequency(db: Db, code: string, mainMax: number): Promise<NumberFrequency[]> {
-  return numberFrequency(db, code, 'numbers_main', 1, mainMax);
+export async function mainNumberFrequency(
+  db: Db,
+  code: string,
+  min: number,
+  max: number,
+): Promise<NumberFrequency[]> {
+  return numberFrequency(db, code, 'numbers_main', min, max);
 }
 
 /**

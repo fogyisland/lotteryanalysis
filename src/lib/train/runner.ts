@@ -78,13 +78,22 @@ export async function spawnTrain(opts: SpawnTrainOptions): Promise<SpawnTrainRes
       'tsx', TRAIN_TS,
       `--game=${opts.gameCode}`,
       `--job-id=${jobUuid}`,
+      `--log-file=${logPath}`,
     ];
     if (opts.epochs !== undefined) args.push(`--epochs=${opts.epochs}`);
     if (opts.batchSize !== undefined) args.push(`--batch-size=${opts.batchSize}`);
 
     const spawnOpts: NodeSpawnOptions = {
       detached: true,
-      stdio: ['ignore', logFd, logFd],
+      // stdout/stderr 不再重定向到日志文件。
+      //
+      // 原因（实测）：Windows 上经 shell 启动的子进程不会继承这个文件句柄——
+      // 同样的 spawn 配置下，npx.cmd --version 的输出没有落到日志文件里，
+      // 后台训练任务因此产生 0 字节日志，训练页看不到任何进度。
+      //
+      // 改为由训练脚本自己 tee 写入 --log-file（train-lstm.ts 的 teeOutput），
+      // 单一写入方，避免在能正常继承句柄的平台上产生重复日志。
+      stdio: 'ignore',
       cwd: process.cwd(),
       env: process.env,
       windowsHide: true,

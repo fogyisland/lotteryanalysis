@@ -82,6 +82,36 @@ describe('backup import', () => {
     expect(await count('draws')).toBe(2);
   });
 
+  it('重复导入不会把 games.source 拼成脏值', async () => {
+    const pool = getTestPool();
+    // 服务器上 games.source 已经是 'zhcw,cwl'（种子写入），
+    // 备份里也是 'zhcw,cwl' —— 旧实现无条件 CONCAT，重复导入会变成
+    // 'zhcw,cwl,zhcw,cwl'。
+    await pool.query(
+      `INSERT INTO games (code, name, source) VALUES ('ssq','双色球','zhcw,cwl')`,
+    );
+    await importBackup(pool, makeBackup({
+      games: [{ code: 'ssq', name: '双色球', source: 'zhcw,cwl', firstIssueDate: '2026-01-01' }],
+    }));
+
+    const [rows] = await pool.query(`SELECT source FROM games WHERE code='ssq'`);
+    expect((rows as Array<{ source: string }>)[0]!.source).toBe('zhcw,cwl');
+  });
+
+  it('来源不在列表里时才追加', async () => {
+    const pool = getTestPool();
+    await pool.query(
+      `INSERT INTO games (code, name, source) VALUES ('ssq','双色球','zhcw')`,
+    );
+    await importBackup(pool, makeBackup({
+      games: [{ code: 'ssq', name: '双色球', source: 'zhcw,cwl', firstIssueDate: '2026-01-01' }],
+    }));
+
+    const [rows] = await pool.query(`SELECT source FROM games WHERE code='ssq'`);
+    // 'zhcw' 已在列表里 → 不重复追加；'cwl' 不在 → 追加
+    expect((rows as Array<{ source: string }>)[0]!.source).toBe('zhcw,cwl');
+  });
+
   it('deduplicates issues inside the same backup file (last wins)', async () => {
     const backup = makeBackup();
     backup.draws.push({ ...backup.draws[0]!, numbersMain: ['01', '02', '03', '04', '05', '06'] });

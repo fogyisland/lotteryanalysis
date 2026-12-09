@@ -141,6 +141,9 @@ export interface TailsData {
 
 export interface AnalysisResult {
   gameCode: string;
+  /** 主号码闭区间下界（数字型彩种为 0）。 */
+  mainMin: number;
+  /** 主号码闭区间上界。 */
   mainMax: number;
   totalDraws: number;
   frequency: FrequencyData;
@@ -201,10 +204,14 @@ const getDrawsCached = cache(
  *
  * `getAnalysisData` itself uses `cache` so the same gameCode within a
  * request never re-runs the aggregations, even if multiple tabs mount.
+ *
+ * `mainMin` / `mainMax` 是主号码闭区间，来自彩票目录（src/lib/lottery/catalog.ts）。
+ * 数字型彩种（3D/排列3/排列5/七星彩）必须传 mainMin = 0，否则 0 号会被漏掉。
  */
 export const getAnalysisData = cache(
   async (
     gameCode: string,
+    mainMin: number,
     mainMax: number,
     specialMin?: number,
     specialMax?: number,
@@ -214,7 +221,7 @@ export const getAnalysisData = cache(
       specialMin !== undefined && specialMax !== undefined && specialMax >= specialMin
         ? { min: specialMin, max: specialMax }
         : null;
-    return computeAll(gameCode, mainMax, draws, specialRange);
+    return computeAll(gameCode, mainMin, mainMax, draws, specialRange);
   },
 );
 
@@ -228,21 +235,23 @@ export const getAnalysisData = cache(
  */
 export function computeAll(
   gameCode: string,
+  mainMin: number,
   mainMax: number,
   draws: AnalysisDraw[],
   specialRange: SpecialRange | null = null,
 ): AnalysisResult {
-  const frequency = computeFrequency(mainMax, draws, specialRange);
+  const frequency = computeFrequency(mainMin, mainMax, draws, specialRange);
   frequency.specialLabel = specialRange ? getSpecialLabel(gameCode) : null;
   return {
     gameCode,
+    mainMin,
     mainMax,
     totalDraws: draws.length,
     frequency,
-    omission: computeOmission(mainMax, draws),
-    structure: computeStructure(mainMax, draws),
-    zones: computeZones(mainMax, draws),
-    trends: computeTrends(mainMax, draws),
+    omission: computeOmission(mainMin, mainMax, draws),
+    structure: computeStructure(mainMin, mainMax, draws),
+    zones: computeZones(mainMin, mainMax, draws),
+    trends: computeTrends(mainMin, mainMax, draws),
     tails: computeTails(draws),
   };
 }
@@ -278,11 +287,12 @@ function countWindows(
 
 /** Frequency per number over w10/w30/w50/w100/total windows + last-draw repeats. */
 function computeFrequency(
+  mainMin: number,
   mainMax: number,
   draws: AnalysisDraw[],
   specialRange: SpecialRange | null,
 ): FrequencyData {
-  const numbers = countWindows(draws, (d) => d.main, 1, mainMax);
+  const numbers = countWindows(draws, (d) => d.main, mainMin, mainMax);
   const specialNumbers = specialRange
     ? countWindows(draws, (d) => d.special, specialRange.min, specialRange.max)
     : null;
@@ -338,10 +348,10 @@ function computeFrequency(
  * never appeared; rendered as "∞" by the UI). expectationIndex =
  * currentOmission / avgOmission; >1 means it's overdue.
  */
-function computeOmission(mainMax: number, draws: AnalysisDraw[]): OmissionData {
+function computeOmission(mainMin: number, mainMax: number, draws: AnalysisDraw[]): OmissionData {
   const totalDraws = draws.length;
   const numbers = [];
-  for (let m = 1; m <= mainMax; m++) {
+  for (let m = mainMin; m <= mainMax; m++) {
     let currentOmission = totalDraws;
     let maxOmission = 0;
     let count = 0;
@@ -381,7 +391,7 @@ function computeOmission(mainMax: number, draws: AnalysisDraw[]): OmissionData {
 
 /**
  * Per-draw 4-way classification.
- *   - big/small: split at midpoint = ceil(mainMax / 2)
+ *   - big/small: split at midpoint = 区间正中（向上取整）
  *   - prime/composite: prime list hardcoded below for ≤100 (all current games)
  *   - mod 3: number % 3 for the 012-路 classification common in Chinese
  *     lottery analysis (路 = remainder class)
@@ -394,8 +404,9 @@ const PRIMES = new Set([
   53, 59, 61, 67, 71, 73, 79, 83, 89, 97,
 ]);
 
-function computeStructure(mainMax: number, draws: AnalysisDraw[]): StructureData {
-  const midpoint = Math.ceil(mainMax / 2);
+function computeStructure(mainMin: number, mainMax: number, draws: AnalysisDraw[]): StructureData {
+  // 大小分界点 = 区间正中（向上取整）：双色球 1–33 → 17；3D 0–9 → 4。
+  const midpoint = mainMin + Math.ceil((mainMax - mainMin + 1) / 2) - 1;
   const points = draws.map((d) => {
     let oddCount = 0,
       evenCount = 0,
@@ -436,19 +447,22 @@ function computeStructure(mainMax: number, draws: AnalysisDraw[]): StructureData
 }
 
 /**
- * Zone thirds: 1..ceil(mainMax/3), next third, last third. Sum/span are
- * simple aggregates per draw.
+ * Zone thirds: 按号码区间三等分。Sum/span are simple aggregates per draw.
  *
- * For mainMax not divisible by 3 (e.g. 33, 35) we use:
- *   z1 = [1, ceil(mainMax/3)], z2 = [ceil+1, 2*ceil], z3 = [2*ceil+1, mainMax]
- * which gives near-equal thirds and includes every number exactly once.
+ * 区间长度不能被 3 整除时（例如 33、35）用上取整的三等分，保证每个号码
+ * 恰好落进一个区间：
+ *   z1 = [min, min+ceil(size/3)-1]
+ *   z2 = [z1 末位+1, min+2*ceil(size/3)-1]
+ *   z3 = [z2 末位+1, max]
+ * 双色球 1–33 → [1,11] [12,22] [23,33]；3D 0–9 → [0,3] [4,7] [8,9]。
  */
-function computeZones(mainMax: number, draws: AnalysisDraw[]): ZonesData {
-  const third = Math.ceil(mainMax / 3);
-  const z1End = third;
-  const z2End = third * 2;
+function computeZones(mainMin: number, mainMax: number, draws: AnalysisDraw[]): ZonesData {
+  const size = mainMax - mainMin + 1;
+  const third = Math.ceil(size / 3);
+  const z1End = mainMin + third - 1;
+  const z2End = mainMin + third * 2 - 1;
   const zoneRanges = {
-    z1: [1, z1End] as [number, number],
+    z1: [mainMin, z1End] as [number, number],
     z2: [z1End + 1, z2End] as [number, number],
     z3: [z2End + 1, mainMax] as [number, number],
   };
@@ -493,11 +507,11 @@ function computeZones(mainMax: number, draws: AnalysisDraw[]): ZonesData {
  * stdDevHistory: per-draw std dev of main-number frequencies counted over
  * the prior 30 draws (a "smoothness" metric — higher means uneven distribution).
  */
-function computeTrends(mainMax: number, draws: AnalysisDraw[]): TrendsData {
+function computeTrends(mainMin: number, mainMax: number, draws: AnalysisDraw[]): TrendsData {
   const totalDraws = draws.length;
   // recentColds: walk omission per number, find max-omission point
   const recentColds: Array<{ number: number; missedFor: number; appearedNext: number[] }> = [];
-  for (let m = 1; m <= mainMax; m++) {
+  for (let m = mainMin; m <= mainMax; m++) {
     let maxRun = 0;
     let maxRunStart = -1;
     let runStart = -1;
@@ -529,24 +543,27 @@ function computeTrends(mainMax: number, draws: AnalysisDraw[]): TrendsData {
   }
 
   // stdDevHistory: sliding window of 30 draws
+  const size = mainMax - mainMin + 1;
   const stdDevHistory: Array<{ drawDate: string; stdDev: number }> = [];
   for (let i = 0; i < totalDraws; i++) {
     const start = i;
     const end = Math.min(i + 30, totalDraws);
-    const counts = new Array<number>(mainMax + 1).fill(0);
+    // counts[k] 对应号码 mainMin + k
+    const counts = new Array<number>(size).fill(0);
     for (let j = start; j < end; j++) {
       for (const m of draws[j]!.main) {
-        if (m >= 1 && m <= mainMax) counts[m]!++;
+        if (m >= mainMin && m <= mainMax) counts[m - mainMin]!++;
       }
     }
     const window = end - start;
-    const mean = window > 0 ? (counts.reduce((s, c) => s + c, 0) - counts[0]!) / mainMax / window : 0;
+    const total = counts.reduce((s, c) => s + c, 0);
+    const mean = window > 0 ? total / size / window : 0;
     let variance = 0;
-    for (let k = 1; k <= mainMax; k++) {
+    for (let k = 0; k < size; k++) {
       const rate = window > 0 ? counts[k]! / window : 0;
       variance += (rate - mean) * (rate - mean);
     }
-    variance /= mainMax;
+    variance /= size;
     stdDevHistory.push({ drawDate: draws[i]!.draw_date, stdDev: Math.sqrt(variance) });
   }
   return { recentColds, stdDevHistory };

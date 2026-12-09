@@ -1,0 +1,210 @@
+// src/lib/lottery/catalog.ts
+//
+// 彩票彩种目录 —— 全站唯一权威的「彩票域」静态数据来源。
+//
+// 为什么集中到一处：
+//   此前彩种元数据分散在两份定义里，而且 mainMax 的语义不一致——
+//     · app/lib/games.ts        mainMax = 号码个数（3D 记 10，七星彩记 14）
+//     · src/lib/predict/game-meta.ts  mainMax = 号码上界（3D 记 9，七星彩记 9）
+//   七星彩在两处分别写成 14 和 9，直接导致号码分析页把 10–14 当成主号统计、
+//   同时漏掉真实存在的 0。本目录统一用「闭区间 [mainMin, mainMax]」表达号码范围，
+//   其余模块（GAMES / GAME_META / 数据库种子）全部从这里派生。
+//
+// 目录里放的是「玩法规则」，不是「开奖结果」：开奖号码、奖级、中奖地区都由采集
+// 写入 draws / prize_tiers / winner_regions，属于业务数据，不属于种子。
+
+/** 彩种代码。与 draws.game_code、games.code 完全一致。 */
+export type LotteryGameCode = 'ssq' | '3d' | 'qlc' | 'kl8' | 'dlt' | 'pl3' | 'pl5' | 'qxc';
+
+/** 发行机构。 */
+export type LotteryCategory = '福彩' | '体彩';
+
+/**
+ * 组合规则区间。四个维度都是可选的：彩种不适用某条规则时留空，
+ * 组合评分时该维度不参与惩罚。
+ *
+ * 区间含义：
+ *   hotColdRatio — 冷热号个数比（[最少, 最多]）
+ *   oddEven      — 奇数个数（[最少, 最多]）
+ *   sumRange     — 和值区间（闭区间）
+ *   span         — 跨度（最大值 - 最小值）区间（闭区间）
+ */
+export interface RuleRanges {
+  hotColdRatio?: [number, number];
+  oddEven?: [number, number];
+  sumRange?: [number, number];
+  span?: [number, number];
+}
+
+/** 特别号规则（双色球蓝球 / 大乐透后区 / 七乐彩特别号 / 七星彩末位）。 */
+export interface LotterySpecialSpec {
+  /** 闭区间下界：七星彩末位可以是 0，其余彩种从 1 开始。 */
+  min: number;
+  /** 闭区间上界。 */
+  max: number;
+  /** 每期特别号个数。 */
+  count: number;
+  /** 界面称呼。 */
+  label: string;
+}
+
+/** 一个彩种的完整定义。 */
+export interface LotteryGameDefinition {
+  code: LotteryGameCode;
+  name: string;
+  category: LotteryCategory;
+  /** 主号个数（不含特别号）。 */
+  mainCount: number;
+  /** 主号闭区间下界。数字型彩种（3D/排列3/排列5/七星彩）为 0。 */
+  mainMin: number;
+  /** 主号闭区间上界。 */
+  mainMax: number;
+  /** 特别号规则；无特别号的彩种为 null。 */
+  special: LotterySpecialSpec | null;
+  /** 采集数据源标识，按采集顺序（先到先覆盖）。 */
+  sources: string[];
+  /** 组合规则区间；无规则约束的彩种为 null（快乐8）。 */
+  ruleRanges: RuleRanges | null;
+  /** 八卦推荐是否适用：仅 0–9 的数字型彩种能把号码映射到洛书九宫。 */
+  baguaApplicable: boolean;
+}
+
+/**
+ * 8 个彩种的完整定义。
+ *
+ * 数据源说明（与 src/lib/sources/registry.ts 一一对应，test/lottery/catalog.test.ts
+ * 会断言两者不漂移）：
+ *   zhcw     — 中彩网，福彩 2003+ 全量历史，但不带中奖地区
+ *   cwl      — 中国福彩官网，2013+ 且带中奖地区
+ *   sporttery— 中国体彩官网
+ * 福彩 ssq/3d/qlc 先采 zhcw 再采 cwl（cwl 覆盖 2013+ 并带回中奖地区）；
+ * 快乐8 只有 cwl；体彩四个彩种只有 sporttery。
+ */
+export const CATALOG: LotteryGameDefinition[] = [
+  {
+    code: 'ssq',
+    name: '双色球',
+    category: '福彩',
+    mainCount: 6,
+    mainMin: 1,
+    mainMax: 33,
+    special: { min: 1, max: 16, count: 1, label: '蓝球' },
+    sources: ['zhcw', 'cwl'],
+    ruleRanges: {
+      hotColdRatio: [2, 4],
+      oddEven: [2, 4],
+      sumRange: [80, 120],
+      span: [18, 28],
+    },
+    baguaApplicable: false,
+  },
+  {
+    code: '3d',
+    name: '福彩3D',
+    category: '福彩',
+    mainCount: 3,
+    mainMin: 0,
+    mainMax: 9,
+    special: null,
+    sources: ['zhcw', 'cwl'],
+    ruleRanges: { sumRange: [0, 27], span: [0, 9] },
+    baguaApplicable: true,
+  },
+  {
+    code: 'qlc',
+    name: '七乐彩',
+    category: '福彩',
+    mainCount: 7,
+    mainMin: 1,
+    mainMax: 30,
+    special: { min: 1, max: 30, count: 1, label: '特别号' },
+    sources: ['zhcw', 'cwl'],
+    ruleRanges: { sumRange: [50, 130], span: [15, 28] },
+    baguaApplicable: false,
+  },
+  {
+    code: 'kl8',
+    name: '快乐8',
+    category: '福彩',
+    mainCount: 20,
+    mainMin: 1,
+    mainMax: 80,
+    special: null,
+    sources: ['cwl'],
+    ruleRanges: null,
+    baguaApplicable: false,
+  },
+  {
+    code: 'dlt',
+    name: '超级大乐透',
+    category: '体彩',
+    mainCount: 5,
+    mainMin: 1,
+    mainMax: 35,
+    special: { min: 1, max: 12, count: 2, label: '后区' },
+    sources: ['sporttery'],
+    ruleRanges: {
+      hotColdRatio: [1, 4],
+      oddEven: [1, 4],
+      sumRange: [60, 110],
+      span: [15, 30],
+    },
+    baguaApplicable: false,
+  },
+  {
+    code: 'pl3',
+    name: '排列3',
+    category: '体彩',
+    mainCount: 3,
+    mainMin: 0,
+    mainMax: 9,
+    special: null,
+    sources: ['sporttery'],
+    ruleRanges: { sumRange: [0, 27], span: [0, 9] },
+    baguaApplicable: true,
+  },
+  {
+    code: 'pl5',
+    name: '排列5',
+    category: '体彩',
+    mainCount: 5,
+    mainMin: 0,
+    mainMax: 9,
+    special: null,
+    sources: ['sporttery'],
+    ruleRanges: { sumRange: [0, 45], span: [0, 9] },
+    baguaApplicable: true,
+  },
+  {
+    code: 'qxc',
+    name: '七星彩',
+    category: '体彩',
+    mainCount: 6,
+    mainMin: 0,
+    mainMax: 9,
+    special: { min: 0, max: 14, count: 1, label: '特别号' },
+    sources: ['sporttery'],
+    ruleRanges: { sumRange: [0, 54], span: [0, 9] },
+    baguaApplicable: true,
+  },
+];
+
+/** 按代码取彩种定义；未知代码返回 undefined。 */
+export function getGameDefinition(code: string): LotteryGameDefinition | undefined {
+  return CATALOG.find((def) => def.code === code);
+}
+
+/**
+ * 主号号码个数 = 区间长度。
+ *
+ * 注意：这是「号码个数」，不是「号码上界」。例如 3D 的号码是 0–9，
+ * 上界是 9，个数是 10；双色球是 1–33，上界与个数都是 33。
+ */
+export function mainNumberCount(def: LotteryGameDefinition): number {
+  return def.mainMax - def.mainMin + 1;
+}
+
+/** 目录里的彩种代码列表（顺序与 CATALOG 一致）。 */
+export function catalogCodes(): LotteryGameCode[] {
+  return CATALOG.map((def) => def.code);
+}

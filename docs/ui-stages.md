@@ -61,17 +61,53 @@
 
 ## 种子数据（Seeds）
 
-`src/lib/db/seed.ts` 提供幂等种子：
+### 彩票域静态数据：`src/lib/lottery/catalog.ts`
 
-- **8 个彩种**：写入 `games` 表，source 取各彩种注册的第一个数据源（采集后会由 `upsertGame` 更新/拼接真实来源）
-- **默认设置键**：`schedule` / `alerts` / `poll` / `notify` / `smtp` / `collect` / `retention` / `backup`（不写 `last_triggered_date`、`last_backup_date`）
+彩种名称、发行机构、主号区间（闭区间）、主号个数、特别号区间与称呼、组合规则
+区间、采集数据源、八卦适用性，全部集中在这一个目录里。展示层 `app/lib/games.ts`
+的 `GAMES` 与预测层 `src/lib/predict/game-meta.ts` 的 `GAME_META` 都从它派生，
+不存在第二份定义。
 
-`INSERT IGNORE` 保证不覆盖已有数据：用户改过的设置、采集后的真实来源都会保留。
+目录里的号码区间统一是**闭区间**：
+
+| 彩种 | 主号区间 | 主号个数 | 特别号 |
+| --- | --- | --- | --- |
+| 双色球 | 1–33 | 6 | 蓝球 1–16 × 1 |
+| 福彩3D | 0–9 | 3 | — |
+| 七乐彩 | 1–30 | 7 | 特别号 1–30 × 1 |
+| 快乐8 | 1–80 | 20 | — |
+| 超级大乐透 | 1–35 | 5 | 后区 1–12 × 2 |
+| 排列3 | 0–9 | 3 | — |
+| 排列5 | 0–9 | 5 | — |
+| 七星彩 | 0–9 | 6 | 特别号 0–14 × 1 |
+
+数字型彩种的 `0` 是合法号码，统计与分析都必须把下界传成 0。
+
+### 落库：`src/lib/db/seed.ts`
+
+幂等种子，写入 `games` 表的完整玩法元数据（`category` / `main_count` /
+`main_min` / `main_max` / `has_special` / `special_min` / `special_max` /
+`special_count` / `special_label` / `rule_ranges`）+ 默认设置键
+（`schedule` / `alerts` / `poll` / `notify` / `smtp` / `collect` /
+`retention` / `backup`，不写 `last_triggered_date`、`last_backup_date`）。
+
+规则：
+
+- 彩种的**静态元数据**以目录为准，每次播种刷新；`source`（采集后的真实来源）与
+  `first_issue_date` **不覆盖**
+- 设置用 `INSERT IGNORE`，用户改过的值保留；**缺失的键会被补齐**
+- `normalizeGameSources()` 把 `games.source` 里重复拼接的来源去重
+  （历史上 ssq 会累积成 `zhcw,cwl,zhcw,cwl,...`）
 
 播种时机：
-1. 初始化向导创建管理员后自动播种（`app/setup/actions.ts`）
-2. 后台采集控制页发现 `games` 表为空时自愈播种（`app/admin/(authed)/page.tsx`）
-3. 手动：`npm run seed`（已有环境补种用）
+
+1. **每次进程启动**（`src/instrumentation.ts`）—— 代码新增了配置项或彩种字段后，
+   老库也能自动补齐，不需要重跑初始化向导
+2. 初始化向导创建管理员后（`app/setup/actions.ts`）
+3. 后台采集控制页发现 `games` 表为空时自愈播种（`app/admin/(authed)/page.tsx`）
+4. 手动：`npm run seed`（已有环境补种用）
+
+`games` 表新增的 10 列由 `applyMigrations()` 幂等补列，老库直接部署即可。
 
 ## 通知通道
 

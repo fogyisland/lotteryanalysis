@@ -9,7 +9,7 @@ import { BarList, SummaryChip, TabEmpty, toPolyline } from './_shared';
  *
  * 四类结构比例，均按"主号码个数"归一：
  *   - 奇偶：奇数 / 偶数
- *   - 大小：以 midpoint = ceil(mainMax / 2) 为界，大于 midpoint 记大
+ *   - 大小：以 midpoint（主号区间正中）为界，大于 midpoint 记大
  *   - 质合：质数（PRIMES 表）/ 合数（1 视为合数，见 analysis.ts 注释）
  *   - 012 路：号码 % 3 的余数分布
  *

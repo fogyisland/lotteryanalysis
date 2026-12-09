@@ -34,7 +34,7 @@ describe('mainNumberFrequency', () => {
       draw('2024001', '2024-01-01', ['01', '02', '03', '04', '05', '06']),
       draw('2024002', '2024-01-03', ['01', '07', '08', '09', '10', '11']),
     ]);
-    const f = await mainNumberFrequency(pool, 'ssq', 33);
+    const f = await mainNumberFrequency(pool, 'ssq', 1, 33);
     expect(f[0]).toEqual({ number: '01', count: 2, last_seen: '2024-01-03' });
     expect(f[1]).toEqual({ number: '02', count: 1, last_seen: '2024-01-01' });
     expect(f[5]).toEqual({ number: '06', count: 1, last_seen: '2024-01-01' });
@@ -53,7 +53,7 @@ describe('mainNumberFrequency', () => {
     await upsertDraws([
       draw('2024001', '2024-01-01', ['99', '01', '02', '03', '04', '05']),
     ]);
-    const f = await mainNumberFrequency(pool, 'ssq', 33);
+    const f = await mainNumberFrequency(pool, 'ssq', 1, 33);
     expect(f.find((x) => x.number === '99')).toBeUndefined();
     expect(f[0]!.count).toBe(1);
   });
@@ -62,9 +62,33 @@ describe('mainNumberFrequency', () => {
     const pool = getTestPool();
     await upsertGame(pool, { code: 'ssq', name: '双色球', source: 'cwl' });
     await upsertDraws([draw('2024001', '2024-01-01', ['05', '01', '03'])]);
-    const f = await mainNumberFrequency(pool, 'ssq', 33);
+    const f = await mainNumberFrequency(pool, 'ssq', 1, 33);
     const numbers = f.map((x) => x.number);
     expect(numbers).toEqual([...numbers].sort((a, b) => Number(a) - Number(b)));
+  });
+
+  it('数字型彩种的 0 号被统计（3D 主区 0–9）', async () => {
+    const pool = getTestPool();
+    await upsertGame(pool, { code: '3d', name: '福彩3D', source: 'cwl' });
+    await upsertDraws([
+      {
+        gameCode: '3d',
+        issue: '2024002',
+        drawDate: '2024-01-02',
+        numbersMain: ['0', '1', '2'],
+        numbersSpecial: [],
+        salesAmount: 0,
+        poolAmount: 0,
+        prizeTiers: [],
+        winnerRegions: [],
+        sourceRef: null,
+      },
+    ]);
+    const f = await mainNumberFrequency(pool, '3d', 0, 9);
+    expect(f).toHaveLength(10);
+    expect(f[0]).toEqual({ number: '00', count: 1, last_seen: '2024-01-02' });
+    // 10 号不存在，不会被统计出来
+    expect(f.some((x) => x.number === '10')).toBe(false);
   });
 });
 

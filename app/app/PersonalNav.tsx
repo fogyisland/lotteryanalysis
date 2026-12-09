@@ -11,6 +11,7 @@ interface PersonalNavProps {
 const LINKS = [
   { href: '/app', label: '概览' },
   { href: '/app/games', label: '数据中心' },
+  { href: '/app/predictions', label: '预测历史' },
 ];
 
 export function PersonalNav({ email, isAdmin }: PersonalNavProps) {

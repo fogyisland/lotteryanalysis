@@ -7,7 +7,7 @@ import { BarList, SummaryChip, TabEmpty, toPolyline } from './_shared';
 /**
  * 区间与位置 tab。
  *
- *   - 三分区：1..ceil(mainMax/3) / 中段 / 末段，逐期统计落球个数；
+ *   - 三分区：主号区间三等分，逐期统计落球个数；
  *   - 和值：当期主号码之和；
  *   - 跨度：当期最大号 - 最小号。
  *

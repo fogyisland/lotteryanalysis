@@ -28,6 +28,21 @@ function keyOf(gameCode: string, issue: string): string {
   return `${gameCode}\u0000${issue}`;
 }
 
+/**
+ * 合并两个「逗号分隔的来源列表」，返回并集（保持首次出现顺序）。
+ *
+ * games.source 记录的是「这个彩种由哪些采集来源贡献过」，例如 'zhcw,cwl'。
+ * 合并而不是拼接，否则重复导入备份会得到 'zhcw,cwl,zhcw,cwl' 这种脏值。
+ */
+export function mergeSourceList(existing: string, incoming: string): string {
+  const merged: string[] = [];
+  for (const part of `${existing},${incoming}`.split(',')) {
+    const trimmed = part.trim();
+    if (trimmed && !merged.includes(trimmed)) merged.push(trimmed);
+  }
+  return merged.join(',');
+}
+
 /** 从 ZIP 或纯 JSON 中提取备份对象。 */
 export function extractBackup(buffer: Buffer, fileName = ''): BackupFile {
   const isZip =
@@ -106,18 +121,33 @@ export async function importBackup(db: Db, backup: BackupFile): Promise<ImportSu
   const regions = backup.winnerRegions.filter((region) => missingKeys.has(keyOf(region.gameCode, region.issue)));
 
   // 先补 games 表（外键依赖）。备份里没有对应 games 记录的彩种用占位名称兜底。
+  //
+  // source 是「逗号分隔的来源列表」（例如 'zhcw,cwl'），所以这里做的是
+  // **两个列表的并集**，不是字符串拼接：
+  //   · 旧实现无条件 CONCAT，重复导入同一份备份会把 source 拼成
+  //     'zhcw,cwl,zhcw,cwl' 这种脏值；
+  //   · 用 FIND_IN_SET 按整串匹配也不对——备份里的 'zhcw,cwl' 会被当成一个
+  //     元素，而库里存的是两个元素。
   const gameRecords = new Map(backup.games.map((game) => [game.code, game]));
   for (const code of gameCodes) {
     const game = gameRecords.get(code);
+    const [existingRows] = await db.query(
+      `SELECT source FROM games WHERE code = ?`,
+      [code],
+    );
+    const existingSource = (existingRows as Array<{ source: string }>)[0]?.source ?? '';
+    const incomingSource = game?.source ?? '';
+    // 备份里没有这个彩种时不引入 'import' 占位来源，避免污染已有列表。
+    const merged = incomingSource
+      ? mergeSourceList(existingSource, incomingSource)
+      : (existingSource || 'import');
+
     await db.query(
       `INSERT INTO games (code, name, source, first_issue_date) VALUES (?, ?, ?, ?)
        ON DUPLICATE KEY UPDATE
          name = VALUES(name),
-         source = CASE
-           WHEN games.source = VALUES(source) THEN games.source
-           ELSE CONCAT(games.source, ',', VALUES(source))
-         END`,
-      [code, game?.name ?? code, game?.source ?? 'import', game?.firstIssueDate ?? null],
+         source = VALUES(source)`,
+      [code, game?.name ?? code, merged, game?.firstIssueDate ?? null],
     );
   }
 

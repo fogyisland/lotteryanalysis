@@ -2,7 +2,12 @@ import '../_lib/mock-client.js';
 import { describe, it, expect, beforeEach } from 'vitest';
 import { getTestPool } from '../setup.js';
 import { truncateAllTables } from '../_lib/truncate.js';
-import { seedGames, seedSettings, seedDatabase } from '../../src/lib/db/seed';
+import {
+  seedGames,
+  seedSettings,
+  seedDatabase,
+  normalizeGameSources,
+} from '../../src/lib/db/seed';
 
 beforeEach(async () => {
   await truncateAllTables(getTestPool());
@@ -33,6 +38,72 @@ describe('seedGames', () => {
     await seedGames(pool);
     const [rows] = await pool.query("SELECT source FROM games WHERE code = 'ssq'");
     expect((rows as Array<{ source: string }>)[0]!.source).toBe('zhcw,cwl');
+  });
+
+  it('写入彩种玩法元数据（机构 / 号码范围 / 特别号 / 规则区间）', async () => {
+    const pool = getTestPool();
+    await seedGames(pool);
+    const [rows] = await pool.query(
+      `SELECT name, category, main_count, main_min, main_max, has_special,
+              special_min, special_max, special_count, special_label, rule_ranges
+         FROM games WHERE code = 'qxc'`,
+    );
+    const row = (rows as Array<Record<string, unknown>>)[0]!;
+    expect(row.name).toBe('七星彩');
+    expect(row.category).toBe('体彩');
+    expect(row.main_count).toBe(6);
+    expect(row.main_min).toBe(0);
+    expect(row.main_max).toBe(9);
+    expect(row.has_special).toBe(1);
+    expect(row.special_min).toBe(0);
+    expect(row.special_max).toBe(14);
+    expect(row.special_count).toBe(1);
+    expect(row.special_label).toBe('特别号');
+    expect(JSON.parse(String(row.rule_ranges))).toEqual({ sumRange: [0, 54], span: [0, 9] });
+  });
+
+  it('刷新玩法元数据，但保留采集得到的 source', async () => {
+    const pool = getTestPool();
+    await seedGames(pool);
+    await pool.query(
+      `UPDATE games SET source='cwl', main_max=99, category='错误机构' WHERE code='ssq'`,
+    );
+    await seedGames(pool);
+    const [rows] = await pool.query(
+      `SELECT source, main_max, category FROM games WHERE code='ssq'`,
+    );
+    const row = (rows as Array<Record<string, unknown>>)[0]!;
+    expect(row.source).toBe('cwl');
+    expect(row.main_max).toBe(33);
+    expect(row.category).toBe('福彩');
+  });
+
+  it('新插入的彩种带目录里的数据源列表', async () => {
+    const pool = getTestPool();
+    await seedGames(pool);
+    const [rows] = await pool.query(`SELECT source FROM games WHERE code='ssq'`);
+    expect((rows as Array<{ source: string }>)[0]!.source).toBe('zhcw,cwl');
+  });
+});
+
+describe('normalizeGameSources', () => {
+  it('去掉历史遗留的重复拼接，保留首次出现顺序', async () => {
+    const pool = getTestPool();
+    await pool.query(
+      `INSERT INTO games (code, name, source) VALUES ('ssq','双色球','zhcw,cwl,zhcw,cwl')`,
+    );
+    const fixed = await normalizeGameSources(pool);
+    expect(fixed).toBe(1);
+    const [rows] = await pool.query(`SELECT source FROM games WHERE code='ssq'`);
+    expect((rows as Array<{ source: string }>)[0]!.source).toBe('zhcw,cwl');
+  });
+
+  it('已经是规范值时不动它', async () => {
+    const pool = getTestPool();
+    await pool.query(
+      `INSERT INTO games (code, name, source) VALUES ('ssq','双色球','zhcw,cwl')`,
+    );
+    expect(await normalizeGameSources(pool)).toBe(0);
   });
 });
 
@@ -69,6 +140,18 @@ describe('seedSettings', () => {
     const [rows] = await pool.query("SELECT value FROM settings WHERE `key` = 'schedule'");
     expect(JSON.parse((rows as Array<{ value: string }>)[0]!.value)).toEqual({ fireAt: '04:45' });
   });
+
+  it('补齐后来新增的设置键，且不动已有键', async () => {
+    const pool = getTestPool();
+    // 模拟「代码新增了 collect 配置，但这个库是在那之前初始化的」
+    await pool.query(
+      `INSERT INTO settings(\`key\`, value) VALUES ('collect', '{"recentDraws":99}')`,
+    );
+    const inserted = await seedSettings(pool);
+    expect(inserted).toBe(7); // 8 个默认键里 collect 已存在
+    const [rows] = await pool.query("SELECT value FROM settings WHERE `key` = 'collect'");
+    expect(JSON.parse((rows as Array<{ value: string }>)[0]!.value)).toEqual({ recentDraws: 99 });
+  });
 });
 
 describe('seedDatabase', () => {
@@ -76,5 +159,14 @@ describe('seedDatabase', () => {
     const r = await seedDatabase(getTestPool());
     expect(r.gamesInserted).toBe(8);
     expect(r.settingsInserted).toBe(8);
+    expect(r.sourcesNormalized).toBe(0);
+  }, 20_000);
+
+  it('重复执行不会重复插入', async () => {
+    const pool = getTestPool();
+    await seedDatabase(pool);
+    const second = await seedDatabase(pool);
+    expect(second.gamesInserted).toBe(0);
+    expect(second.settingsInserted).toBe(0);
   }, 20_000);
 });

@@ -225,15 +225,17 @@ export async function queryTrendAggregate(
 /**
  * 主号码频次统计。号码以 TEXT 存储，前导零（如 "02"）会被保留。
  * 委托给 src/lib/analysis/frequency.ts 的纯函数实现，便于单测。
- * mainCount 决定号码范围（双色球 33 / 3D 10 / 七乐彩 30 / 快乐8 80 / 大乐透 35 / 排列3/5 各 10 / 七星彩 14）。
  *
- * Task 3 note: _coreFrequency is still synchronous SQLite in mainNumberFrequency
- * (Task 5 owns its async signature change). Calling `await _coreFrequency(...)`
- * here makes Task 5 a mechanical edit — the file will not type-check until
- * Task 5 reconciles the inner function's signature.
+ * `min` / `max` 是主号闭区间，来自彩票目录：双色球 1–33、七乐彩 1–30、
+ * 快乐8 1–80、大乐透 1–35、3D/排列3/排列5/七星彩 0–9。数字型彩种的 0
+ * 必须显式传进来，否则 0 永远不会被统计。
  */
-export async function mainNumberFrequency(code: string, maxNumber: number): Promise<NumberFrequency[]> {
-  return _coreFrequency(readPool, code, maxNumber);
+export async function mainNumberFrequency(
+  code: string,
+  minNumber: number,
+  maxNumber: number,
+): Promise<NumberFrequency[]> {
+  return _coreFrequency(readPool, code, minNumber, maxNumber);
 }
 
 /**

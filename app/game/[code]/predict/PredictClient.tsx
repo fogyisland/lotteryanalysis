@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useState } from 'react';
 import PredictForm from './PredictForm';
 import PredictOutput from './PredictOutput';
@@ -20,6 +21,7 @@ const ERROR_MESSAGES: Record<string, string> = {
 export default function PredictClient({ gameCode }: { gameCode: string }) {
   const [tab, setTab] = useState<'ensemble' | 'bagua'>('ensemble');
   const [result, setResult] = useState<PredictResult | null>(null);
+  const [historyId, setHistoryId] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -31,10 +33,15 @@ export default function PredictClient({ gameCode }: { gameCode: string }) {
       const res = await predictAction(gameCode as GameCode, config);
       if (res.ok) {
         setResult(res);
+        setHistoryId(res.historyId ?? null);
       } else {
+        setResult(null);
+        setHistoryId(null);
         setError(res.error);
       }
     } catch (e) {
+      setResult(null);
+      setHistoryId(null);
       setError('请求失败');
     } finally {
       setLoading(false);
@@ -63,6 +70,11 @@ export default function PredictClient({ gameCode }: { gameCode: string }) {
           <PredictForm gameCode={gameCode} onSubmit={handlePredict} loading={loading} />
           {error && <div className="predict-error">错误: {ERROR_MESSAGES[error] ?? error}</div>}
           {result && <PredictOutput result={result} gameCode={gameCode} />}
+          {result && historyId !== null && (
+            <p className="predict-history-note">
+              已保存到预测历史 · <Link href={`/app/predictions/${historyId}`}>查看这次结果</Link>
+            </p>
+          )}
         </>
       )}
 

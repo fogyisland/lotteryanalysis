@@ -130,6 +130,19 @@ code, pre {
   padding: 0.5rem 0.75rem;
   margin: 0.5rem 0;
 }
+.predict-history-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0.75rem 0 1.5rem;
+  font-size: 0.875rem;
+  color: var(--jade);
+}
+.predict-history-note a {
+  color: var(--jade);
+  text-decoration: underline;
+}
 .predict-disabled {
   color: var(--muted);
   opacity: 0.6;

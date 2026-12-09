@@ -1,11 +1,18 @@
 /**
- * 彩种元数据——主号码范围由玩法规则决定，不随数据源变化。
- * 用于号码频次图、走势图等可视化页面。
+ * 彩种元数据（展示层）—— 由彩票目录 src/lib/lottery/catalog.ts 派生。
+ *
+ * 这里只做「目录 → 页面需要的形状」的转换，不再维护第二份彩种定义。
+ * 号码范围统一是闭区间 [mainMin, mainMax]：
+ *   双色球 1–33、3D/排列3/排列5 0–9、七星彩 0–9、快乐8 1–80、大乐透 1–35、七乐彩 1–30。
  */
-export type GameCode = 'ssq' | '3d' | 'qlc' | 'kl8' | 'dlt' | 'pl3' | 'pl5' | 'qxc';
+import {
+  CATALOG,
+  type LotteryCategory,
+  type LotteryGameCode,
+} from '../../src/lib/lottery/catalog';
 
-/** 发行机构 */
-export type GameCategory = '福彩' | '体彩';
+export type GameCode = LotteryGameCode;
+export type GameCategory = LotteryCategory;
 
 /** 特别号码（双色球蓝球 / 大乐透后区 / 七乐彩特别号 / 七星彩末位）的取值范围。 */
 export interface SpecialRange {
@@ -18,7 +25,9 @@ export interface GameMeta {
   code: string;
   name: string;
   category: GameCategory;
-  /** 主号码范围上限（如双色球 33、排列5 10）。快乐8 是 1-80 */
+  /** 主号码闭区间下界（数字型彩种为 0）。 */
+  mainMin: number;
+  /** 主号码闭区间上界。 */
   mainMax: number;
   hasSpecial: boolean;
   /** 主号码个数 */
@@ -29,28 +38,21 @@ export interface GameMeta {
   specialLabel?: string;
 }
 
-export const GAMES: GameMeta[] = [
-  {
-    code: 'ssq', name: '双色球', category: '福彩', mainMax: 33, hasSpecial: true, mainCount: 6,
-    specialRange: { min: 1, max: 16 }, specialLabel: '蓝球',
-  },
-  { code: '3d',  name: '福彩3D',     category: '福彩', mainMax: 10, hasSpecial: false, mainCount: 3 },
-  {
-    code: 'qlc', name: '七乐彩', category: '福彩', mainMax: 30, hasSpecial: true, mainCount: 7,
-    specialRange: { min: 1, max: 30 }, specialLabel: '特别号',
-  },
-  { code: 'kl8', name: '快乐8',      category: '福彩', mainMax: 80, hasSpecial: false, mainCount: 20 },
-  {
-    code: 'dlt', name: '超级大乐透', category: '体彩', mainMax: 35, hasSpecial: true, mainCount: 5,
-    specialRange: { min: 1, max: 12 }, specialLabel: '后区',
-  },
-  { code: 'pl3', name: '排列3',      category: '体彩', mainMax: 10, hasSpecial: false, mainCount: 3 },
-  { code: 'pl5', name: '排列5',      category: '体彩', mainMax: 10, hasSpecial: false, mainCount: 5 },
-  {
-    code: 'qxc', name: '七星彩', category: '体彩', mainMax: 14, hasSpecial: true, mainCount: 6,
-    specialRange: { min: 0, max: 14 }, specialLabel: '特别号',
-  },
-];
+export const GAMES: GameMeta[] = CATALOG.map((def) => ({
+  code: def.code,
+  name: def.name,
+  category: def.category,
+  mainMin: def.mainMin,
+  mainMax: def.mainMax,
+  hasSpecial: def.special !== null,
+  mainCount: def.mainCount,
+  ...(def.special
+    ? {
+        specialRange: { min: def.special.min, max: def.special.max },
+        specialLabel: def.special.label,
+      }
+    : {}),
+}));
 
 export function getGameMeta(code: string): GameMeta | undefined {
   return GAMES.find((g) => g.code === code);

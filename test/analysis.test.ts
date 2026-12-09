@@ -37,7 +37,7 @@ function snapshot(rows: Array<[string, string, number[]]>): AnalysisDraw[] {
 
 describe('computeFrequency', () => {
   it('counts per number across all windows + identifies repeats', () => {
-    // 5 draws, ssq mainMax=10. Number 1 appears in draws 0,1,3,4 (1×4=4) and
+    // 5 draws, ssq 主号范围 1–10。Number 1 appears in draws 0,1,3,4 (1×4=4) and
     // also in draws[3] which is a degenerate draw of all 1s (passes the
     // mainMax filter) — 4 + 6 = 10, except: draws[3] is `[1,1,1,1,1,1]`.
     // Each `for (const m of d.main)` iteration hits `1`, increments total[1]
@@ -51,7 +51,7 @@ describe('computeFrequency', () => {
       ['2024002', '2024-01-02', [1, 1, 1, 1, 1, 1]], // degenerate, 1 appears 6×
       ['2024001', '2024-01-01', [1, 2, 3, 4, 5, 6]],
     ]);
-    const r = computeAll('ssq', 10, rows);
+    const r = computeAll('ssq', 1, 10, rows);
     // Number 1: 1 in draws[0] + 1 in draws[1] + 0 in draws[2] + 6 in draws[3] + 1 in draws[4] = 9.
     expect(r.frequency.numbers[0]).toMatchObject({
       number: 1,
@@ -72,7 +72,7 @@ describe('computeFrequency', () => {
     const rows = snapshot([
       ['2024001', '2024-01-01', [1, 2, 3, 4, 5, 6]],
     ]);
-    const r = computeAll('ssq', 33, rows);
+    const r = computeAll('ssq', 1, 33, rows);
     expect(r.frequency.repeats).toEqual([]);
     expect(r.frequency.prevDraw.issue).toBe('');
   });
@@ -85,7 +85,7 @@ describe('computeOmission', () => {
       ['2024002', '2024-01-02', [7, 8, 9, 10, 11, 12]],
       ['2024001', '2024-01-01', [13, 14, 15, 16, 17, 18]],
     ]);
-    const r = computeAll('ssq', 19, rows);
+    const r = computeAll('ssq', 1, 19, rows);
     // Number 1: most recent is at index 0 → currentOmission = 0.
     expect(r.omission.numbers[0]).toMatchObject({ number: 1, currentOmission: 0 });
     // Number 7: most recent at index 1 → currentOmission = 1.
@@ -107,7 +107,7 @@ describe('computeOmission', () => {
       ['2024002', '2024-01-02', [13, 14, 15, 16, 17, 18]],
       ['2024001', '2024-01-01', [7, 8, 9, 10, 11, 12]],
     ]);
-    const r = computeAll('ssq', 18, rows);
+    const r = computeAll('ssq', 1, 18, rows);
     // Number 1 appears only in draws[0] → currentOmission=0, count=1,
     // avgOmission=10/1=10, expectation=0/10=0.
     expect(r.omission.numbers[0]).toMatchObject({
@@ -126,7 +126,7 @@ describe('computeStructure', () => {
       // 3/5/7/11/13 are prime; mod 3: 1%3=1, 3%3=0, 5%3=2, 7%3=1, 11%3=2, 13%3=1.
       ['2024001', '2024-01-01', [1, 3, 5, 7, 11, 13]],
     ]);
-    const r = computeAll('ssq', 33, rows);
+    const r = computeAll('ssq', 1, 33, rows);
     expect(r.structure.midpoint).toBe(17);
     const p = r.structure.points[0]!;
     expect(p.oddCount).toBe(6);
@@ -145,7 +145,7 @@ describe('computeStructure', () => {
     const rows = snapshot([
       ['2024001', '2024-01-01', [1, 4, 6, 8, 9, 10]],
     ]);
-    const r = computeAll('ssq', 33, rows);
+    const r = computeAll('ssq', 1, 33, rows);
     const p = r.structure.points[0]!;
     // 1, 9 are odd (2 odd). All others even.
     // All six numbers are non-prime (1 is unit, 4/6/8/9/10 composite).
@@ -160,7 +160,7 @@ describe('computeStructure', () => {
 
 describe('computeZones', () => {
   it('partitions mainMax=33 into thirds of [1,11],[12,22],[23,33]', () => {
-    const r = computeAll('ssq', 33, []);
+    const r = computeAll('ssq', 1, 33, []);
     expect(r.zones.zoneRanges).toEqual({
       z1: [1, 11],
       z2: [12, 22],
@@ -172,7 +172,7 @@ describe('computeZones', () => {
     const rows = snapshot([
       ['2024001', '2024-01-01', [3, 7, 12, 18, 25, 30]],
     ]);
-    const r = computeAll('ssq', 33, rows);
+    const r = computeAll('ssq', 1, 33, rows);
     const p = r.zones.points[0]!;
     expect(p.zone1).toBe(2); // 3, 7
     expect(p.zone2).toBe(2); // 12, 18
@@ -181,13 +181,14 @@ describe('computeZones', () => {
     expect(p.span).toBe(27); // 30-3
   });
 
-  it('handles mainMax=10 (3D): thirds [1,4],[5,8],[9,10]', () => {
-    // ceil(10/3) = 4 → z1 ends at 4, z2 ends at 8, z3 covers the rest.
-    const r = computeAll('3d', 10, []);
+  it('handles 3D 范围 0–9: thirds [0,3],[4,7],[8,9]', () => {
+    // 3D 主区是 0–9（10 个号码）：ceil(10/3) = 4 → z1 到 3，z2 到 7，z3 覆盖 8–9。
+    // 注意 0 是合法号码，不能从 1 起算。
+    const r = computeAll('3d', 0, 9, []);
     expect(r.zones.zoneRanges).toEqual({
-      z1: [1, 4],
-      z2: [5, 8],
-      z3: [9, 10],
+      z1: [0, 3],
+      z2: [4, 7],
+      z3: [8, 9],
     });
   });
 });
@@ -207,7 +208,7 @@ describe('computeTrends', () => {
       ['2024002', '2024-01-02', [2, 3, 4, 5, 6, 7]],
       ['2024001', '2024-01-01', [2, 3, 4, 5, 6, 7]],
     ]);
-    const r = computeAll('ssq', 12, rows);
+    const r = computeAll('ssq', 1, 12, rows);
     const c1 = r.trends.recentColds.find((x) => x.number === 1);
     expect(c1).toBeDefined();
     expect(c1!.missedFor).toBe(5);
@@ -222,7 +223,7 @@ describe('computeTrends', () => {
       ['2024002', '2024-01-02', [1, 2, 3, 4, 5, 6]],
       ['2024001', '2024-01-01', [1, 2, 3, 4, 5, 6]],
     ]);
-    const r = computeAll('ssq', 6, rows);
+    const r = computeAll('ssq', 1, 6, rows);
     expect(r.trends.stdDevHistory).toHaveLength(3);
     // Identical draws → frequency is uniform → stdDev = 0.
     expect(r.trends.stdDevHistory[0]!.stdDev).toBe(0);
@@ -236,7 +237,7 @@ describe('computeTails', () => {
       ['2024002', '2024-01-02', [4, 5, 6, 14, 24, 34]], // tails: 4,5,6,4,4,4
       ['2024001', '2024-01-01', [7, 8, 9, 17, 27, 37]], // tails: 7,8,9,7,7,7
     ]);
-    const r = computeAll('ssq', 33, rows);
+    const r = computeAll('ssq', 1, 33, rows);
     // Each draw has each tail appearing at least once, so currentOmission for
     // every tail 0-9 should be 0 for the first 9 tails we can see.
     // Tail 0: never appears in any draw → currentOmission = 3.
@@ -250,7 +251,7 @@ describe('computeTails', () => {
       ['2024002', '2024-01-02', [1, 2, 3]],
       ['2024001', '2024-01-01', [1, 2, 3]],
     ]);
-    const r = computeAll('3d', 10, rows);
+    const r = computeAll('3d', 0, 9, rows);
     // Tail 1 appears in both draws → count30=2, totalCount=2.
     expect(r.tails.tails[1]).toMatchObject({
       tail: 1,
@@ -258,6 +259,27 @@ describe('computeTails', () => {
       count100: 2,
       totalCount: 2,
     });
+  });
+});
+
+describe('computeAll（数字型彩种的 0 号）', () => {
+  it('主区 0–9 的彩种把 0 计入频次与遗漏，不产生不存在的 10 号', () => {
+    const rows = snapshot([
+      ['2024002', '2024-01-02', [0, 1, 2]],
+      ['2024001', '2024-01-01', [9, 8, 0]],
+    ]);
+    const r = computeAll('3d', 0, 9, rows);
+    expect(r.frequency.numbers).toHaveLength(10);
+    expect(r.frequency.numbers[0]).toMatchObject({ number: 0, windows: { total: 2 } });
+    expect(r.omission.numbers).toHaveLength(10);
+    expect(r.omission.numbers[0]).toMatchObject({ number: 0, currentOmission: 0 });
+    expect(r.frequency.numbers.some((row) => row.number === 10)).toBe(false);
+    expect(r.omission.numbers.some((row) => row.number === 10)).toBe(false);
+  });
+
+  it('大小分界点落在区间正中（3D 0–9 → 4）', () => {
+    const r = computeAll('3d', 0, 9, []);
+    expect(r.structure.midpoint).toBe(4);
   });
 });
 
@@ -277,7 +299,7 @@ describe('computeFrequency（特别号码）', () => {
       ['2024002', '2024-01-03', [7, 8, 9, 10, 11, 12], [5]],
       ['2024001', '2024-01-01', [13, 14, 15, 16, 17, 18], [16]],
     ]);
-    const r = computeAll('ssq', 33, rows, { min: 1, max: 16 });
+    const r = computeAll('ssq', 1, 33, rows, { min: 1, max: 16 });
 
     expect(r.frequency.specialNumbers).toHaveLength(16);
     expect(r.frequency.specialLabel).toBe('蓝球');
@@ -305,7 +327,7 @@ describe('computeFrequency（特别号码）', () => {
     const rows = specialSnapshot([
       ['2024003', '2024-01-05', [1, 2, 3], []],
     ]);
-    const r = computeAll('3d', 10, rows);
+    const r = computeAll('3d', 0, 9, rows);
     expect(r.frequency.specialNumbers).toBeNull();
     expect(r.frequency.specialRange).toBeNull();
     expect(r.frequency.specialLabel).toBeNull();
@@ -317,7 +339,7 @@ describe('computeFrequency（特别号码）', () => {
       ['2024002', '2024-01-03', [1, 2, 3, 4, 5, 6], [0]],
       ['2024001', '2024-01-01', [1, 2, 3, 4, 5, 6], [15]],
     ]);
-    const r = computeAll('qxc', 14, rows, { min: 0, max: 14 });
+    const r = computeAll('qxc', 0, 9, rows, { min: 0, max: 14 });
     expect(r.frequency.specialNumbers).toHaveLength(15);
     expect(r.frequency.specialNumbers![0]!.number).toBe(0);
     expect(r.frequency.specialNumbers![0]!.windows.total).toBe(1);
@@ -341,7 +363,7 @@ describe('getAnalysisData (DB round trip)', () => {
       draw('2024002', '2024-01-02', ['07', '08', '09', '10', '11', '12']),
       draw('2024001', '2024-01-01', ['13', '14', '15', '16', '17', '18']),
     ]);
-    const r = await getAnalysisData('ssq', 33, 1, 16);
+    const r = await getAnalysisData('ssq', 1, 33, 1, 16);
     expect(r.gameCode).toBe('ssq');
     expect(r.mainMax).toBe(33);
     expect(r.totalDraws).toBe(3);

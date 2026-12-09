@@ -252,4 +252,20 @@ describe('upsertGame — 两源叠加', () => {
     ) as [Array<{ source: string }>, unknown];
     expect(rows[0]!.source).toBe('zhcw');
   });
+
+  it('两个来源交替写入时不会重复累积（历史遗留的 source 膨胀）', async () => {
+    const pool = getTestPool();
+    // 旧实现无条件 CONCAT，ssq 的 source 会变成
+    // 'zhcw,cwl,zhcw,cwl,zhcw,cwl,zhcw,cwl'。
+    for (let i = 0; i < 4; i++) {
+      await upsertGame(pool, { code: 'ssq', name: '双色球', source: 'zhcw' });
+      await upsertGame(pool, { code: 'ssq', name: '双色球', source: 'cwl' });
+    }
+
+    const [rows] = await pool.query(
+      `SELECT source FROM games WHERE code=?`,
+      ['ssq'],
+    ) as [Array<{ source: string }>, unknown];
+    expect(rows[0]!.source).toBe('zhcw,cwl');
+  });
 });

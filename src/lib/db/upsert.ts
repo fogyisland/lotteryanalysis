@@ -7,7 +7,10 @@ export async function upsertGame(db: Db, game: GameMeta): Promise<void> {
      ON DUPLICATE KEY UPDATE
        name = VALUES(name),
        source = CASE
-         WHEN games.source = VALUES(source) THEN games.source
+         -- FIND_IN_SET 做「逗号分隔列表内的精确匹配」：来源已经在列表里就
+         -- 不再追加。旧实现无条件 CONCAT，ssq 的 source 会累积成
+         -- 'zhcw,cwl,zhcw,cwl,zhcw,cwl,...'。
+         WHEN FIND_IN_SET(VALUES(source), games.source) > 0 THEN games.source
          ELSE CONCAT(games.source, ',', VALUES(source))
        END`,
     [game.code, game.name, game.source],

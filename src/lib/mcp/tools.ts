@@ -50,13 +50,17 @@ function rowToDrawSummary(r: DrawRow): DrawSummary {
   };
 }
 
-/** 彩种列表（含库内期数与最新开奖日期）。 */
+/** 彩种列表（含库内期数、最新开奖日期与玩法元数据）。 */
 export async function listGames(db: Db = pool) {
   const [rows] = await db.query(
-    `SELECT g.code, g.name, g.source, g.first_issue_date,
+    `SELECT g.code, g.name, g.source, g.first_issue_date, g.category,
+            g.main_count, g.main_min, g.main_max, g.has_special,
+            g.special_min, g.special_max, g.special_count, g.special_label,
             COUNT(d.issue) AS draw_count, MAX(d.draw_date) AS latest_draw_date
      FROM games g LEFT JOIN draws d ON d.game_code = g.code
-     GROUP BY g.code, g.name, g.source, g.first_issue_date
+     GROUP BY g.code, g.name, g.source, g.first_issue_date, g.category,
+              g.main_count, g.main_min, g.main_max, g.has_special,
+              g.special_min, g.special_max, g.special_count, g.special_label
      ORDER BY g.code`,
     [],
   );
@@ -65,6 +69,17 @@ export async function listGames(db: Db = pool) {
     name: String(r.name),
     source: String(r.source),
     firstIssueDate: (r.first_issue_date as string | null) ?? null,
+    // 玩法元数据（来自彩票目录，由 seed 写入 games 表）
+    category: String(r.category ?? ''),
+    mainCount: Number(r.main_count ?? 0),
+    mainMin: Number(r.main_min ?? 0),
+    mainMax: Number(r.main_max ?? 0),
+    hasSpecial: Boolean(r.has_special),
+    specialRange:
+      r.special_min !== null && r.special_max !== null
+        ? { min: Number(r.special_min), max: Number(r.special_max), count: Number(r.special_count ?? 0) }
+        : null,
+    specialLabel: (r.special_label as string | null) ?? null,
     drawCount: Number(r.draw_count ?? 0),
     latestDrawDate: (r.latest_draw_date as string | null) ?? null,
   }));

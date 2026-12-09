@@ -12,16 +12,17 @@ export default async function NumbersPage({ params }: { params: Promise<{ code: 
   const meta = getGameMeta(code);
   if (!meta) notFound();
 
-  const freq = await mainNumberFrequency(code, meta.mainMax);
+  const freq = await mainNumberFrequency(code, meta.mainMin, meta.mainMax);
   const specialFreq = meta.specialRange
     ? await specialNumberFrequency(code, meta.specialRange.min, meta.specialRange.max)
     : null;
-  const analysis = await getAnalysisData(code, meta.mainMax, meta.specialRange?.min, meta.specialRange?.max);
+  const analysis = await getAnalysisData(code, meta.mainMin, meta.mainMax, meta.specialRange?.min, meta.specialRange?.max);
   const draws = await recentDraws(code, 50);
 
+  const numberCount = meta.mainMax - meta.mainMin + 1;
   const totalOccurrences = freq.reduce((s, r) => s + r.count, 0); // 每个号码被开出的次数之和
   const totalDraws = totalOccurrences / meta.mainCount; // 折算为开奖期数
-  const avgPerNumber = totalOccurrences > 0 ? totalOccurrences / meta.mainMax : 0; // 单号平均出现次数
+  const avgPerNumber = totalOccurrences > 0 ? totalOccurrences / numberCount : 0; // 单号平均出现次数
   const topNumber = freq.reduce<(typeof freq)[number] | undefined>(
     (best, row) => (!best || row.count > best.count ? row : best),
     undefined,
@@ -48,7 +49,7 @@ export default async function NumbersPage({ params }: { params: Promise<{ code: 
           <span className="eyebrow">历史统计 / {meta.code.toUpperCase()}</span>
           <h1 className="page-title">号码冷热分析</h1>
           <p className="page-lede">
-            主号码范围 1–{meta.mainMax}
+            主号码范围 {meta.mainMin}–{meta.mainMax}
             {meta.specialRange
               ? `，${specialLabel}范围 ${meta.specialRange.min}–${meta.specialRange.max}`
               : ''}
@@ -93,7 +94,7 @@ export default async function NumbersPage({ params }: { params: Promise<{ code: 
               <h3 className="chart-title">历史主号码出现次数</h3>
               <p className="chart-sub">统计区间覆盖全部已收录开奖，柱高为该号码作为主号开出的总次数。</p>
             </div>
-            <span className="chart-legend-item">共 {meta.mainMax} 个号码</span>
+            <span className="chart-legend-item">共 {numberCount} 个号码</span>
           </div>
           <NumberChart data={freq} />
         </div>

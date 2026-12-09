@@ -50,7 +50,9 @@ export default async function GamePage({ params }: { params: Promise<{ code: str
         </div>
         <div className="metric-card">
           <span className="metric-label">号码范围</span>
-          <strong className="metric-value">01 – {String(meta.mainMax).padStart(2, '0')}</strong>
+          <strong className="metric-value">
+            {String(meta.mainMin).padStart(2, '0')} – {String(meta.mainMax).padStart(2, '0')}
+          </strong>
           <span className="metric-note">每期 {meta.mainCount} 个主号码</span>
         </div>
       </div>

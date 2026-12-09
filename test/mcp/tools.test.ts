@@ -3,6 +3,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { getTestPool } from '../setup.js';
 import { truncateAllTables } from '../_lib/truncate.js';
 import { upsertGame, upsertDraws } from '../../src/lib/db/upsert';
+import { seedGames } from '../../src/lib/db/seed';
 import { insertJob } from '../../src/lib/jobs/db';
 import { writeSetting } from '../../src/lib/settings';
 import type { NormalizedDraw } from '../../src/lib/sources/types';
@@ -66,6 +67,29 @@ describe('lottery_list_games', () => {
     const games = await listGames(pool);
     expect(games).toHaveLength(1);
     expect(games[0]).toMatchObject({ code: 'ssq', name: '双色球', drawCount: 2, latestDrawDate: '2026-08-20' });
+  });
+
+  it('返回彩种玩法元数据（来自彩票目录的种子）', async () => {
+    const pool = getTestPool();
+    await seedGames(pool);
+    const games = await listGames(pool);
+    const qxc = games.find((g) => g.code === 'qxc');
+    expect(qxc).toMatchObject({
+      code: 'qxc',
+      name: '七星彩',
+      category: '体彩',
+      mainCount: 6,
+      mainMin: 0,
+      mainMax: 9,
+      hasSpecial: true,
+      specialRange: { min: 0, max: 14, count: 1 },
+      specialLabel: '特别号',
+    });
+    const ssq = games.find((g) => g.code === 'ssq');
+    expect(ssq).toMatchObject({
+      mainCount: 6, mainMin: 1, mainMax: 33, specialLabel: '蓝球',
+      specialRange: { min: 1, max: 16, count: 1 },
+    });
   });
 });
 

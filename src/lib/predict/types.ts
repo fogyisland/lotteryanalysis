@@ -65,12 +65,9 @@ export interface WeightConfig {
   compound?: CompoundConfig;
 }
 
-export interface RuleRanges {
-  hotColdRatio?: [number, number];
-  oddEven?: [number, number];
-  sumRange?: [number, number];
-  span?: [number, number];
-}
+// 组合规则区间的定义归彩票目录所有（src/lib/lottery/catalog.ts），
+// 预测层从这里转出，避免同一个类型存在两份定义。
+export type { RuleRanges } from '../lottery/catalog';
 
 export interface RulePenalty {
   rule: 'hotColdRatio' | 'oddEven' | 'sumRange' | 'span';

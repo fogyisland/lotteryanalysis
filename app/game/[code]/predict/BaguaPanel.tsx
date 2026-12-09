@@ -24,7 +24,10 @@ export default function BaguaPanel({ gameCode }: { gameCode: string }) {
     (async () => {
       const { BaguaProvider } = await import('../../../../src/lib/predict/providers/BaguaProvider');
       const provider = new BaguaProvider();
-      const scores = await provider.score({ gameCode: gameCode as any, draws: [], maxNum: meta.mainMax });
+      // maxNum 是号码个数（洛书九宫固定 9 个宫位，这里按主区号码数传入）：
+      // 3D/排列3/排列5/七星彩的主区是 0–9，共 10 个号码，不能直接用上界 9。
+      const maxNum = meta ? meta.mainMax - meta.mainMin + 1 : 10;
+      const scores = await provider.score({ gameCode: gameCode as any, draws: [], maxNum });
       const top = provider.topPicks(scores, 3);
       setPicks({
         date: new Date().toLocaleString('zh-CN'),
@@ -33,7 +36,7 @@ export default function BaguaPanel({ gameCode }: { gameCode: string }) {
         picks: top,
       });
     })();
-  }, [gameCode, applicable, meta?.mainMax]);
+  }, [gameCode, applicable, meta?.mainMin, meta?.mainMax]);
 
   if (!applicable) {
     // 只有主区是 0–9 的数字型彩种才能把号码映射到洛书九宫，选号型玩法（双色球 1–33、

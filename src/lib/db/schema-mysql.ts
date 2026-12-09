@@ -68,7 +68,19 @@ CREATE TABLE IF NOT EXISTS games (
   code             VARCHAR(16)  NOT NULL PRIMARY KEY,
   name             VARCHAR(64)  NOT NULL,
   source           VARCHAR(64)  NOT NULL,
-  first_issue_date VARCHAR(32)
+  first_issue_date VARCHAR(32),
+  -- 以下 10 列是「彩种玩法元数据」的数据库镜像，来源是 src/lib/lottery/catalog.ts。
+  -- 老库由 applyMigrations() 幂等补列，值由 seed 写入。
+  category         VARCHAR(16)  NOT NULL DEFAULT '',
+  main_count       INT          NOT NULL DEFAULT 0,
+  main_min         INT          NOT NULL DEFAULT 1,
+  main_max         INT          NOT NULL DEFAULT 0,
+  has_special      TINYINT(1)   NOT NULL DEFAULT 0,
+  special_min      INT          NULL,
+  special_max      INT          NULL,
+  special_count    INT          NULL,
+  special_label    VARCHAR(32)  NULL,
+  rule_ranges      TEXT         NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS draws (
@@ -186,6 +198,20 @@ CREATE TABLE IF NOT EXISTS audit_log (
   ip          VARCHAR(64)  NULL,
   created_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS predict_runs (
+  id          BIGINT       NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  user_id     BIGINT       NOT NULL,
+  game_code   VARCHAR(16)  NOT NULL,
+  weight_mode VARCHAR(16)  NOT NULL,
+  config      TEXT         NOT NULL,
+  summary     TEXT         NOT NULL,
+  result      MEDIUMTEXT   NOT NULL,
+  created_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_predict_runs_user
+    FOREIGN KEY (user_id) REFERENCES users(id)
+    ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 `;
 
 /**
@@ -219,6 +245,8 @@ export const INDEXES: IndexSpec[] = [
   { name: 'idx_audit_created', table: 'audit_log', columnSql: '(created_at DESC)' },
   { name: 'idx_audit_actor',  table: 'audit_log', columnSql: '(actor_id, created_at DESC)' },
   { name: 'idx_audit_action', table: 'audit_log', columnSql: '(action, created_at DESC)' },
+  { name: 'idx_predict_user', table: 'predict_runs', columnSql: '(user_id, created_at DESC)' },
+  { name: 'idx_predict_game', table: 'predict_runs', columnSql: '(user_id, game_code, created_at DESC)' },
 ];
 
 /**
@@ -279,6 +307,47 @@ export async function applyMigrations(db: MySQLQueryable): Promise<void> {
   )) as [Array<{ COLUMN_NAME: string }>, unknown];
   if (epochRows.length === 0) {
     await db.query(`ALTER TABLE users ADD COLUMN session_epoch INT NOT NULL DEFAULT 0`);
+  }
+
+  // games 的玩法元数据列：彩种目录（src/lib/lottery/catalog.ts）的数据库镜像。
+  // 旧库没有这些列时补上（默认值无业务含义），随后由 seed 写入真实值。
+  await ensureColumns(db, 'games', [
+    { name: 'category', ddl: "VARCHAR(16) NOT NULL DEFAULT ''" },
+    { name: 'main_count', ddl: 'INT NOT NULL DEFAULT 0' },
+    { name: 'main_min', ddl: 'INT NOT NULL DEFAULT 1' },
+    { name: 'main_max', ddl: 'INT NOT NULL DEFAULT 0' },
+    { name: 'has_special', ddl: 'TINYINT(1) NOT NULL DEFAULT 0' },
+    { name: 'special_min', ddl: 'INT NULL' },
+    { name: 'special_max', ddl: 'INT NULL' },
+    { name: 'special_count', ddl: 'INT NULL' },
+    { name: 'special_label', ddl: 'VARCHAR(32) NULL' },
+    { name: 'rule_ranges', ddl: 'TEXT NULL' },
+  ]);
+}
+
+/**
+ * 幂等地补齐缺失的列。
+ *
+ * MySQL 5.7 不支持 `ADD COLUMN IF NOT EXISTS`，所以先查 INFORMATION_SCHEMA，
+ * 缺哪列补哪列。列的定义必须是「加列后仍能塞进已有行」的默认值形式。
+ */
+export async function ensureColumns(
+  db: MySQLQueryable,
+  table: string,
+  columns: Array<{ name: string; ddl: string }>,
+): Promise<void> {
+  for (const column of columns) {
+    const [rows] = (await db.query(
+      `SELECT COLUMN_NAME
+         FROM INFORMATION_SCHEMA.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE()
+          AND TABLE_NAME   = ?
+          AND COLUMN_NAME  = ?`,
+      [table, column.name],
+    )) as [Array<{ COLUMN_NAME: string }>, unknown];
+    if (rows.length === 0) {
+      await db.query(`ALTER TABLE \`${table}\` ADD COLUMN \`${column.name}\` ${column.ddl}`);
+    }
   }
 }
 

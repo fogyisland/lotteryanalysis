@@ -9,15 +9,26 @@ import { RecentJobs } from '../RecentJobs';
 
 export const dynamic = 'force-dynamic'; // 每次访问重新查询，避免 stale
 
-export default async function AdminPage() {
-  // adminListGames → 内部 readPool（connectionLimit: 1, 轻量读连接）
-  // listRecentJobs  → 共享 writer pool（jobs 表未来会被采集更新，写连接已就绪）
+/**
+ * 读取彩种列表；表为空时先补种子再读一次。
+ *
+ * 自愈：若因旧版本部署导致 games 表为空，访问后台时自动补齐种子数据。
+ * 单独导出是为了能脱离 React 渲染直接测这条分支（页面本身是 async server
+ * 组件，renderToString 渲染不了）。
+ */
+export async function loadAdminGames() {
   let rows = await adminListGames();
-  // 自愈：若因旧版本部署导致 games 表为空，访问后台时自动补齐种子数据
   if (rows.length === 0) {
     await seedDatabase(pool);
     rows = await adminListGames();
   }
+  return rows;
+}
+
+export default async function AdminPage() {
+  // adminListGames → 内部 readPool（connectionLimit: 1, 轻量读连接）
+  // listRecentJobs  → 共享 writer pool（jobs 表未来会被采集更新，写连接已就绪）
+  const rows = await loadAdminGames();
   const jobs = await listRecentJobs(20);
   const running = jobs.filter((job) => job.status === 'running' || job.status === 'pending').length;
   const failed = jobs.filter((job) => job.status === 'failed').length;
