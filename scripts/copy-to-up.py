@@ -1,0 +1,312 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+# scripts/copy-to-up.py
+#
+# 本地打包：仓库根 → Up/（部署包）。服务器只做 npm ci / npm run build / npm run start，
+# 不做任何验证（类型检查 / 单元测试都不在服务器跑）。
+#
+# 因此质量门禁必须发生在**本地打包时**：
+#   1) 类型检查      npx tsc --noEmit
+#   2) 单元测试      npx vitest run
+#   3) 构建校验      npm run build   （可选，--with-build 打开）
+# 任一步失败 ⇒ 退出码 1 ⇒ 不产出任何包，Up/ 保持上一次的好包。
+#
+# 本项目没有 ESLint（package.json 里没有 lint 脚本，也没有 eslint 依赖），
+# 所以门禁是「类型检查 + 单元测试」两步，比通用约定少一步 lint。
+#
+# 打包流程（全部在 Up.staging/ 内完成，最后一步才原子替换 Up/）：
+#   门禁通过 → 清空 staging → 拷贝白名单内容 → 拷贝 lock
+#   → 包内自检 → 删除旧 Up/ → staging 改名 Up/
+#
+# 用法：
+#   python scripts/copy-to-up.py                # 打包（默认 Up/）
+#   python scripts/copy-to-up.py --with-build   # 额外在本地跑一次 next build
+#   UP_DEST=/tmp/up python scripts/copy-to-up.py   # 改目标目录
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+# Windows 控制台默认 GBK，emoji / 部分符号会抛 UnicodeEncodeError。
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding='utf-8', errors='replace')
+    except (AttributeError, ValueError):
+        pass
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DEST = os.environ.get('UP_DEST') or os.path.join(ROOT, 'Up')
+STAGING = os.path.join(ROOT, '.Up.staging')
+
+WITH_BUILD = '--with-build' in sys.argv[1:]
+
+# 整目录进包（服务器构建 / 运行必需）
+DIRS = [
+    'app',        # Next 路由与服务端组件
+    'src',        # 库代码 + src/scripts/collect.ts（运行时被 jobs/runner spawn）
+    'content',    # 营销文案：src/lib/marketing/content.ts 在运行时读 cwd/content
+    'deploy',     # lottery.service / nginx.conf
+]
+
+# docs/ 里的运维文档（docs/superpowers 是历史设计稿，不进包）
+DOCS = [
+    'DEPLOY.md',
+    'ui-stages.md',
+    'predict-algorithms.md',
+]
+
+# scripts/ 白名单：服务器要用的运维脚本。
+# 注意 scripts/train-lstm.ts 是 src/lib/train/runner.ts 在运行时 spawn 的，
+# 少了它后台训练功能直接不可用。
+SCRIPTS = [
+    'train-lstm.ts',             # 后台训练入口（runner.spawnTrain 会 spawn 它）
+    'bundle-model.ts',           # 模型打包（model:bundle）
+    'seed.ts',                   # 手动补种
+    'migrate-schema.ts',         # 手动建表 + 补列 + 补索引
+    'migrate-sqlite-to-mysql.ts',# 旧库迁移（一次性）
+    'install-systemd.sh',        # systemd 单元安装脚本
+]
+
+# 根目录文件（构建必需）
+ROOT_FILES = [
+    'package.json',
+    'package-lock.json',
+    'next.config.ts',
+    'tsconfig.json',
+    'next-env.d.ts',
+    'proxy.ts',        # Next 16 的 middleware（放在仓库根）
+    '.env.example',
+    'vitest.config.ts',
+]
+
+# 包内绝不能出现的东西（自检用）
+FORBIDDEN_NAMES = {'.env', '.env.local', 'node_modules', '.next', '.git', '.Up.staging', 'test'}
+FORBIDDEN_SUFFIX = ('.test.ts', '.test.tsx', '.spec.ts', '.spec.tsx', '.log')
+
+
+def run(cmd: list[str], cwd: str = ROOT, label: str | None = None) -> int:
+    """执行子命令并透传输出；Windows 上 npm/npx 是 .cmd，需要 shell。"""
+    if label:
+        print(f'  > {label}')
+    result = subprocess.run(cmd, cwd=cwd, shell=(os.name == 'nt'))
+    return result.returncode
+
+
+def fail(message: str) -> None:
+    print(f'\n[FAIL] {message}', file=sys.stderr)
+    sys.exit(1)
+
+
+# ---------------------------------------------------------------------------
+# 0. 质量门禁 —— 必须在拷贝任何文件之前
+# ---------------------------------------------------------------------------
+def run_quality_gate() -> None:
+    print('[gate] 1/3 · 类型检查 ...')
+    if run(['npx', 'tsc', '--noEmit']) != 0:
+        fail('类型检查未通过 —— 未产出任何包（Up/ 保持上一次的好包）。')
+
+    print('[gate] 2/3 · 单元测试 ...')
+    if run(['npx', 'vitest', 'run']) != 0:
+        fail('单元测试未通过 —— 未产出任何包（Up/ 保持上一次的好包）。')
+
+    if WITH_BUILD:
+        print('[gate] 3/3 · 构建校验（next build）...')
+        if run(['npm', 'run', 'build']) != 0:
+            fail('构建未通过 —— 未产出任何包（Up/ 保持上一次的好包）。')
+    else:
+        print('[gate] 3/3 · 构建校验跳过（加 --with-build 打开；服务器也会 build）')
+
+    print('[gate] 质量门禁全部通过 —— 开始打包\n')
+
+
+# ---------------------------------------------------------------------------
+# 1. 拷贝内容
+# ---------------------------------------------------------------------------
+def copy_dirs(target: str) -> None:
+    for name in DIRS:
+        src_dir = os.path.join(ROOT, name)
+        if not os.path.isdir(src_dir):
+            fail(f'{name}/ 不存在 —— 打包必须在仓库根目录执行')
+        shutil.copytree(
+            src_dir,
+            os.path.join(target, name),
+            dirs_exist_ok=True,
+            ignore=shutil.ignore_patterns('__pycache__', '*.test.ts', '*.test.tsx', '*.spec.ts'),
+        )
+    print(f'  ✓ 目录 {len(DIRS)} 个：{", ".join(DIRS)}')
+
+
+def copy_scripts(target: str) -> None:
+    scripts_out = os.path.join(target, 'scripts')
+    os.makedirs(scripts_out, exist_ok=True)
+    copied = 0
+    for name in SCRIPTS:
+        src_path = os.path.join(ROOT, 'scripts', name)
+        if not os.path.isfile(src_path):
+            print(f'  ! scripts/{name} 不存在，跳过', file=sys.stderr)
+            continue
+        shutil.copy2(src_path, os.path.join(scripts_out, name))
+        copied += 1
+    print(f'  ✓ scripts/ {copied} 个白名单脚本')
+
+
+def copy_docs(target: str) -> None:
+    docs_out = os.path.join(target, 'docs')
+    os.makedirs(docs_out, exist_ok=True)
+    copied = 0
+    for name in DOCS:
+        src_path = os.path.join(ROOT, 'docs', name)
+        if not os.path.isfile(src_path):
+            continue
+        shutil.copy2(src_path, os.path.join(docs_out, name))
+        copied += 1
+    print(f'  ✓ docs/ {copied} 个运维文档')
+
+
+def copy_models(target: str) -> None:
+    """已提交的模型拓扑（*.json）进包；权重 .bin 不进 git，由「模型导入」ZIP 落盘。"""
+    models_out = os.path.join(target, 'data', 'models')
+    os.makedirs(models_out, exist_ok=True)
+    src_models = os.path.join(ROOT, 'data', 'models')
+    copied = 0
+    if os.path.isdir(src_models):
+        for name in os.listdir(src_models):
+            src_path = os.path.join(src_models, name)
+            if not os.path.isfile(src_path):
+                continue
+            if name.endswith('.json'):
+                shutil.copy2(src_path, os.path.join(models_out, name))
+                copied += 1
+            elif name in ('README.md', '.gitignore'):
+                shutil.copy2(src_path, os.path.join(models_out, name))
+    print(f'  ✓ data/models/ {copied} 个模型拓扑（权重 .bin 由导入流程落盘）')
+
+
+def copy_root_files(target: str) -> None:
+    copied = 0
+    for name in ROOT_FILES:
+        src_path = os.path.join(ROOT, name)
+        if not os.path.isfile(src_path):
+            print(f'  ! {name} 不存在，跳过', file=sys.stderr)
+            continue
+        shutil.copy2(src_path, os.path.join(target, name))
+        copied += 1
+    print(f'  ✓ 根配置文件 {copied} 个')
+
+
+# ---------------------------------------------------------------------------
+# 2. 包内自检（任一失败即阻断）
+# ---------------------------------------------------------------------------
+def verify_bundle(target: str) -> None:
+    print('\n[verify] 交付包自检 ...')
+    problems: list[str] = []
+
+    required = [
+        'package.json', 'package-lock.json', 'next.config.ts', 'tsconfig.json',
+        'proxy.ts', '.env.example', 'app', 'src', 'scripts', 'content', 'deploy',
+        'src/scripts/collect.ts', 'scripts/train-lstm.ts', 'data/models',
+    ]
+    for name in required:
+        if not os.path.exists(os.path.join(target, name)):
+            problems.append(f'缺少 {name}')
+
+    # 禁止出现的东西
+    for cur, dirs, files in os.walk(target):
+        for name in list(dirs):
+            if name in FORBIDDEN_NAMES:
+                problems.append(f'不应包含目录 {os.path.relpath(os.path.join(cur, name), target)}')
+                dirs.remove(name)
+        for name in files:
+            if name in FORBIDDEN_NAMES:
+                problems.append(f'不应包含文件 {os.path.relpath(os.path.join(cur, name), target)}')
+            if name.endswith(FORBIDDEN_SUFFIX):
+                problems.append(f'不应包含测试文件 {os.path.relpath(os.path.join(cur, name), target)}')
+
+    # package.json 必须能解析，且 build / start 脚本齐全
+    pkg_path = os.path.join(target, 'package.json')
+    if os.path.isfile(pkg_path):
+        try:
+            with open(pkg_path, 'r', encoding='utf-8') as fh:
+                pkg = json.load(fh)
+        except json.JSONDecodeError as exc:
+            problems.append(f'package.json 解析失败：{exc}')
+            pkg = None
+        if pkg:
+            scripts = pkg.get('scripts', {})
+            for key in ('build', 'start'):
+                if key not in scripts:
+                    problems.append(f'package.json 缺少 {key} 脚本')
+            # 运行时 spawn 用 npx tsx ⇒ tsx 必须在依赖里（devDependencies 也算）
+            deps = {**pkg.get('dependencies', {}), **pkg.get('devDependencies', {})}
+            if 'tsx' not in deps:
+                problems.append('package.json 缺少 tsx（后台采集/训练会在运行时 spawn 它）')
+
+    # 营销文案不能空：src/lib/marketing/content.ts 运行时读 cwd/content
+    content_dir = os.path.join(target, 'content')
+    if os.path.isdir(content_dir) and not os.listdir(content_dir):
+        problems.append('content/ 是空的')
+
+    if problems:
+        for item in problems:
+            print(f'  [x] {item}', file=sys.stderr)
+        fail('交付包自检未通过 —— 未替换 Up/（上一次的好包仍在）。按上面提示修完再重跑。')
+
+    print('  [ok] 必需文件齐全、无测试文件、无密钥文件、package.json 可用')
+
+
+# ---------------------------------------------------------------------------
+# main
+# ---------------------------------------------------------------------------
+def main() -> None:
+    if not os.path.isfile(os.path.join(ROOT, 'package.json')):
+        fail(f'找不到 package.json —— 请在仓库根目录执行（当前推断根: {ROOT}）')
+
+    run_quality_gate()
+
+    print(f'[pack] 构建交付包到 {os.path.relpath(STAGING, ROOT)}/ ...')
+    if os.path.exists(STAGING):
+        shutil.rmtree(STAGING, ignore_errors=True)
+    os.makedirs(STAGING, exist_ok=True)
+
+    copy_dirs(STAGING)
+    copy_scripts(STAGING)
+    copy_docs(STAGING)
+    copy_models(STAGING)
+    copy_root_files(STAGING)
+
+    verify_bundle(STAGING)
+
+    # 自检通过才替换：先删旧包，再把 staging 改名
+    if os.path.exists(DEST):
+        print(f'\n[swap] 替换 {os.path.relpath(DEST, ROOT)}/ ...')
+        shutil.rmtree(DEST, ignore_errors=True)
+    os.replace(STAGING, DEST)
+
+    file_count = 0
+    total_bytes = 0
+    for cur, _dirs, files in os.walk(DEST):
+        for name in files:
+            file_count += 1
+            try:
+                total_bytes += os.path.getsize(os.path.join(cur, name))
+            except OSError:
+                pass
+
+    print(f'\n[done] 打包完成：{os.path.relpath(DEST, ROOT)}/ '
+          f'({file_count} 文件 · {total_bytes / 1024 / 1024:.1f} MB)')
+    print('\n下一步：')
+    print(f'  tar -czf lottery-up-$(date +%Y%m%d).tar.gz {os.path.relpath(DEST, ROOT)}/')
+    print('  scp lottery-up-*.tar.gz user@server:/opt/')
+    print('\n服务器只做三件事：')
+    print('  sudo -u lottery npm ci')
+    print('  sudo -u lottery npm run build')
+    print('  sudo -u lottery cp -r .next/static .next/standalone/.next/')
+    print('（类型检查 / 单元测试已在本地打包门禁跑过，服务器不重跑）')
+
+
+if __name__ == '__main__':
+    main()

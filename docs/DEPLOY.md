@@ -1,5 +1,54 @@
 # 单服务器部署
 
+## 两种上线路径
+
+| 方式 | 适用 | 步骤 |
+| --- | --- | --- |
+| **A. 交付包（`Up/`）** | 生产发布、可控的代码快照 | 本地 `npm run pack:up` → tar/scp → 服务器 `npm ci` + `npm run build` |
+| **B. 克隆仓库** | 开发机、临时环境 | 服务器 `git clone` + `npm ci` + `npm run build` |
+
+A 方式的**质量门禁在本地**：类型检查 + 单元测试都在打包脚本里跑过，服务器只负责
+构建与运行，不做任何验证。
+
+> 打包入口是 `python scripts/copy-to-up.py`（不设 npm script）——这样交付包里的
+> `package.json` 与仓库完全一致，不会出现「脚本在、但入口命令不存在」的错位。
+
+## 本地交付包（`Up/`）
+
+```bash
+python scripts/copy-to-up.py                  # 打包
+python scripts/copy-to-up.py --with-build     # 额外在本地跑一次 next build
+UP_DEST=/tmp/up python scripts/copy-to-up.py  # 改目标目录（默认 ./Up）
+```
+
+流程（`scripts/copy-to-up.py`）：
+
+1. **质量门禁**：`npx tsc --noEmit` → `npx vitest run`
+   （本项目没有 ESLint，所以门禁是这两步；任一步失败就退出，
+   `Up/` 保留上一次的好包，不会产出半成品）
+2. 拷白名单到 `Up.staging/`：`app/` `src/` `content/` `deploy/` `docs/`（运维文档）
+   `scripts/`（运维脚本白名单）`data/models/`（已提交的模型拓扑）+ 根配置文件
+3. **包内自检**：必需文件齐全、无测试文件、无 `.env` / `node_modules`、
+   `package.json` 可解析且有 `build`/`start`、依赖里有 `tsx`（运行时 spawn 用）
+4. 自检通过才替换：删旧 `Up/` → `Up.staging/` 改名 `Up/`
+
+包内**不含**：测试、密钥、`.next`、`node_modules`、`data/raw`（运行期产生）、
+模型权重 `*.bin`（走「模型导入」ZIP 落盘）。
+
+上传与部署：
+
+```bash
+tar -czf lottery-up-$(date +%Y%m%d).tar.gz Up/
+scp lottery-up-*.tar.gz user@server:/opt/
+# 服务器
+cd /opt/lottery && sudo -u lottery npm ci && sudo -u lottery npm run build
+sudo -u lottery cp -r .next/static .next/standalone/.next/
+sudo systemctl restart lottery
+```
+
+> 打包前请确保本机**没有**跑着本项目的 `next dev`：Next 16 不允许同一目录
+> 并存两个 dev server，会让 `test/auth/e2e.test.ts` 起不来并让门禁失败。
+
 ## 前置条件
 
 - Ubuntu 22.04+ / Debian 12+（任意 systemd + Node 22+ 发行版）
@@ -129,6 +178,21 @@ location /admin/logs/ {
 - DB 无 user → 显示「注册」表单，首个账号自动成为管理员
 - 提交 email + password（≥8 字符）→ 写 users 表 + 写 session cookie → 进 /admin
 - 注册保持开放：后续账号均为普通成员，可在「用户管理」中调整角色
+
+### 启动时的自动初始化
+
+进程启动时（`src/instrumentation.ts`）会依次做三件事，全部幂等，失败只记日志、
+不阻塞服务：
+
+1. **建表 / 补列 / 建索引**（`ensureSchema()`）—— `games` 表的 10 个玩法元数据列
+   会在老库上自动补齐
+2. **播种**（`seedDatabase()`）—— 8 个彩种的玩法元数据（机构、号码区间、特别号、
+   规则区间、数据源）+ 默认设置键。代码新增了配置项或彩种字段后，老库自动补齐，
+   不需要重跑初始化向导；同时把 `games.source` 里历史遗留的重复拼接去重
+3. **启动调度器**（每 60 秒 tick）
+
+彩种定义本身在代码里：`src/lib/lottery/catalog.ts` 是唯一的「彩票域」静态数据
+来源，展示层与预测层都从它派生。手动补种用 `npm run seed`。
 
 ### 后台左侧导航
 
@@ -457,6 +521,11 @@ servers.
 
 Logs for web-triggered training live under `data/raw/train/.log/<uuid>.log`
 (gitignored with the rest of `data/raw/`).
+
+后台训练任务的日志由**训练脚本自己写入**（`--log-file=<path>`，脚本内部 tee
+stdout/stderr），不是靠父进程把 stdout 重定向到文件句柄。Windows 上经 shell
+启动的子进程不会继承那个句柄（实测会得到 0 字节日志），改成脚本自己写之后
+两个平台行为一致，且日志只有一个写入方、不会出现重复行。
 
 
 ### Production deployment

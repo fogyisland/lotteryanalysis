@@ -25,5 +25,15 @@ data/raw/
 
 tsconfig.tsbuildinfo
 
+# Python 打包脚本的字节码缓存
+__pycache__/
+*.pyc
+
+# 交付包：由 `python scripts/copy-to-up.py` 生成（类型检查 + 单测在本地门禁跑过）。
+# 是构建产物，不进版本库；需要发布时用 tar 打包上传。
+Up/
+.Up.staging/
+lottery-up-*.tar.gz
+
 # Test infrastructure state (written by test/global-setup.ts, consumed by test/setup.ts)
 test/.test-schema

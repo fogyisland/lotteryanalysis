@@ -38,6 +38,20 @@ export interface SchemaState {
 }
 
 function readSchemaName(): string {
+  // 优先用环境变量：globalSetup 在主进程里把本次运行建出来的 schema 写进
+  // process.env.MYSQL_DATABASE，worker 继承后直接可用。
+  //
+  // 为什么不用文件优先：test/.test-schema 是**全机共享的一个文件**。两个 vitest
+  // 实例并行跑（比如打包门禁在跑、同时又手动跑了一个测试文件）时，后启动的会
+  // 覆盖文件，先启动的 worker 于是连到了别人的库；而后启动那个的 teardown 又会
+  // 把这个库删掉——于是先启动的实例成片报 "Table ... doesn't exist"。
+  // 环境变量是**每个进程独有**的，两个实例各读各的，互不干扰。
+  //
+  // 安全边界：只有 `lottery_test_` 前缀的值会被采纳，永远不会指到生产库
+  // （生产库名来自 .env.local，不带这个前缀）。
+  const fromEnv = process.env.MYSQL_DATABASE;
+  if (fromEnv && fromEnv.startsWith('lottery_test_')) return fromEnv;
+
   if (!existsSync(SCHEMA_STATE_FILE)) {
     throw new Error(
       `test/.test-schema not found — vitest globalSetup did not run or failed. ` +

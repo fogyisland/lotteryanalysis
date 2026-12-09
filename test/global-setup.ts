@@ -12,8 +12,8 @@ import { loadEnvLocal } from './_lib/env.js';
 loadEnvLocal();
 
 /**
- * Vitest globalSetup entrypoint. Runs once per `vitest` invocation in a separate
- * Node process (NOT a test worker), so it has no `describe/it` context.
+ * Vitest globalSetup entrypoint. Runs once per `vitest` invocation (NOT a test
+ * worker), so it has no `describe/it` context.
  *
  * Why a fresh schema per run, not a fixed one:
  *   - Test workers run in parallel; sharing one schema invites cross-test
@@ -25,22 +25,31 @@ loadEnvLocal();
  *     (e.g. a missing `CREATE TABLE` that wouldn't error because the table
  *     already existed).
  *
- * State handoff: `test/.test-schema` (JSON `{schema: "lottery_test_..."}`).
- *   - globalSetup writes it; test/setup.ts reads it.
- *   - vitest spawns globalSetup in a separate Node process, so the only state
- *     that survives between them is the filesystem + process.env. We use
- *     both, with the file as the single source of truth and process.env as
- *     a convenience for `getPoolConfig()`.
+ * State handoff to the workers: **process.env.MYSQL_DATABASE**.
+ *   - globalSetup sets it here; the workers inherit the env when they are
+ *     forked, so each vitest invocation points at its own schema.
+ *   - 这比共享文件可靠：test/.test-schema 是全机共享的一个文件，两个 vitest
+ *     实例并行跑时（打包门禁 + 手动跑单个测试文件）会互相覆盖它，
+ *     后启动那个的 teardown 还会把先启动那个正在用的库删掉。
+ *   - 文件仍然会写：它只是给人看的状态记录（哪个 schema 是本次的）。
  *
  * Why also `process.env.MYSQL_DATABASE = schemaName`:
  *   - `getPoolConfig()` reads `MYSQL_DATABASE` from env. Setting it here means
  *     test/setup.ts can call `getPoolConfig()` without re-deriving the
  *     schema name — the config function stays environment-driven, the
- *     test-specific override is a single env mutation, and Task 11's tests
- *     never touch `getPoolConfig()` directly.
+ *     test-specific override is a single env mutation.
  */
 
 const SCHEMA_STATE_FILE = resolve(process.cwd(), 'test', '.test-schema');
+
+/**
+ * 本次运行建出来的 schema。
+ *
+ * teardown 必须用**自己记下来的**名字去删，不能回头读 test/.test-schema——
+ * 那个文件是全机共享的，别的 vitest 实例可能已经把它改成了自己的 schema，
+ * 照着它删就会误删别人的库。
+ */
+let createdSchema: string | null = null;
 
 function loadAdminPoolConfig() {
   // Drop the `database` field so we can connect to the server without a
@@ -68,13 +77,11 @@ export async function setup(): Promise<void> {
     // CREATE DATABASE uses a literal identifier — no user input — so an
     // interpolated backtick is safe. Same reasoning as schema-mysql.ts note 8.
     await admin.query(`CREATE DATABASE \`${schemaName}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+    // 只有建库成功才登记名字：建库失败时 teardown 不该去删一个不存在的库。
+    createdSchema = schemaName;
     // Set env BEFORE the schema-bound pool is created so `getPoolConfig()` reads
-    // the new schema name. This env var also flows through to the test pool
-    // created later in `getTestPool()` — but that's overridden in setup.ts by
-    // spreading `getPoolConfig()` and substituting `database: schema` from the
-    // state file. The env-mutation here is belt-and-suspenders so workers that
-    // happen to call `getPoolConfig()` without a substitution also get the
-    // right schema (Task 11 may want to do that for connection-shared tests).
+    // the new schema name. Workers inherit it when forked, so each vitest
+    // instance points at its own schema (see the note above).
     process.env.MYSQL_DATABASE = schemaName;
     // Pool bound to the new schema. Now pool.query(SCHEMA) targets it.
     const pool = createPool(getPoolConfig());
@@ -89,24 +96,34 @@ export async function setup(): Promise<void> {
     await admin.end();
   }
 
-  // Persist for teardown + for setupFiles to read.
+  // 给人看的状态记录（worker 不依赖它，见上面的说明）。
   writeFileSync(SCHEMA_STATE_FILE, JSON.stringify({ schema: schemaName }));
 }
 
 export async function teardown(): Promise<void> {
-  if (!existsSync(SCHEMA_STATE_FILE)) {
-    // No state file means setup never ran (e.g. setup failed before writing);
-    // nothing to clean up. This is the safe no-op rather than a crash.
+  // 用本次运行记下来的 schema 名字，不用文件里的：文件可能被另一个并行的
+  // vitest 实例改写，照着它删会误删别人的库。
+  const schemaName = createdSchema;
+  if (!schemaName) {
+    // setup 没跑完（建库就失败了）——没有 schema 要清理。
     return;
   }
+  createdSchema = null;
 
-  const { schema: schemaName } = JSON.parse(readFileSync(SCHEMA_STATE_FILE, 'utf8')) as { schema: string };
   const admin = createPool(loadAdminPoolConfig());
 
   try {
-    await admin.query(`DROP DATABASE \`${schemaName}\``);
+    await admin.query(`DROP DATABASE IF EXISTS \`${schemaName}\``);
   } finally {
     await admin.end();
-    unlinkSync(SCHEMA_STATE_FILE);
+    // 只有当文件指向的还是自己的 schema 时才删，避免删掉别人的记录。
+    if (existsSync(SCHEMA_STATE_FILE)) {
+      try {
+        const { schema } = JSON.parse(readFileSync(SCHEMA_STATE_FILE, 'utf8')) as { schema: string };
+        if (schema === schemaName) unlinkSync(SCHEMA_STATE_FILE);
+      } catch {
+        // 文件坏了就不管了——它只是个给人看的状态文件。
+      }
+    }
   }
 }
