@@ -261,6 +261,73 @@ describe('computeTails', () => {
   });
 });
 
+describe('computeFrequency（特别号码）', () => {
+  function specialSnapshot(rows: Array<[string, string, number[], number[]]>): AnalysisDraw[] {
+    return rows.map(([issue, date, main, special]) => ({
+      issue,
+      draw_date: date,
+      main,
+      special,
+    }));
+  }
+
+  it('单独统计蓝球，并记录最近两期的蓝球与重号', () => {
+    const rows = specialSnapshot([
+      ['2024003', '2024-01-05', [1, 2, 3, 4, 5, 6], [5]],
+      ['2024002', '2024-01-03', [7, 8, 9, 10, 11, 12], [5]],
+      ['2024001', '2024-01-01', [13, 14, 15, 16, 17, 18], [16]],
+    ]);
+    const r = computeAll('ssq', 33, rows, { min: 1, max: 16 });
+
+    expect(r.frequency.specialNumbers).toHaveLength(16);
+    expect(r.frequency.specialLabel).toBe('蓝球');
+    expect(r.frequency.specialRange).toEqual({ min: 1, max: 16 });
+    // 蓝球 5 出现 2 次（近 10 期窗口同样 2 次），16 出现 1 次，其余 0。
+    expect(r.frequency.specialNumbers![4]).toEqual({
+      number: 5,
+      windows: { w10: 2, w30: 2, w50: 2, w100: 2, total: 2 },
+    });
+    expect(r.frequency.specialNumbers![15]!.windows.total).toBe(1);
+    expect(r.frequency.specialNumbers![0]!.windows.total).toBe(0);
+
+    // 蓝球不进主号池：主号 5 只出现 1 次（draws[0] 的 5）
+    expect(r.frequency.numbers[4]!.windows.total).toBe(1);
+
+    const specialNumbers = r.frequency.specialNumbers!.map((row) => row.number);
+    expect(specialNumbers).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
+
+    expect(r.frequency.lastDraw.special).toEqual([5]);
+    expect(r.frequency.prevDraw.special).toEqual([5]);
+    expect(r.frequency.specialRepeats).toEqual([5]);
+  });
+
+  it('没有特别号的彩种返回 null，不再渲染蓝球区块', () => {
+    const rows = specialSnapshot([
+      ['2024003', '2024-01-05', [1, 2, 3], []],
+    ]);
+    const r = computeAll('3d', 10, rows);
+    expect(r.frequency.specialNumbers).toBeNull();
+    expect(r.frequency.specialRange).toBeNull();
+    expect(r.frequency.specialLabel).toBeNull();
+    expect(r.frequency.specialRepeats).toEqual([]);
+  });
+
+  it('超出特别号范围的号码被忽略，0 可以作为合法号码（七星彩）', () => {
+    const rows = specialSnapshot([
+      ['2024002', '2024-01-03', [1, 2, 3, 4, 5, 6], [0]],
+      ['2024001', '2024-01-01', [1, 2, 3, 4, 5, 6], [15]],
+    ]);
+    const r = computeAll('qxc', 14, rows, { min: 0, max: 14 });
+    expect(r.frequency.specialNumbers).toHaveLength(15);
+    expect(r.frequency.specialNumbers![0]!.number).toBe(0);
+    expect(r.frequency.specialNumbers![0]!.windows.total).toBe(1);
+    // 15 超出 0-14 范围
+    const total = r.frequency.specialNumbers!.reduce((s, row) => s + row.windows.total, 0);
+    expect(total).toBe(1);
+    expect(r.frequency.specialLabel).toBe('特别号');
+  });
+});
+
 describe('getAnalysisData (DB round trip)', () => {
   beforeEach(async () => {
     await truncateAllTables(getTestPool());
@@ -274,11 +341,14 @@ describe('getAnalysisData (DB round trip)', () => {
       draw('2024002', '2024-01-02', ['07', '08', '09', '10', '11', '12']),
       draw('2024001', '2024-01-01', ['13', '14', '15', '16', '17', '18']),
     ]);
-    const r = await getAnalysisData('ssq', 33);
+    const r = await getAnalysisData('ssq', 33, 1, 16);
     expect(r.gameCode).toBe('ssq');
     expect(r.mainMax).toBe(33);
     expect(r.totalDraws).toBe(3);
     expect(r.frequency.numbers).toHaveLength(33);
+    expect(r.frequency.specialNumbers).toHaveLength(16);
+    expect(r.frequency.specialNumbers![4]).toMatchObject({ number: 5, windows: { total: 3 } });
+    expect(r.frequency.specialLabel).toBe('蓝球');
     expect(r.omission.numbers).toHaveLength(33);
     expect(r.structure.points).toHaveLength(3);
     expect(r.zones.points).toHaveLength(3);

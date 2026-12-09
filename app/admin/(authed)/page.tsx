@@ -57,7 +57,7 @@ export default async function AdminPage() {
       <section className="admin-action-panel" aria-labelledby="collect-heading">
         <div>
           <h3 id="collect-heading">批量采集</h3>
-          <p className="muted">对全部彩种启动采集，默认只抓取每个彩种最近 3 期；历史数据可通过“数据备份”导入。正在运行的任务会自动跳过。</p>
+          <p className="muted">对全部彩种启动采集，默认只抓取每个彩种最近 3 期；需要补齐早期数据时可点「拉取全部历史」，或通过“数据备份”导入 ZIP。正在运行的任务会自动跳过。</p>
         </div>
         <CollectControls />
       </section>

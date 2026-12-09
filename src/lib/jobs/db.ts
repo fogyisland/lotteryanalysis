@@ -5,6 +5,15 @@ import { firstRow } from '../db/util';
 export type JobStatus =
   | 'pending' | 'running' | 'done' | 'failed' | 'cancelled' | 'rolled_back';
 
+/** jobs.options 的 JSON 结构；新增字段需保持向后兼容（老行没有这些键）。 */
+export interface JobOptions {
+  replay?: boolean;
+  /** 全量历史：跳过「最近 N 期」限制，对应 collect.ts 的 --full */
+  full?: boolean;
+  /** 触发来源标记，'manual' 表示手动/API 触发（区别于每日调度）。 */
+  trigger?: string;
+}
+
 export interface Job {
   id: number;
   jobUuid: string;
@@ -19,7 +28,7 @@ export interface Job {
   logPath: string;
   exitCode: number | null;
   error: string | null;
-  options: { replay?: boolean; trigger?: string };
+  options: JobOptions;
 }
 
 export interface JobInsert {
@@ -34,7 +43,7 @@ export interface JobInsert {
   logPath: string;
   exitCode: number | null;
   error: string | null;
-  options: { replay?: boolean; trigger?: string };
+  options: JobOptions;
 }
 
 export interface JobStatusUpdate {
@@ -85,7 +94,7 @@ function rowToJob(r: JobRow): Job {
     logPath: r.log_path,
     exitCode: r.exit_code,
     error: r.error,
-    options: options as { replay?: boolean; trigger?: string },
+    options: options as JobOptions,
   };
 }
 

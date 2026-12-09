@@ -4,16 +4,16 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { getTestPool } from './setup.js';
 import { truncateAllTables } from './_lib/truncate.js';
 import { upsertGame, upsertDraws } from '../src/lib/db/upsert.js';
-import { mainNumberFrequency } from '../src/lib/analysis/frequency.js';
+import { mainNumberFrequency, specialNumberFrequency } from '../src/lib/analysis/frequency.js';
 import type { NormalizedDraw } from '../src/lib/sources/types.js';
 
-function draw(issue: string, date: string, mains: string[]): NormalizedDraw {
+function draw(issue: string, date: string, mains: string[], special: string[] = ['05']): NormalizedDraw {
   return {
     gameCode: 'ssq',
     issue,
     drawDate: date,
     numbersMain: mains,
-    numbersSpecial: ['05'],
+    numbersSpecial: special,
     salesAmount: 0,
     poolAmount: 0,
     prizeTiers: [],
@@ -65,5 +65,74 @@ describe('mainNumberFrequency', () => {
     const f = await mainNumberFrequency(pool, 'ssq', 33);
     const numbers = f.map((x) => x.number);
     expect(numbers).toEqual([...numbers].sort((a, b) => Number(a) - Number(b)));
+  });
+});
+
+describe('specialNumberFrequency', () => {
+  beforeEach(async () => {
+    await truncateAllTables(getTestPool());
+  });
+
+  it('只统计特别号码，范围 1..16 且随补零写法归一', async () => {
+    const pool = getTestPool();
+    await upsertGame(pool, { code: 'ssq', name: '双色球', source: 'cwl' });
+    await upsertDraws([
+      draw('2024001', '2024-01-01', ['01', '02', '03', '04', '05', '06'], ['05']),
+      draw('2024002', '2024-01-03', ['01', '02', '03', '04', '05', '06'], ['16']),
+      draw('2024003', '2024-01-05', ['07', '08', '09', '10', '11', '12'], ['5']),
+    ]);
+    const f = await specialNumberFrequency(pool, 'ssq', 1, 16);
+    expect(f).toHaveLength(16);
+    expect(f[4]).toEqual({ number: '05', count: 2, last_seen: '2024-01-05' });
+    expect(f[15]).toEqual({ number: '16', count: 1, last_seen: '2024-01-03' });
+    expect(f[0]).toEqual({ number: '01', count: 0, last_seen: null });
+  });
+
+  it('支持 0 开头的特别号范围（七星彩末位 0-14）', async () => {
+    const pool = getTestPool();
+    await upsertGame(pool, { code: 'qxc', name: '七星彩', source: 'sporttery' });
+    await upsertDraws([
+      {
+        gameCode: 'qxc',
+        issue: '26141',
+        drawDate: '2026-12-08',
+        numbersMain: ['2', '0', '2', '2', '9', '8'],
+        numbersSpecial: ['0'],
+        salesAmount: 0,
+        poolAmount: 0,
+        prizeTiers: [],
+        winnerRegions: [],
+        sourceRef: null,
+      },
+      {
+        gameCode: 'qxc',
+        issue: '26140',
+        drawDate: '2026-12-06',
+        numbersMain: ['3', '0', '6', '2', '0', '1'],
+        numbersSpecial: ['14'],
+        salesAmount: 0,
+        poolAmount: 0,
+        prizeTiers: [],
+        winnerRegions: [],
+        sourceRef: null,
+      },
+    ]);
+    const f = await specialNumberFrequency(pool, 'qxc', 0, 14);
+    expect(f).toHaveLength(15);
+    expect(f[0]).toEqual({ number: '00', count: 1, last_seen: '2026-12-08' });
+    expect(f[14]).toEqual({ number: '14', count: 1, last_seen: '2026-12-06' });
+  });
+
+  it('特别号码缺失的期数不贡献计数', async () => {
+    const pool = getTestPool();
+    await upsertGame(pool, { code: 'ssq', name: '双色球', source: 'cwl' });
+    await upsertDraws([
+      draw('2024001', '2024-01-01', ['01', '02', '03', '04', '05', '06'], []),
+      draw('2024002', '2024-01-03', ['01', '02', '03', '04', '05', '06'], ['09']),
+    ]);
+    const f = await specialNumberFrequency(pool, 'ssq', 1, 16);
+    const total = f.reduce((s, row) => s + row.count, 0);
+    expect(total).toBe(1);
+    expect(f[8]!.count).toBe(1);
   });
 });

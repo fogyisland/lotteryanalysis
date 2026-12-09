@@ -16,12 +16,46 @@ describe('triggerCollectAction', () => {
     expect(r).toEqual({ ok: false, error: 'no_session' });
   });
 
+  it('未登录时全量模式同样返回 no_session', async () => {
+    vi.spyOn(session, 'getSession').mockResolvedValue(undefined);
+    const { triggerCollectAction } = await import('../../app/admin/(authed)/actions');
+    const r = await triggerCollectAction('ssq', 'full');
+    expect(r).toEqual({ ok: false, error: 'no_session' });
+  });
+
   it('未注册 gameCode 返回 unknown_game', async () => {
     vi.spyOn(session, 'getSession').mockResolvedValue(VALID_SESSION);
     vi.spyOn(runner, 'spawnCollect').mockResolvedValue({ jobUuid: 'j', batchId: 'b', pid: 1, logPath: '/x' });
     const { triggerCollectAction } = await import('../../app/admin/(authed)/actions');
     const r = await triggerCollectAction('not-a-game');
     expect(r).toEqual({ ok: false, error: 'unknown_game' });
+  });
+
+  it('默认按最近 N 期触发（full: false）', async () => {
+    vi.spyOn(session, 'getSession').mockResolvedValue(VALID_SESSION);
+    const spawn = vi.spyOn(runner, 'spawnCollect').mockResolvedValue({
+      jobUuid: 'new-uuid', batchId: 'b', pid: 99, logPath: '/x',
+    });
+    const { triggerCollectAction } = await import('../../app/admin/(authed)/actions');
+    await triggerCollectAction('ssq');
+    expect(spawn).toHaveBeenCalledWith(expect.objectContaining({
+      gameCode: 'ssq',
+      full: false,
+    }));
+  });
+
+  it('full 模式向 spawnCollect 传 full: true', async () => {
+    vi.spyOn(session, 'getSession').mockResolvedValue(VALID_SESSION);
+    const spawn = vi.spyOn(runner, 'spawnCollect').mockResolvedValue({
+      jobUuid: 'new-uuid', batchId: 'b', pid: 99, logPath: '/x',
+    });
+    const { triggerCollectAction } = await import('../../app/admin/(authed)/actions');
+    const r = await triggerCollectAction('ssq', 'full');
+    expect(r).toEqual({ ok: true, jobUuid: 'new-uuid' });
+    expect(spawn).toHaveBeenCalledWith(expect.objectContaining({
+      gameCode: 'ssq',
+      full: true,
+    }));
   });
 
   it('并发 running 返回 job_running', async () => {
@@ -63,6 +97,20 @@ describe('triggerCollectAllAction', () => {
       expect(Array.isArray(r.jobUuids)).toBe(true);
       expect(r.jobUuids.length).toBeGreaterThan(0);
       expect(r.jobUuids.every(u => typeof u === 'string')).toBe(true);
+    }
+  });
+
+  it('全量模式对每个彩种都传 full: true', async () => {
+    vi.spyOn(session, 'getSession').mockResolvedValue(VALID_SESSION);
+    const spawn = vi.spyOn(runner, 'spawnCollect').mockResolvedValue({
+      jobUuid: 'u', batchId: 'b', pid: 1, logPath: '/x',
+    });
+    const { triggerCollectAllAction } = await import('../../app/admin/(authed)/actions');
+    const r = await triggerCollectAllAction('full');
+    expect(r.ok).toBe(true);
+    expect(spawn.mock.calls.length).toBeGreaterThan(0);
+    for (const [opts] of spawn.mock.calls) {
+      expect(opts).toMatchObject({ full: true });
     }
   });
 

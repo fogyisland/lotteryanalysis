@@ -82,6 +82,31 @@ describe('spawnCollect (mock child_process.spawn)', () => {
     expect(result.logPath).toMatch(/data[\\/]raw[\\/]ssq[\\/]\.log[\\/].+\.log$/);
   });
 
+  it('默认模式传 --recent（按后台设置），不带 --full', async () => {
+    const fakeChild = { pid: 99998, unref: () => {} } as unknown as cp.ChildProcess;
+    vi.mocked(cp.spawn).mockReturnValue(fakeChild);
+
+    await spawnCollect({ gameCode: 'ssq', scope: 'single', triggerUserId: 1 });
+    const args = vi.mocked(cp.spawn).mock.calls[0]![1] as string[];
+    expect(args.some((a) => a.startsWith('--recent='))).toBe(true);
+    expect(args).not.toContain('--full');
+  });
+
+  it('full=true 传 --full 且不带 --recent，并记录到 jobs.options', async () => {
+    const fakeChild = { pid: 99997, unref: () => {} } as unknown as cp.ChildProcess;
+    vi.mocked(cp.spawn).mockReturnValue(fakeChild);
+
+    const result = await spawnCollect({
+      gameCode: 'ssq', scope: 'single', triggerUserId: 1, full: true,
+    });
+    const args = vi.mocked(cp.spawn).mock.calls[0]![1] as string[];
+    expect(args).toContain('--full');
+    expect(args.some((a) => a.startsWith('--recent='))).toBe(false);
+
+    const job = (await getJob(result.jobUuid))!;
+    expect(job.options.full).toBe(true);
+  });
+
   it('spawnCollect 同 game 已有 running 时抛错', async () => {
     const pool = getTestPool();
     await insertJob({

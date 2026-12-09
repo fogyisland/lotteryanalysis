@@ -76,7 +76,7 @@ export default async function GameDetailPage({ params }: { params: Promise<{ cod
           </span>
           <span className="quick-link-text">
             <strong>销量与奖池走势</strong>
-            <small>按年汇总销售额与平均奖池</small>
+            <small>按年 / 月 / 期查看销量与奖池</small>
           </span>
           <span className="quick-link-arrow" aria-hidden="true">→</span>
         </Link>

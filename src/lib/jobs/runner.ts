@@ -10,6 +10,8 @@ export interface SpawnOptions {
   scope: 'single' | 'all';
   triggerUserId: number | null;
   replay?: boolean;
+  /** 全量历史：忽略后台设置的最近 N 期，向 collect.ts 传 --full */
+  full?: boolean;
   /** 触发来源标记，写入 jobs.options。'manual' 表示手动/API 触发（区别于每日调度）。 */
   trigger?: string;
 }
@@ -49,17 +51,19 @@ export async function spawnCollect(opts: SpawnOptions): Promise<SpawnResult> {
     logPath,
     exitCode: null,
     error: null,
-    options: { replay: opts.replay ?? false, trigger: opts.trigger },
+    options: { replay: opts.replay ?? false, full: opts.full ?? false, trigger: opts.trigger },
   });
 
   mkdirSync(dirname(logPath), { recursive: true });
 
-  // 采集范围由后台设置决定（默认最近 3 期）；replay 时由 collect.ts 自己决定范围。
+  // 采集范围由后台设置决定（默认最近 3 期）；全量历史与 replay 不走这个上限。
   let recentDraws = 3;
-  try {
-    recentDraws = (await getCollectConfig(pool)).recentDraws;
-  } catch (error) {
-    console.error('[runner] 读取采集范围失败，回退到 3 期：', error);
+  if (!opts.full) {
+    try {
+      recentDraws = (await getCollectConfig(pool)).recentDraws;
+    } catch (error) {
+      console.error('[runner] 读取采集范围失败，回退到 3 期：', error);
+    }
   }
 
   const args = [
@@ -68,8 +72,10 @@ export async function spawnCollect(opts: SpawnOptions): Promise<SpawnResult> {
     `--batch-id=${batchId}`,
     `--log-file=${logPath}`,
     `--job-id=${jobUuid}`,
-    `--recent=${recentDraws}`,
   ];
+  // --full 会让 collect.ts 的 maxDraws 变成 null（抓全量历史），与 --recent 互斥，
+  // 同时传会让日志里的「抓取范围」说明前后矛盾，因此二选一。
+  args.push(opts.full ? '--full' : `--recent=${recentDraws}`);
   if (opts.replay) args.push('--replay');
 
   const spawnOpts: NodeSpawnOptions = {

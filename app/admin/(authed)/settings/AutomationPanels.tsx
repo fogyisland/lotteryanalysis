@@ -83,7 +83,7 @@ function CollectRangePanel({ defaults }: { defaults: CollectConfig }) {
           <h3 id="collect-range-heading">采集范围</h3>
           <p className="muted">
             手动采集、定时调度与失败重跑都会按此期数抓取每个彩种的最近开奖。
-            历史回补请使用命令行 <code>--full</code>。
+            需要一次性补齐历史时，在采集控制页点「拉取全部历史」或「全量」。
           </p>
         </div>
       </div>

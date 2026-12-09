@@ -2,6 +2,7 @@ import 'server-only';
 import { cache } from 'react';
 import type { Pool } from 'mysql2/promise';
 import { pool } from '../../src/lib/db/client';
+import { getSpecialLabel, type SpecialRange } from './games';
 
 /**
  * 6-dimension analysis aggregation layer.
@@ -34,15 +35,45 @@ export interface AnalysisDraw {
   special: number[];
 }
 
+/** 单个号码在 5 个窗口内的开出次数。 */
+export interface FrequencyWindow {
+  w10: number;
+  w30: number;
+  w50: number;
+  w100: number;
+  total: number;
+}
+
+export interface FrequencyNumberRow {
+  number: number;
+  windows: FrequencyWindow;
+}
+
+/** 最近一期/上一期的号码快照（主号 + 特别号，均按原位排列）。 */
+export interface FrequencyDrawSnapshot {
+  issue: string;
+  draw_date: string;
+  main: number[];
+  special: number[];
+}
+
 /** Frequency dimension: count per number over 4 windows + last-draw repeats. */
 export interface FrequencyData {
-  numbers: Array<{
-    number: number;
-    windows: { w10: number; w30: number; w50: number; w100: number; total: number };
-  }>;
-  lastDraw: { issue: string; draw_date: string; main: number[] };
-  prevDraw: { issue: string; draw_date: string; main: number[] };
+  numbers: FrequencyNumberRow[];
+  /**
+   * 特别号码（双色球蓝球 / 大乐透后区 / 七乐彩特别号 / 七星彩末位）频次。
+   * 无特别号的彩种为 null —— UI 据此决定是否渲染蓝球区块。
+   */
+  specialNumbers: FrequencyNumberRow[] | null;
+  /** 特别号码范围，与 specialNumbers 同增减。 */
+  specialRange: { min: number; max: number } | null;
+  /** 特别号码的称呼（蓝球 / 后区 / 特别号），无特别号时为 null。 */
+  specialLabel: string | null;
+  lastDraw: FrequencyDrawSnapshot;
+  prevDraw: FrequencyDrawSnapshot;
   repeats: number[];
+  /** 最近两期特别号码的重合号码（通常 0 或 1 个）。 */
+  specialRepeats: number[];
 }
 
 /** Omission dimension: per-number current / max / avg run of misses. */
@@ -172,9 +203,18 @@ const getDrawsCached = cache(
  * request never re-runs the aggregations, even if multiple tabs mount.
  */
 export const getAnalysisData = cache(
-  async (gameCode: string, mainMax: number): Promise<AnalysisResult> => {
+  async (
+    gameCode: string,
+    mainMax: number,
+    specialMin?: number,
+    specialMax?: number,
+  ): Promise<AnalysisResult> => {
     const draws = await getDrawsCached(gameCode, SNAPSHOT_LIMIT);
-    return computeAll(gameCode, mainMax, draws);
+    const specialRange =
+      specialMin !== undefined && specialMax !== undefined && specialMax >= specialMin
+        ? { min: specialMin, max: specialMax }
+        : null;
+    return computeAll(gameCode, mainMax, draws, specialRange);
   },
 );
 
@@ -182,17 +222,23 @@ export const getAnalysisData = cache(
  * Pure aggregation over a pre-loaded snapshot. Exposed (not just internal)
  * so tests can call it with fixture arrays without going through the DB —
  * keeps unit tests fast and DB-independent.
+ *
+ * `specialRange` 为空表示该彩种没有特别号码（3D/快乐8/排列3/排列5），
+ * 此时 frequency.specialNumbers 为 null。
  */
 export function computeAll(
   gameCode: string,
   mainMax: number,
   draws: AnalysisDraw[],
+  specialRange: SpecialRange | null = null,
 ): AnalysisResult {
+  const frequency = computeFrequency(mainMax, draws, specialRange);
+  frequency.specialLabel = specialRange ? getSpecialLabel(gameCode) : null;
   return {
     gameCode,
     mainMax,
     totalDraws: draws.length,
-    frequency: computeFrequency(mainMax, draws),
+    frequency,
     omission: computeOmission(mainMax, draws),
     structure: computeStructure(mainMax, draws),
     zones: computeZones(mainMax, draws),
@@ -201,39 +247,46 @@ export function computeAll(
   };
 }
 
-/** Frequency per number over w10/w30/w50/w100/total windows + last-draw repeats. */
-function computeFrequency(mainMax: number, draws: AnalysisDraw[]): FrequencyData {
-  const n = draws.length;
-  // Counters indexed by number 1..mainMax
-  const w10 = new Array<number>(mainMax + 1).fill(0);
-  const w30 = new Array<number>(mainMax + 1).fill(0);
-  const w50 = new Array<number>(mainMax + 1).fill(0);
-  const w100 = new Array<number>(mainMax + 1).fill(0);
-  const total = new Array<number>(mainMax + 1).fill(0);
-  for (let i = 0; i < n; i++) {
+/**
+ * 统计某一组号码在 w10/w30/w50/w100/total 五个窗口内的开出次数。
+ * `valuesOf` 决定取主号码还是特别号码；窗口按 draws 的下标（DESC 顺序）。
+ */
+function countWindows(
+  draws: AnalysisDraw[],
+  valuesOf: (draw: AnalysisDraw) => number[],
+  min: number,
+  max: number,
+): FrequencyNumberRow[] {
+  const rows = new Map<number, FrequencyWindow>();
+  for (let n = min; n <= max; n++) {
+    rows.set(n, { w10: 0, w30: 0, w50: 0, w100: 0, total: 0 });
+  }
+  for (let i = 0; i < draws.length; i++) {
     const d = draws[i]!;
-    for (const m of d.main) {
-      if (m < 1 || m > mainMax) continue;
-      total[m]!++;
-      if (i < 10) w10[m]!++;
-      if (i < 30) w30[m]!++;
-      if (i < 50) w50[m]!++;
-      if (i < 100) w100[m]!++;
+    for (const value of valuesOf(d)) {
+      if (!Number.isInteger(value) || value < min || value > max) continue;
+      const windows = rows.get(value)!;
+      windows.total++;
+      if (i < 10) windows.w10++;
+      if (i < 30) windows.w30++;
+      if (i < 50) windows.w50++;
+      if (i < 100) windows.w100++;
     }
   }
-  const numbers = [];
-  for (let m = 1; m <= mainMax; m++) {
-    numbers.push({
-      number: m,
-      windows: {
-        w10: w10[m]!,
-        w30: w30[m]!,
-        w50: w50[m]!,
-        w100: w100[m]!,
-        total: total[m]!,
-      },
-    });
-  }
+  return [...rows.entries()].map(([number, windows]) => ({ number, windows }));
+}
+
+/** Frequency per number over w10/w30/w50/w100/total windows + last-draw repeats. */
+function computeFrequency(
+  mainMax: number,
+  draws: AnalysisDraw[],
+  specialRange: SpecialRange | null,
+): FrequencyData {
+  const numbers = countWindows(draws, (d) => d.main, 1, mainMax);
+  const specialNumbers = specialRange
+    ? countWindows(draws, (d) => d.special, specialRange.min, specialRange.max)
+    : null;
+
   // Last 2 draws + intersection (repeats).
   // draws[0] is the most recent (DESC order); [1] is the previous.
   const lastDraw = draws[0];
@@ -243,15 +296,35 @@ function computeFrequency(mainMax: number, draws: AnalysisDraw[]): FrequencyData
     const prevSet = new Set(prevDraw.main);
     repeats = [...new Set(lastDraw.main.filter((m) => prevSet.has(m)))].sort((a, b) => a - b);
   }
+  let specialRepeats: number[] = [];
+  if (lastDraw && prevDraw && specialRange) {
+    const prevSpecialSet = new Set(prevDraw.special);
+    specialRepeats = [...new Set(lastDraw.special.filter((m) => prevSpecialSet.has(m)))]
+      .sort((a, b) => a - b);
+  }
   return {
     numbers,
+    specialNumbers,
+    specialRange,
+    specialLabel: null,
     lastDraw: lastDraw
-      ? { issue: lastDraw.issue, draw_date: lastDraw.draw_date, main: lastDraw.main }
-      : { issue: '', draw_date: '', main: [] },
+      ? {
+        issue: lastDraw.issue,
+        draw_date: lastDraw.draw_date,
+        main: [...lastDraw.main],
+        special: [...lastDraw.special],
+      }
+      : { issue: '', draw_date: '', main: [], special: [] },
     prevDraw: prevDraw
-      ? { issue: prevDraw.issue, draw_date: prevDraw.draw_date, main: prevDraw.main }
-      : { issue: '', draw_date: '', main: [] },
+      ? {
+        issue: prevDraw.issue,
+        draw_date: prevDraw.draw_date,
+        main: [...prevDraw.main],
+        special: [...prevDraw.special],
+      }
+      : { issue: '', draw_date: '', main: [], special: [] },
     repeats,
+    specialRepeats,
   };
 }
 

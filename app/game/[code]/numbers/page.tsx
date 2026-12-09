@@ -1,6 +1,6 @@
 import { notFound } from 'next/navigation';
 import { getGameMeta } from '../../../lib/games';
-import { mainNumberFrequency, recentDraws } from '../../../lib/db';
+import { mainNumberFrequency, specialNumberFrequency, recentDraws } from '../../../lib/db';
 import { getAnalysisData } from '../../../lib/analysis';
 import NumberChart from '../NumberChart';
 import Numbers from '../Numbers';
@@ -12,12 +12,16 @@ export default async function NumbersPage({ params }: { params: Promise<{ code: 
   if (!meta) notFound();
 
   const freq = await mainNumberFrequency(code, meta.mainMax);
-  const analysis = await getAnalysisData(code, meta.mainMax);
+  const specialFreq = meta.specialRange
+    ? await specialNumberFrequency(code, meta.specialRange.min, meta.specialRange.max)
+    : null;
+  const analysis = await getAnalysisData(code, meta.mainMax, meta.specialRange?.min, meta.specialRange?.max);
   const draws = await recentDraws(code, 50);
 
   const totalOccurrences = freq.reduce((s, r) => s + r.count, 0);
   const totalDraws = totalOccurrences / meta.mainCount;
   const avgPerNumber = totalOccurrences > 0 ? totalOccurrences / meta.mainMax : 0;
+  const hasSpecialData = specialFreq !== null && specialFreq.some((r) => r.count > 0);
 
   return (
     <>
@@ -30,7 +34,9 @@ export default async function NumbersPage({ params }: { params: Promise<{ code: 
           <span className="eyebrow">历史统计 / {meta.code.toUpperCase()}</span>
           <h1 className="page-title">号码冷热分析</h1>
           <p className="page-lede">
-            主号码范围 1–{meta.mainMax}。当前统计覆盖 {Math.round(totalDraws).toLocaleString('zh-CN')} 期，
+            主号码范围 1–{meta.mainMax}
+            {meta.specialRange ? `，${meta.specialLabel}范围 ${meta.specialRange.min}–${meta.specialRange.max}` : ''}
+            。当前统计覆盖 {Math.round(totalDraws).toLocaleString('zh-CN')} 期，
             每个号码历史平均出现 {avgPerNumber.toFixed(0)} 次。频次不代表下一期概率。
           </p>
         </div>
@@ -41,6 +47,13 @@ export default async function NumbersPage({ params }: { params: Promise<{ code: 
         <div className="chart-frame">
           <p className="chart-title">历史主号码出现次数</p>
           <NumberChart data={freq} />
+        </div>
+      )}
+
+      {specialFreq && hasSpecialData && (
+        <div className="chart-frame">
+          <p className="chart-title">历史{meta.specialLabel}出现次数</p>
+          <NumberChart data={specialFreq} tone="jade" />
         </div>
       )}
 

@@ -8,15 +8,25 @@ interface Row {
   last_seen: string | null;
 }
 
-export default function NumberChart({ data }: { data: Row[] }) {
+/** 主号码用朱红，特别号码（蓝球/后区）用玉青，与球面颜色保持一致。 */
+export type ChartTone = 'crimson' | 'jade';
+
+const TONE_VAR: Record<ChartTone, string> = {
+  crimson: 'var(--crimson)',
+  jade: 'var(--jade)',
+};
+
+export default function NumberChart({ data, tone = 'crimson' }: { data: Row[]; tone?: ChartTone }) {
+  const fillId = `freqBarFill-${tone}`;
+  const color = TONE_VAR[tone];
   return (
     <ResponsiveContainer width="100%" height={Math.max(300, Math.min(440, data.length * 6))}>
       <BarChart data={data} margin={{ top: 12, right: 12, left: 0, bottom: 34 }} barCategoryGap="18%">
         <defs>
-          <linearGradient id="freqBarFill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="color-mix(in srgb, var(--crimson) 70%, #fff)" />
-            <stop offset="55%" stopColor="var(--crimson)" />
-            <stop offset="100%" stopColor="color-mix(in srgb, var(--crimson) 84%, #000)" />
+          <linearGradient id={fillId} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={`color-mix(in srgb, ${color} 70%, #fff)`} />
+            <stop offset="55%" stopColor={color} />
+            <stop offset="100%" stopColor={`color-mix(in srgb, ${color} 84%, #000)`} />
           </linearGradient>
         </defs>
         <CartesianGrid strokeDasharray="2 6" stroke="var(--border)" vertical={false} />
@@ -51,7 +61,7 @@ export default function NumberChart({ data }: { data: Row[] }) {
           labelStyle={{ color: 'var(--muted)', marginBottom: 4 }}
           itemStyle={{ color: 'var(--fg)' }}
         />
-        <Bar dataKey="count" fill="url(#freqBarFill)" radius={[4, 4, 0, 0]} maxBarSize={22} />
+        <Bar dataKey="count" fill={`url(#${fillId})`} radius={[4, 4, 0, 0]} maxBarSize={22} />
       </BarChart>
     </ResponsiveContainer>
   );

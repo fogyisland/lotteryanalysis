@@ -6,10 +6,13 @@ import { spawnCollect, cancelByPid, JobRunningError } from '../../../src/lib/job
 import { rollbackJob, UnknownJobError, NoBatchError } from '../../../src/lib/jobs/rollback';
 import { getJob } from '../../../src/lib/jobs/db';
 import type {
-  TriggerResult, TriggerAllResult, CancelResult, RollbackResult,
+  TriggerResult, TriggerAllResult, CancelResult, RollbackResult, CollectMode,
 } from './action-types';
 
-export async function triggerCollectAction(gameCode: string): Promise<TriggerResult> {
+export async function triggerCollectAction(
+  gameCode: string,
+  mode: CollectMode = 'recent',
+): Promise<TriggerResult> {
   const session = await getSession();
   if (!session) return { ok: false, error: 'no_session' };
 
@@ -22,6 +25,8 @@ export async function triggerCollectAction(gameCode: string): Promise<TriggerRes
       gameCode,
       scope: 'single',
       triggerUserId: session.userId,
+      full: mode === 'full',
+      trigger: 'manual',
     });
     return { ok: true, jobUuid };
   } catch (e) {
@@ -32,7 +37,9 @@ export async function triggerCollectAction(gameCode: string): Promise<TriggerRes
   }
 }
 
-export async function triggerCollectAllAction(): Promise<TriggerAllResult> {
+export async function triggerCollectAllAction(
+  mode: CollectMode = 'recent',
+): Promise<TriggerAllResult> {
   const session = await getSession();
   if (!session) return { ok: false, error: 'no_session' };
 
@@ -43,6 +50,8 @@ export async function triggerCollectAllAction(): Promise<TriggerAllResult> {
         gameCode: source.code,
         scope: 'all',
         triggerUserId: session.userId,
+        full: mode === 'full',
+        trigger: 'manual',
       });
       jobUuids.push(jobUuid);
     } catch (e) {

@@ -1,7 +1,7 @@
 import { notFound } from 'next/navigation';
 import Link from 'next/link';
 import { getGameMeta } from '@/app/lib/games';
-import { mainNumberFrequency, recentDraws } from '@/app/lib/db';
+import { mainNumberFrequency, specialNumberFrequency, recentDraws } from '@/app/lib/db';
 import { getAnalysisData } from '@/app/lib/analysis';
 import NumberChart from '@/app/game/[code]/NumberChart';
 import Numbers from '@/app/game/[code]/Numbers';
@@ -13,7 +13,10 @@ export default async function NumbersPage({ params }: { params: Promise<{ code: 
   if (!meta) notFound();
 
   const freq = await mainNumberFrequency(code, meta.mainMax);
-  const analysis = await getAnalysisData(code, meta.mainMax);
+  const specialFreq = meta.specialRange
+    ? await specialNumberFrequency(code, meta.specialRange.min, meta.specialRange.max)
+    : null;
+  const analysis = await getAnalysisData(code, meta.mainMax, meta.specialRange?.min, meta.specialRange?.max);
   const draws = await recentDraws(code, 50);
 
   const totalOccurrences = freq.reduce((s, r) => s + r.count, 0); // 每个号码被开出的次数之和
@@ -23,6 +26,15 @@ export default async function NumbersPage({ params }: { params: Promise<{ code: 
     (best, row) => (!best || row.count > best.count ? row : best),
     undefined,
   );
+
+  const specialTotal = specialFreq?.reduce((s, r) => s + r.count, 0) ?? 0;
+  const specialAvg = specialFreq && specialFreq.length > 0 ? specialTotal / specialFreq.length : 0;
+  const topSpecial = specialFreq?.reduce<(typeof specialFreq)[number] | undefined>(
+    (best, row) => (!best || row.count > best.count ? row : best),
+    undefined,
+  );
+  const hasSpecialData = specialFreq !== null && specialTotal > 0;
+  const specialLabel = meta.specialLabel;
 
   return (
     <>
@@ -36,7 +48,11 @@ export default async function NumbersPage({ params }: { params: Promise<{ code: 
           <span className="eyebrow">历史统计 / {meta.code.toUpperCase()}</span>
           <h1 className="page-title">号码冷热分析</h1>
           <p className="page-lede">
-            主号码范围 1–{meta.mainMax}。当前统计覆盖 {Math.round(totalDraws).toLocaleString('zh-CN')} 期，
+            主号码范围 1–{meta.mainMax}
+            {meta.specialRange
+              ? `，${specialLabel}范围 ${meta.specialRange.min}–${meta.specialRange.max}`
+              : ''}
+            。当前统计覆盖 {Math.round(totalDraws).toLocaleString('zh-CN')} 期，
             每个号码历史平均出现 {avgPerNumber.toFixed(0)} 次。频次不代表下一期概率。
           </p>
         </div>
@@ -55,6 +71,14 @@ export default async function NumbersPage({ params }: { params: Promise<{ code: 
             <span className="chip-label">出现最多</span>
             <span className="chip-value">{topNumber ? `${topNumber.number} · ${topNumber.count} 次` : '—'}</span>
           </div>
+          {specialFreq && (
+            <div className="summary-chip">
+              <span className="chip-label">{specialLabel}出现最多</span>
+              <span className="chip-value">
+                {hasSpecialData && topSpecial ? `${topSpecial.number} · ${topSpecial.count} 次` : '—'}
+              </span>
+            </div>
+          )}
         </div>
       )}
       {freq.every((r) => r.count === 0) ? (
@@ -73,6 +97,29 @@ export default async function NumbersPage({ params }: { params: Promise<{ code: 
           </div>
           <NumberChart data={freq} />
         </div>
+      )}
+
+      {specialFreq && (
+        hasSpecialData ? (
+          <div className="chart-frame">
+            <div className="chart-head">
+              <div>
+                <h3 className="chart-title">历史{specialLabel}出现次数</h3>
+                <p className="chart-sub">
+                  玉青柱高为{specialLabel}单独开出的次数（范围 {meta.specialRange!.min}–{meta.specialRange!.max}），
+                  与主号码分开统计；平均每号 {specialAvg.toFixed(1)} 次。
+                </p>
+              </div>
+              <span className="chart-legend-item">共 {specialFreq.length} 个号码</span>
+            </div>
+            <NumberChart data={specialFreq} tone="jade" />
+          </div>
+        ) : (
+          <div className="empty">
+            <strong className="empty-title">暂无{specialLabel}数据</strong>
+            <span className="empty-text">采集到的开奖记录里还没有{specialLabel}，重新采集后会显示在这里。</span>
+          </div>
+        )
       )}
 
       <div className="section-heading">

@@ -8,6 +8,9 @@ export type CollectError =
   | 'unknown_job'
   | 'no_batch';
 
+/** 采集范围：recent = 按后台设置抓最近 N 期；full = 全量历史（--full）。 */
+export type CollectMode = 'recent' | 'full';
+
 export type TriggerResult =
   | { ok: true; jobUuid: string }
   | { ok: false; error: CollectError; existingJobUuid?: string };

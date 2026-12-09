@@ -970,6 +970,15 @@ code, pre {
 .btn:disabled { opacity: .55; cursor: wait; }
 .btn-collect { min-height: 34px; margin: 2px; }
 .btn-danger { color: #ffb7b7; border-color: rgba(201,77,85,.45); }
+.btn-history {
+  color: var(--gold);
+  border-color: color-mix(in srgb, var(--gold) 45%, var(--border-strong));
+}
+.btn-history:hover {
+  border-color: var(--gold);
+  color: var(--gold);
+  background: color-mix(in srgb, var(--gold) 10%, var(--surface-raised));
+}
 .collect-error { padding: 10px 12px; color: #ffb7b7; background: rgba(201,77,85,.12); border-radius: 6px; }
 .admin-main fieldset {
   margin: 0 0 16px;
@@ -1890,6 +1899,116 @@ input[type='range']::-moz-range-thumb {
   color: var(--fg);
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
+}
+
+/* ============================================================
+ * 趋势页（/app/games/[code]/trend）
+ * ============================================================ */
+.trend-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0 0 18px;
+  padding: 14px 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.trend-control-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.trend-control-label {
+  min-width: 32px;
+  color: var(--muted);
+  font-size: .78rem;
+}
+.trend-pills { display: flex; flex-wrap: wrap; gap: 4px; }
+.trend-pill {
+  display: inline-flex;
+  align-items: center;
+  min-height: 34px;
+  padding: 6px 13px;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  font-size: .84rem;
+  transition: color .16s ease, background .16s ease, border-color .16s ease;
+}
+.trend-pill:hover {
+  color: var(--fg);
+  background: var(--surface-raised);
+  border-color: var(--border-strong);
+}
+.trend-pill.active {
+  color: var(--jade);
+  background: color-mix(in srgb, var(--jade) 12%, var(--surface-raised));
+  border-color: color-mix(in srgb, var(--jade) 30%, var(--border));
+}
+.trend-range-form {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+.trend-date-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  color: var(--muted);
+  font-size: .76rem;
+}
+.trend-date-field input {
+  min-height: 38px;
+  padding: 6px 10px;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  font-size: .86rem;
+}
+.trend-clear {
+  align-self: center;
+  color: var(--muted);
+  font-size: .8rem;
+  text-decoration: underline;
+}
+.trend-clear:hover { color: var(--jade); }
+.trend-note {
+  margin: 0 0 14px;
+  padding: 10px 14px;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--gold) 7%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--gold) 24%, var(--border));
+  border-radius: 8px;
+  font-size: .82rem;
+  line-height: 1.6;
+}
+.trend-note a { color: var(--jade); }
+.trend-missing {
+  margin-left: 6px;
+  color: var(--muted);
+  font-size: .68rem;
+}
+.trend-pct { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.trend-pct.is-up { color: var(--crimson); }
+.trend-pct.is-down { color: var(--jade); }
+.trend-table { min-width: 720px; }
+.trend-table td:first-child { white-space: nowrap; color: var(--fg); }
+.trend-table td.num { white-space: nowrap; }
+
+@media (max-width: 640px) {
+  .trend-control-row { align-items: flex-start; }
+  .trend-range-form { align-items: stretch; }
+  .trend-date-field { width: 100%; }
+  .trend-date-field input { width: 100%; }
+  .trend-range-form .btn { width: 100%; }
+  .trend-clear { align-self: flex-start; }
 }
 
 /* 后台表格细节 */

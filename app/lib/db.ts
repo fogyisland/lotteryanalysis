@@ -1,8 +1,12 @@
 import 'server-only';
 import { createPool, type Pool } from 'mysql2/promise';
 import { getPoolConfig } from '../../src/lib/db/config';
-import { mainNumberFrequency as _coreFrequency } from '../../src/lib/analysis/frequency';
+import {
+  mainNumberFrequency as _coreFrequency,
+  specialNumberFrequency as _coreSpecialFrequency,
+} from '../../src/lib/analysis/frequency';
 import { queryAdminListGames as _queryAdminListGames, queryRecentFetchTimes as _queryRecentFetchTimes, type GameAdminRow } from './admin-queries';
+import { MAX_DRAW_BUCKETS, type RawTrendBucket, type TrendAggregate, type TrendGranularity } from './trend';
 export type { GameAdminRow } from './admin-queries';
 
 /**
@@ -53,13 +57,6 @@ export interface DrawSummary {
   avg_sales: number | null;
 }
 
-export interface YearBucket {
-  year: number;
-  count: number;
-  total_sales: number | null;
-  avg_pool: number | null;
-}
-
 export interface NumberFrequency {
   number: string;
   count: number;
@@ -106,22 +103,123 @@ export async function recentDraws(code: string, limit = 30): Promise<DrawRow[]> 
   return rows as DrawRow[];
 }
 
-/** 按年份聚合，给趋势图用 */
-export async function yearlyStats(code: string): Promise<YearBucket[]> {
-  // YEAR(draw_date) on a VARCHAR ISO-8601 column: MySQL parses the leading
-  // 4 chars of "YYYY-MM-DD..." as the year. Equivalent to the SQLite era's
-  // `CAST(substr(draw_date, 1, 4) AS INTEGER)` without the cast ceremony.
+/**
+ * 趋势页的聚合键表达式。与 `app/lib/trend.ts` 的 `bucketKey` / `describeBucket`
+ * 对应：SQL 只产出 key 与聚合值，展示文案在 JS 里拼。
+ */
+const TREND_KEY_SQL: Record<TrendGranularity, string> = {
+  year: 'LEFT(draw_date, 4)',
+  month: 'LEFT(draw_date, 7)',
+  draw: "CONCAT(draw_date, '#', issue)",
+};
+
+function pushTrendRange(
+  where: string[],
+  params: Array<string | number>,
+  from: string | null,
+  toExclusive: string | null,
+): void {
+  if (from !== null) {
+    where.push('draw_date >= ?');
+    params.push(from);
+  }
+  if (toExclusive !== null) {
+    where.push('draw_date < ?');
+    params.push(toExclusive);
+  }
+}
+
+/**
+ * MySQL 的 SUM(...) / AVG(...) 走 DECIMAL，mysql2 默认把它当字符串返回；
+ * 不转成 number 的话，后续的加减会变成字符串拼接。
+ */
+function toNumberOrNull(value: unknown): number | null {
+  if (value === null || value === undefined) return null;
+  const numeric = Number(value);
+  return Number.isFinite(numeric) ? numeric : null;
+}
+
+/**
+ * 按年/月/期聚合销售额与奖池。
+ *
+ * 区间是半开的 `draw_date >= from AND draw_date < toExclusive`，直接命中
+ * `idx_draws_date (game_code, draw_date)`；调用方已把区间对齐到粒度边界。
+ *
+ * 「按期」粒度最多返回最近 `MAX_DRAW_BUCKETS` 期：数据源可能有几千期，
+ * 全量塞给图表既慢又没有可读性，聚合汇总另走 `queryTrendAggregate`。
+ */
+export async function queryTrendBuckets(
+  code: string,
+  granularity: TrendGranularity,
+  from: string | null,
+  toExclusive: string | null,
+): Promise<RawTrendBucket[]> {
+  const keySql = TREND_KEY_SQL[granularity];
+  const where = ['game_code = ?'];
+  const params: Array<string | number> = [code];
+  pushTrendRange(where, params, from, toExclusive);
+
+  const drawLimit = granularity === 'draw' ? MAX_DRAW_BUCKETS : null;
+  const inner = `
+    SELECT
+      ${keySql} AS bucket_key,
+      COUNT(*) AS draw_count,
+      SUM(sales_amount) AS sales_total,
+      SUM(CASE WHEN sales_amount IS NULL THEN 0 ELSE 1 END) AS sales_count,
+      AVG(pool_amount) AS pool_avg,
+      MAX(pool_amount) AS pool_max,
+      SUM(CASE WHEN pool_amount IS NULL THEN 0 ELSE 1 END) AS pool_count
+    FROM draws
+    WHERE ${where.join(' AND ')}
+    GROUP BY ${keySql}
+    ORDER BY bucket_key ${drawLimit === null ? 'ASC' : 'DESC'}`;
+
+  const sql = drawLimit === null
+    ? inner
+    : `SELECT * FROM (${inner} LIMIT ?) AS recent ORDER BY recent.bucket_key ASC`;
+  const [rows] = await readPool.query(sql, drawLimit === null ? params : [...params, drawLimit]);
+
+  return (rows as Array<Record<string, unknown>>).map((row) => ({
+    key: String(row.bucket_key),
+    drawCount: Number(row.draw_count ?? 0),
+    salesTotalCents: toNumberOrNull(row.sales_total),
+    salesCount: Number(row.sales_count ?? 0),
+    avgPoolCents: toNumberOrNull(row.pool_avg),
+    maxPoolCents: toNumberOrNull(row.pool_max),
+    poolCount: Number(row.pool_count ?? 0),
+  }));
+}
+
+/** 整个所选区间的精确汇总；不受「按期」粒度数据点上限影响。 */
+export async function queryTrendAggregate(
+  code: string,
+  from: string | null,
+  toExclusive: string | null,
+): Promise<TrendAggregate> {
+  const where = ['game_code = ?'];
+  const params: Array<string | number> = [code];
+  pushTrendRange(where, params, from, toExclusive);
+
   const [rows] = await readPool.query(
     `SELECT
-      YEAR(draw_date) AS year,
-      count(*) AS count,
-      sum(sales_amount) AS total_sales,
-      avg(pool_amount) AS avg_pool
-    FROM draws WHERE game_code = ?
-    GROUP BY year ORDER BY year`,
-    [code],
+      COUNT(*) AS draw_count,
+      SUM(sales_amount) AS total_sales,
+      SUM(CASE WHEN sales_amount IS NULL THEN 0 ELSE 1 END) AS sales_count,
+      AVG(pool_amount) AS avg_pool,
+      MAX(pool_amount) AS max_pool
+    FROM draws
+    WHERE ${where.join(' AND ')}`,
+    params,
   );
-  return rows as YearBucket[];
+
+  const row = (rows as Array<Record<string, unknown>>)[0] ?? {};
+  return {
+    drawCount: Number(row.draw_count ?? 0),
+    salesCount: Number(row.sales_count ?? 0),
+    totalSalesCents: toNumberOrNull(row.total_sales),
+    avgPoolCents: toNumberOrNull(row.avg_pool),
+    maxPoolCents: toNumberOrNull(row.max_pool),
+  };
 }
 
 /**
@@ -136,6 +234,18 @@ export async function yearlyStats(code: string): Promise<YearBucket[]> {
  */
 export async function mainNumberFrequency(code: string, maxNumber: number): Promise<NumberFrequency[]> {
   return _coreFrequency(readPool, code, maxNumber);
+}
+
+/**
+ * 特别号码（蓝球 / 后区 / 七乐彩特别号）频次统计。
+ * 与主号码分开计数，页面用玉青色与主号区分。
+ */
+export async function specialNumberFrequency(
+  code: string,
+  minNumber: number,
+  maxNumber: number,
+): Promise<NumberFrequency[]> {
+  return _coreSpecialFrequency(readPool, code, minNumber, maxNumber);
 }
 
 /** 后台首页列表：每个彩种 + 上次采集时间 + 库内期数 */

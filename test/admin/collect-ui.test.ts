@@ -48,12 +48,24 @@ describe('<CollectRowButton />', () => {
     expect(out).toContain('btn btn-collect');
     expect(out).not.toContain('disabled');
   });
+
+  it('提供「全量」按钮用于拉取该彩种历史', () => {
+    const out = html(createElement(CollectRowButton, { gameCode: 'ssq' }));
+    expect(out).toMatch(/<button[^>]*>全量<\/button>/);
+    expect(out).toContain('btn-history');
+  });
 });
 
 describe('<CollectControls />', () => {
   it('显示「启动全部彩种采集」按钮', () => {
     const out = html(createElement(CollectControls));
     expect(out).toMatch(/启动全部彩种采集/);
+  });
+
+  it('显示「拉取全部历史」按钮', () => {
+    const out = html(createElement(CollectControls));
+    expect(out).toMatch(/拉取全部历史/);
+    expect(out).toContain('btn-history');
   });
 });
 

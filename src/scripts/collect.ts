@@ -5,44 +5,10 @@ import { firstRow, toMySQLDatetime } from '../lib/db/util';
 import { upsertGame, upsertDraws, countDraws, backfillFirstIssueDate } from '../lib/db/upsert';
 import { SOURCES } from '../lib/sources/registry';
 import type { NormalizedDraw } from '../lib/sources/types';
-import { randomUUID, insertJob, updateJobStatus, getJob } from '../lib/jobs/db';
+import { insertJob, updateJobStatus, getJob } from '../lib/jobs/db';
 import type { JobStatusUpdate } from '../lib/jobs/db';
 import { reportCollectResults, isScheduledTrigger, type GameCollectResult } from '../lib/notify/collect-report';
-
-interface Args {
-  replay: boolean;
-  games: string[] | null;
-  batchId: string;
-  logFile: string;
-  jobId: string | null;
-  /** 非 replay 模式下每个彩种最多抓取的期数；null 表示全量 */
-  maxDraws: number | null;
-}
-
-const DEFAULT_RECENT_DRAWS = 3;
-
-function parseArgs(argv: string[]): Args {
-  const games = argv.find((a) => a.startsWith('--game='))?.slice('--game='.length);
-  const batchId = argv.find((a) => a.startsWith('--batch-id='))?.slice('--batch-id='.length);
-  const logFile = argv.find((a) => a.startsWith('--log-file='))?.slice('--log-file='.length);
-  const jobId = argv.find((a) => a.startsWith('--job-id='))?.slice('--job-id='.length);
-  const recentArg = argv.find((a) => a.startsWith('--recent='))?.slice('--recent='.length);
-  const recent = recentArg === undefined ? DEFAULT_RECENT_DRAWS : Number(recentArg);
-  const replay = argv.includes('--replay');
-  return {
-    replay,
-    games: games ? games.split(',').map((s) => s.trim()).filter(Boolean) : null,
-    batchId: batchId ?? randomUUID(),
-    logFile: logFile ?? `data/raw/.log/${randomUUID()}.log`,
-    jobId: jobId ?? null,
-    // 回放用于从存档完整重建，不受「最近 N 期」限制
-    maxDraws: replay || argv.includes('--full')
-      ? null
-      : Number.isFinite(recent) && recent >= 1
-        ? Math.floor(recent)
-        : DEFAULT_RECENT_DRAWS,
-  };
-}
+import { parseCollectArgs, type CollectArgs } from '../lib/collect/args';
 
 function fmt(n: number): string {
   return n.toLocaleString('en-US');
@@ -81,7 +47,7 @@ async function shutdown(): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  const args = parseArgs(process.argv.slice(2));
+  const args = parseCollectArgs(process.argv.slice(2));
   teeStdout(args.logFile);
 
   const targets = args.games
@@ -210,7 +176,7 @@ async function main(): Promise<void> {
   }
 }
 
-async function finishJob(args: Args, status: 'done' | 'failed' | 'cancelled', error: string | null, exitCode: number): Promise<void> {
+async function finishJob(args: CollectArgs, status: 'done' | 'failed' | 'cancelled', error: string | null, exitCode: number): Promise<void> {
   if (!args.jobId) return;
   try {
     const update: JobStatusUpdate = {
@@ -228,7 +194,7 @@ async function finishJob(args: Args, status: 'done' | 'failed' | 'cancelled', er
 main()
   .catch(async (err) => {
     console.error(err);
-    const args = parseArgs(process.argv.slice(2));
+    const args = parseCollectArgs(process.argv.slice(2));
     await finishJob(args, 'failed', (err as Error).message ?? String(err), 1);
     process.exitCode = 1;
   })
