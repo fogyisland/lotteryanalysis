@@ -2,8 +2,24 @@
 
 import { useState } from 'react';
 import type { PredictResult } from './action-types';
+import { getSpecialLabel, type GameCode } from '../../../lib/games';
 
-export default function PredictOutput({ result }: { result: PredictResult }) {
+function pad(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+function pct(part: number, total: number): string {
+  if (total <= 0) return '-';
+  return `${((part / total) * 100).toFixed(1)}%`;
+}
+
+export default function PredictOutput({
+  result,
+  gameCode,
+}: {
+  result: PredictResult;
+  gameCode: string;
+}) {
   const [copied, setCopied] = useState(false);
 
   // 单号评分：用 min/max 归一化，保证分数普遍偏低时仍有可见的强弱对比。
@@ -19,13 +35,38 @@ export default function PredictOutput({ result }: { result: PredictResult }) {
   const maxComboScore = Math.max(...comboScore);
   const comboSpan = maxComboScore - minComboScore;
 
+  const special = result.special;
+  const specialLabel = special?.label ?? getSpecialLabel(gameCode);
+
+  const specialScores = special ? special.perNumberScores.map((s) => s.score) : [];
+  const specialMinScore = specialScores.length > 0 ? Math.min(...specialScores) : 0;
+  const specialMaxScore = specialScores.length > 0 ? Math.max(...specialScores) : 0;
+  const specialSpan = specialMaxScore - specialMinScore;
+
   const copyText = async () => {
     const disclaimer = '本页面为历史数据统计实验，不代表未来开奖结果，请理性参与。\n\n';
     const combos = result.topCombinations
-      .map((c, i) => `${i + 1}. ${c.combo.map((n) => String(n).padStart(2, '0')).join(' ')}`)
+      .map((c, i) => {
+        const main = c.combo.map(pad).join(' ');
+        const specialSuffix = c.special && c.special.length > 0
+          ? ` + ${specialLabel} ${c.special.map(pad).join(' ')}`
+          : '';
+        return `${i + 1}. ${main}${specialSuffix}`;
+      })
       .join('\n');
+
+    const compounds = result.compoundTickets.length > 0
+      ? '\n\n复式：\n' + result.compoundTickets
+        .map((t) => {
+          const main = t.main.map(pad).join(' ');
+          const specialSuffix = t.special.length > 0 ? ` + ${specialLabel} ${t.special.map(pad).join(' ')}` : '';
+          return `${t.main.length}${t.special.length > 0 ? `+${t.special.length}` : ''}（${t.betCount} 注）：${main}${specialSuffix}`;
+        })
+        .join('\n')
+      : '';
+
     try {
-      await navigator.clipboard.writeText(disclaimer + combos);
+      await navigator.clipboard.writeText(disclaimer + combos + compounds);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1800);
     } catch {
@@ -38,6 +79,11 @@ export default function PredictOutput({ result }: { result: PredictResult }) {
       <div className="predict-meta">
         <span>算法版本：贝叶斯 {result.providerVersions.bayes} · 马尔可夫 {result.providerVersions.markov} · 深度学习 {result.providerVersions.dl}</span>
         <span>实际权重：{result.weightsUsed.bayes.toFixed(2)} / {result.weightsUsed.markov.toFixed(2)} / {result.weightsUsed.dl.toFixed(2)}</span>
+        {special && (
+          <span>
+            {special.label}权重：贝叶斯 {special.weightsUsed.bayes.toFixed(2)} · 马尔可夫 {special.weightsUsed.markov.toFixed(2)}
+          </span>
+        )}
       </div>
 
       <div className="section-heading">
@@ -56,8 +102,16 @@ export default function PredictOutput({ result }: { result: PredictResult }) {
               <div className="combo-rank">{i + 1}</div>
               <div className="combo-numbers">
                 {c.combo.map((n) => (
-                  <span className="ball" key={n}>{String(n).padStart(2, '0')}</span>
+                  <span className="ball" key={n}>{pad(n)}</span>
                 ))}
+                {c.special && c.special.length > 0 && (
+                  <>
+                    <span className="combo-plus" aria-hidden="true">+</span>
+                    {c.special.map((n) => (
+                      <span className="ball special" key={`s-${n}`}>{pad(n)}</span>
+                    ))}
+                  </>
+                )}
               </div>
               <div className="combo-score">
                 <span className="combo-score-value">{c.finalScore.toFixed(3)}</span>
@@ -70,14 +124,182 @@ export default function PredictOutput({ result }: { result: PredictResult }) {
         })}
       </div>
 
+      {result.compoundTickets.length > 0 && (
+        <section className="predict-section">
+          <div className="section-heading">
+            <div>
+              <h2>复式推荐</h2>
+              <p>取排名靠前的组合，按配置补选号码后展开；注数 = 主号组合数 × 特别号组合数。</p>
+            </div>
+          </div>
+          <div className="compound-list">
+            {result.compoundTickets.map((t) => (
+              <div className="compound-card" key={t.rank}>
+                <div className="compound-head">
+                  <span className="compound-rank">#{t.rank}</span>
+                  <span className="compound-shape">
+                    {t.main.length}{t.special.length > 0 ? `+${t.special.length}` : ''}
+                  </span>
+                  <span className="compound-bets">{t.betCount} 注</span>
+                </div>
+                <div className="combo-balls compound-balls">
+                  {t.main.map((n) => (
+                    <span className="ball" key={`m-${n}`}>{pad(n)}</span>
+                  ))}
+                  {t.special.length > 0 && (
+                    <>
+                      <span className="combo-plus" aria-hidden="true">+</span>
+                      {t.special.map((n) => (
+                        <span className="ball special" key={`s-${n}`}>{pad(n)}</span>
+                      ))}
+                    </>
+                  )}
+                </div>
+                {t.expanded.length > 0 && (
+                  <details className="compound-expand">
+                    <summary>
+                      展开明细（{t.expanded.length} 注{t.truncated ? `，仅显示前 ${t.expanded.length} 注` : ''}）
+                    </summary>
+                    <div className="compound-bet-grid">
+                      {t.expanded.map((bet, index) => (
+                        <div className="compound-bet" key={index}>
+                          <span className="compound-bet-index">{index + 1}</span>
+                          {bet.main.map((n) => (
+                            <span className="ball ball-sm" key={`m-${n}`}>{pad(n)}</span>
+                          ))}
+                          {bet.special.length > 0 && (
+                            <>
+                              <span className="combo-plus" aria-hidden="true">+</span>
+                              {bet.special.map((n) => (
+                                <span className="ball ball-sm special" key={`s-${n}`}>{pad(n)}</span>
+                              ))}
+                            </>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </details>
+                )}
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {special && (
+        <section className="predict-section predict-special">
+          <div className="section-heading">
+            <div>
+              <h2>{special.label}预测与关联分析</h2>
+              <p>
+                独立于主号池统计：范围 {special.min}-{special.max}，每期选 {special.pickCount} 个。
+                {special.label}单独摇奖，混入主号池会扭曲冷热分布。
+              </p>
+            </div>
+          </div>
+
+          <div className="predict-special-summary">
+            <span className="predict-chip">
+              推荐{special.label}
+              <strong>
+                {special.topPicks.map((n) => (
+                  <span className="ball special chip-ball" key={n}>{pad(n)}</span>
+                ))}
+              </strong>
+            </span>
+            <span className="predict-chip">样本 {special.correlation.totalDraws} 期</span>
+            <span className="predict-chip">奇偶 {special.correlation.odd}:{special.correlation.even}</span>
+            <span className="predict-chip">
+              大小 {special.correlation.small}:{special.correlation.large}
+              <small>（≤{special.correlation.center} 记小）</small>
+            </span>
+            <span className="predict-chip">
+              重号率 {pct(special.correlation.repeatDraws, special.correlation.totalDraws - 1)}
+            </span>
+            <span className="predict-chip">
+              与主号奇偶同步 {pct(special.correlation.paritySync, special.correlation.parityTotal)}
+            </span>
+          </div>
+
+          <div
+            className="predict-heatmap predict-heatmap-special"
+            role="list"
+            aria-label={`${special.label}评分`}
+          >
+            {special.perNumberScores.map((s) => {
+              const intensity = specialSpan > 1e-9 ? (s.score - specialMinScore) / specialSpan : 0.5;
+              const bg = `color-mix(in srgb, var(--jade) ${Math.round(10 + intensity * 62)}%, var(--surface-raised))`;
+              return (
+                <div
+                  key={s.num}
+                  className="predict-heatmap-cell"
+                  style={{ background: bg }}
+                  role="listitem"
+                  aria-label={`${special.label} ${s.num}，评分 ${s.score.toFixed(3)}`}
+                  title={`${special.label} ${s.num} · 评分 ${s.score.toFixed(3)}`}
+                >
+                  <span className="heat-num">{pad(s.num)}</span>
+                  <span className="heat-score">{s.score.toFixed(2)}</span>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="predict-special-tables">
+            <div>
+              <h3>相邻期转移（旧 → 新）</h3>
+              {special.correlation.transitions.length === 0 ? (
+                <p className="muted">暂无足够数据。</p>
+              ) : (
+                <table className="predict-output-table">
+                  <thead>
+                    <tr><th>上一期</th><th>下一期</th><th>次数</th></tr>
+                  </thead>
+                  <tbody>
+                    {special.correlation.transitions.map((t) => (
+                      <tr key={`${t.from}-${t.to}`}>
+                        <td><span className="ball ball-sm special">{pad(t.from)}</span></td>
+                        <td><span className="ball ball-sm special">{pad(t.to)}</span></td>
+                        <td className="num">{t.count}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+
+            <div>
+              <h3>各号码与主号和值</h3>
+              <div className="predict-special-values">
+                <table className="predict-output-table">
+                  <thead>
+                    <tr><th>号码</th><th>出现</th><th>主号和均值</th><th>遗漏</th></tr>
+                  </thead>
+                  <tbody>
+                    {special.correlation.values.map((v) => (
+                      <tr key={v.num}>
+                        <td><span className="ball ball-sm special">{pad(v.num)}</span></td>
+                        <td className="num">{v.count}</td>
+                        <td className="num">{v.count > 0 ? v.avgMainSum.toFixed(1) : '-'}</td>
+                        <td className="num">{v.lastSeenDrawsAgo === null ? '-' : v.lastSeenDrawsAgo === 0 ? '本期' : `${v.lastSeenDrawsAgo} 期`}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
+
       {result.providerVersions.dl === 'fallback' && (
         <div className="predict-fallback-notice">
-          ⚠ LSTM 模型未加载，DL 推荐使用启发式替补。
+          ⚠ LSTM 模型未加载：深度学习分支按均匀分布参与融合（不再随机采样）。可降低其权重以减少无信息分支的影响。
         </div>
       )}
 
       <div className="section-heading">
-        <div><h2>单号评分分布</h2><p>颜色深浅表示模型评分相对强弱。</p></div>
+        <div><h2>主号评分分布</h2><p>颜色深浅表示模型评分相对强弱。</p></div>
       </div>
       <div
         className="predict-heatmap"
@@ -87,7 +309,7 @@ export default function PredictOutput({ result }: { result: PredictResult }) {
       >
         {result.perNumberScores.map((s) => {
           const intensity = numberSpan > 1e-9 ? (s.score - minNumberScore) / numberSpan : 0.5;
-          const bg = `color-mix(in srgb, var(--jade) ${Math.round(10 + intensity * 62)}%, var(--surface-raised))`;
+          const bg = `color-mix(in srgb, var(--crimson) ${Math.round(10 + intensity * 62)}%, var(--surface-raised))`;
           return (
             <div
               key={s.num}
@@ -97,7 +319,7 @@ export default function PredictOutput({ result }: { result: PredictResult }) {
               aria-label={`号码 ${s.num}，评分 ${s.score.toFixed(3)}`}
               title={`号码 ${s.num} · 评分 ${s.score.toFixed(3)}`}
             >
-              <span className="heat-num">{String(s.num).padStart(2, '0')}</span>
+              <span className="heat-num">{pad(s.num)}</span>
               <span className="heat-score">{s.score.toFixed(2)}</span>
             </div>
           );

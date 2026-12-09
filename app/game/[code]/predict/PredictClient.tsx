@@ -60,9 +60,9 @@ export default function PredictClient({ gameCode }: { gameCode: string }) {
 
       {tab === 'ensemble' && (
         <>
-          <PredictForm onSubmit={handlePredict} loading={loading} />
+          <PredictForm gameCode={gameCode} onSubmit={handlePredict} loading={loading} />
           {error && <div className="predict-error">错误: {ERROR_MESSAGES[error] ?? error}</div>}
-          {result && <PredictOutput result={result} />}
+          {result && <PredictOutput result={result} gameCode={gameCode} />}
         </>
       )}
 

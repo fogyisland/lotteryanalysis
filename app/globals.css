@@ -1352,6 +1352,96 @@ code, pre {
 }
 .predict-fallback-notice { color: var(--amber); background: color-mix(in srgb, var(--amber) 10%, transparent); border-color: color-mix(in srgb, var(--amber) 55%, var(--border)); }
 
+/* 预测：特别号 / 复式 / 算法说明 */
+.combo-plus { margin: 0 2px; color: var(--muted); font-family: var(--font-mono); }
+.predict-section { margin: 30px 0 8px; }
+.predict-special-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0 18px;
+}
+.predict-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-raised);
+  color: var(--muted);
+  font-size: .78rem;
+}
+.predict-chip strong { display: inline-flex; gap: 3px; }
+.predict-chip small { color: var(--muted); font-size: .7rem; }
+.chip-ball { width: 22px; height: 22px; margin: 0; font-size: .68rem; }
+.predict-heatmap-special { grid-template-columns: repeat(auto-fill, minmax(46px, 1fr)); }
+.predict-special-tables {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 22px;
+  margin-top: 18px;
+}
+.predict-special-tables h3 { margin: 0 0 10px; font-size: .95rem; }
+.predict-special-values {
+  max-height: 260px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.predict-special-values .predict-output-table { min-width: 0; }
+.compound-list { display: flex; flex-direction: column; gap: 12px; margin: 10px 0 6px; }
+.compound-card {
+  padding: 16px 18px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.compound-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+  color: var(--muted);
+  font-size: .8rem;
+}
+.compound-rank { color: var(--gold); font-family: var(--font-mono); }
+.compound-shape { color: var(--fg); font-weight: 500; letter-spacing: .04em; }
+.compound-bets { margin-left: auto; color: var(--jade); font-family: var(--font-mono); }
+.compound-balls { margin-bottom: 10px; }
+.compound-expand summary { cursor: pointer; color: var(--muted); font-size: .78rem; }
+.compound-bet-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 6px 14px;
+  margin-top: 10px;
+}
+.compound-bet {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px 0;
+  border-bottom: 1px dashed color-mix(in srgb, var(--border) 70%, transparent);
+}
+.compound-bet-index { min-width: 24px; color: var(--muted); font-family: var(--font-mono); font-size: .7rem; }
+.algorithm-notes { max-width: 1000px; margin: 36px 0 10px; }
+.algorithm-notes details {
+  margin: 10px 0;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.algorithm-notes details[open] { border-color: color-mix(in srgb, var(--jade) 28%, var(--border)); }
+.algorithm-notes summary { cursor: pointer; color: var(--fg); font-weight: 500; }
+.algorithm-notes p,
+.algorithm-notes ul { margin: 10px 0 0; color: var(--muted); font-size: .86rem; line-height: 1.8; }
+.algorithm-notes ul { padding-left: 20px; }
+.algorithm-notes code { color: var(--jade); font-family: var(--font-mono); font-size: .8rem; }
+@media (max-width: 760px) {
+  .predict-special-tables { grid-template-columns: 1fr; }
+}
+
 @media (max-width: 900px) {
   .game-catalog-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

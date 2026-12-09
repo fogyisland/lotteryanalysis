@@ -32,7 +32,7 @@ export class DlProvider implements ScoringProvider {
       try {
         await this.tryLoadModel();
       } catch (e) {
-        console.warn(`[DlProvider ${this.gameCode}] model load failed, using Dirichlet fallback:`, e);
+        console.warn(`[DlProvider ${this.gameCode}] model load failed, using uniform fallback:`, e);
       }
     }
 
@@ -58,27 +58,23 @@ export class DlProvider implements ScoringProvider {
         const out = logits[0]!.slice(1, N + 1);
         return out;
       } catch (e) {
-        console.warn(`[DlProvider ${this.gameCode}] inference failed, using fallback:`, e);
+        console.warn(`[DlProvider ${this.gameCode}] inference failed, using uniform fallback:`, e);
       }
     }
 
-    // Dirichlet fallback
-    return this.dirichletFallback(N);
+    // 模型缺失时的确定性替补：均匀分布。
+    // 之前用随机 Dirichlet 采样，会让每次点击「生成号码分析」得到不同结果，
+    // 在 30% 权重下相当于给推荐组合注入随机噪声。均匀分布代表「无信息」，
+    // 至少保证同一份数据、同一套参数得到可复现的输出。
+    return this.uniformFallback(N);
   }
 
   version(): string {
     return this.modelVersion;
   }
 
-  private dirichletFallback(N: number): number[] {
-    const samples = new Array(N).fill(1.0);
-    let sum = 0;
-    for (let i = 0; i < N; i++) {
-      // Use exponential of -log(uniform) as gamma sample proxy
-      samples[i] = -Math.log(Math.random() + 1e-10);
-      sum += samples[i]!;
-    }
-    return samples.map((s) => s / sum);
+  private uniformFallback(N: number): number[] {
+    return new Array(N).fill(1 / N);
   }
 
   private async tryLoadModel(): Promise<void> {

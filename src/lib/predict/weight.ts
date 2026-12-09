@@ -19,7 +19,7 @@ export function manualWeights(cfg: ManualWeights): ManualWeights {
 
 // Brier Score: BS_m = (1/K) Σ_t Σ_i (P_m,t(i) - y_t,i)²
 // y_t,i ∈ {0,1}: did number i appear in draw at time t?
-function brierScore(predictions: number[], actualDraw: number[]): number {
+export function brierScore(predictions: number[], actualDraw: number[]): number {
   const actualSet = new Set(actualDraw);
   let sum = 0;
   for (let i = 0; i < predictions.length; i++) {
@@ -90,4 +90,21 @@ export async function adaptiveWeights(
     markov: expVals.markov / total,
     dl: expVals.dl / total,
   };
+}
+
+/**
+ * 两路模型的 Brier 自适应权重：w_m = exp(-γ·BS_m) / Σ_k exp(-γ·BS_k)。
+ * 特别号分区没有深度学习分支，复用同一套回测思想。
+ */
+export function twoWayWeightsFromBrier(
+  bs: { bayes: number; markov: number },
+  gamma: number,
+): { bayes: number; markov: number } {
+  const eb = Math.exp(-gamma * bs.bayes);
+  const em = Math.exp(-gamma * bs.markov);
+  const total = eb + em;
+  if (!(total > 0) || !Number.isFinite(total)) {
+    return { bayes: 0.5, markov: 0.5 };
+  }
+  return { bayes: eb / total, markov: em / total };
 }

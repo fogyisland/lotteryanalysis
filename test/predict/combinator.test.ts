@@ -61,6 +61,23 @@ describe('generateTopCombinations', () => {
     expect(out[0]!.finalScore).toBeLessThan(out[0]!.partialScore);
   });
 
+  it('supports numberOffset=0 for digit games (0 is a legal number)', () => {
+    const scores = new Array(10).fill(0.1);
+    const out = generateTopCombinations(
+      scores, 3, null,
+      { hotColdRatio: 1, oddEven: 1, sumRange: 1, span: 1 },
+      3, [], 100, 0
+    );
+    expect(out).toHaveLength(3);
+    out.forEach((c) => {
+      expect(c.combo).toHaveLength(3);
+      c.combo.forEach((n) => {
+        expect(n).toBeGreaterThanOrEqual(0);
+        expect(n).toBeLessThanOrEqual(9);
+      });
+    });
+  });
+
   it('respects beamWidth parameter', () => {
     const scores = new Array(N).fill(1 / N);
     const wide = generateTopCombinations(scores, 6, null, { hotColdRatio: 1, oddEven: 1, sumRange: 1, span: 1 }, 5, [], 200);

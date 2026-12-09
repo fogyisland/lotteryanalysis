@@ -2,13 +2,17 @@ import { describe, expect, it } from 'vitest';
 import { DlProvider } from '../../../src/lib/predict/providers/DlProvider';
 
 describe('DlProvider', () => {
-  it('returns uniform via Dirichlet fallback when model missing', async () => {
+  it('returns a deterministic uniform fallback when model missing', async () => {
     const p = new DlProvider('ssq', { modelPath: '/nonexistent/model.json' });
     const out = await p.score({ gameCode: 'ssq', draws: [], maxNum: 33 });
     expect(out).toHaveLength(33);
-    out.forEach((v) => expect(v).toBeGreaterThan(0));
+    out.forEach((v) => expect(v).toBeCloseTo(1 / 33, 10));
     const sum = out.reduce((a, b) => a + b, 0);
-    expect(sum).toBeCloseTo(1, 5);
+    expect(sum).toBeCloseTo(1, 10);
+
+    // 同一份数据重复调用必须得到完全一致的结果（不再随机采样）。
+    const again = await p.score({ gameCode: 'ssq', draws: [], maxNum: 33 });
+    expect(again).toEqual(out);
   });
 
   it('returns logits-based scores when model exists', async () => {
@@ -29,7 +33,7 @@ describe('DlProvider', () => {
     expect(out).toHaveLength(33);
   });
 
-  it('output sums to 1 (Dirichlet normalized)', async () => {
+  it('output sums to 1 (uniform normalized)', async () => {
     const p = new DlProvider('ssq', { modelPath: '/nonexistent/model.json' });
     const out = await p.score({ gameCode: 'ssq', draws: [], maxNum: 33 });
     const sum = out.reduce((a, b) => a + b, 0);

@@ -6,6 +6,13 @@ interface BeamState {
   partialScore: number; // Σ ln(score)
 }
 
+/**
+ * Beam search 生成排名靠前的组合。
+ *
+ * `scores` 按「分区索引」排列：index 0 对应号码 `numberOffset`。默认
+ * `numberOffset = 1`（1..N 的常规号码池）；数字型彩种传 0 时 index 0 即号码 0。
+ * `draws` 必须使用真实号码（不是索引），因为规则罚分按真实和值/跨度计算。
+ */
 export function generateTopCombinations(
   scores: number[],
   pickCount: number,
@@ -13,7 +20,8 @@ export function generateTopCombinations(
   ruleWeights: RuleWeights,
   topN: number,
   draws: number[][] = [],
-  beamWidth: number = 100
+  beamWidth: number = 100,
+  numberOffset: number = 1
 ): TopCombination[] {
   const N = scores.length;
   if (N === 0 || pickCount === 0) return [];
@@ -24,7 +32,7 @@ export function generateTopCombinations(
     .map((s, i) => ({ s, i }))
     .sort((a, b) => b.s - a.s)
     .slice(0, poolSize)
-    .map((x) => x.i + 1); // 1-indexed
+    .map((x) => x.i + numberOffset);
 
   // Beam search
   let beam: BeamState[] = [{ combo: [], partialScore: 0 }];
@@ -33,7 +41,7 @@ export function generateTopCombinations(
     for (const state of beam) {
       for (const num of sortedIdx) {
         if (state.combo.includes(num)) continue;
-        const scoreVal = scores[num - 1]!;
+        const scoreVal = scores[num - numberOffset]!;
         const nextScore = state.partialScore + Math.log(Math.max(scoreVal, 1e-10));
         next.push({ combo: [...state.combo, num], partialScore: nextScore });
       }

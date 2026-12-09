@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { getGameMeta } from '@/app/lib/games';
 import Disclaimer from '@/app/game/[code]/predict/Disclaimer';
 import PredictClient from '@/app/game/[code]/predict/PredictClient';
+import AlgorithmNotes from '@/app/game/[code]/predict/AlgorithmNotes';
 
 export default async function PredictPage({ params }: { params: Promise<{ code: string }> }) {
   const { code } = await params;
@@ -21,10 +22,17 @@ export default async function PredictPage({ params }: { params: Promise<{ code: 
         <div>
           <span className="eyebrow">模型实验 / {meta.code.toUpperCase()}</span>
           <h1 className="page-title">号码分析实验</h1>
-          <p className="page-lede">查看统计模型对历史号码的评分与组合排序。模型输出不代表中奖概率或收益保证。</p>
+          <p className="page-lede">
+            查看统计模型对历史号码的评分与组合排序，支持按 7+2、6+3 这类复式形态展开。
+            {meta.hasSpecial
+              ? `本彩种会单独预测${meta.specialLabel ?? '特别号'}并给出关联分析。`
+              : ''}
+            模型输出不代表中奖概率或收益保证。
+          </p>
         </div>
       </header>
       <PredictClient gameCode={code} />
+      <AlgorithmNotes gameCode={code} />
     </>
   );
 }

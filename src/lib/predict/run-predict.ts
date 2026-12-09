@@ -1,5 +1,9 @@
 // 预测引擎统一入口：从 server action（app/game/[code]/predict/actions.ts）
 // 中抽出的纯计算逻辑，供 Web action、采集后自动推送、MCP 工具三方复用。
+//
+// 数据方向约定：所有 provider 的 `draws` 都是「旧 → 新」，最近一期在数组末尾。
+// SQL 先取最近 N 期（倒序 + LIMIT），再在外层按 draw_date 正序返回，避免
+// 把最老一期当成当前状态（旧实现的马尔可夫/DL 分支就踩过这个坑）。
 
 import * as path from 'node:path';
 import type { Db } from '../db/client';
@@ -10,24 +14,19 @@ import { DlProvider } from './providers/DlProvider';
 import { softmaxWithTemperature } from './normalize';
 import { fuse } from './fuse';
 import { generateTopCombinations } from './combinator';
+import { buildCompoundTickets } from './compound';
+import { predictSpecial } from './special';
 import { manualWeights, adaptiveWeights } from './weight';
 import type { GameCode } from '../../../app/lib/games';
 import type {
   PredictResponse,
   WeightConfig,
   PerNumberScore,
+  SpecialResult,
 } from './types';
 
 const MODEL_DIR = path.join(process.cwd(), 'data', 'models');
-
-function getProviders(gameCode: string) {
-  const modelPath = path.join(MODEL_DIR, `${gameCode}-model.json`);
-  return {
-    bayes: new BayesProvider(),
-    markov: new MarkovProvider(),
-    dl: new DlProvider(gameCode, { modelPath }),
-  };
-}
+const MAX_HISTORY_DRAWS = 1000;
 
 /** 采集完成 / MCP / 定时推送使用的默认权重配置（与 PredictForm 默认值一致）。 */
 export const DEFAULT_WEIGHT_CONFIG: WeightConfig = {
@@ -39,9 +38,18 @@ export const DEFAULT_WEIGHT_CONFIG: WeightConfig = {
   topN: 10,
 };
 
+function getProviders(gameCode: string) {
+  const modelPath = path.join(MODEL_DIR, `${gameCode}-model.json`);
+  return {
+    bayes: new BayesProvider(),
+    markov: new MarkovProvider(),
+    dl: new DlProvider(gameCode, { modelPath }),
+  };
+}
+
 /**
  * 校验权重配置。返回 null 表示合法；否则返回错误码。
- * （与 predictAction 原校验逻辑一致。）
+ * （与 predictAction 原校验逻辑一致，额外校验可选的复式加号。）
  */
 export function validateWeightConfig(config: WeightConfig): 'invalid_params' | 'invalid_weights' | null {
   if (config.mode === 'manual') {
@@ -56,7 +64,33 @@ export function validateWeightConfig(config: WeightConfig): 'invalid_params' | '
       return 'invalid_params';
     }
   }
+
+  if (config.compound) {
+    const { mainExtra, specialExtra } = config.compound;
+    if (!Number.isInteger(mainExtra) || mainExtra < 0 || mainExtra > 5) {
+      return 'invalid_params';
+    }
+    if (!Number.isInteger(specialExtra) || specialExtra < 0 || specialExtra > 3) {
+      return 'invalid_params';
+    }
+  }
+
   return null;
+}
+
+/** 解析 MySQL TEXT 列里的号码数组；脏数据跳过并记一条警告。 */
+function parseNumbers(value: unknown, gameCode: string): number[] {
+  if (typeof value !== 'string') return [];
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .map((item) => Number(item))
+      .filter((item) => Number.isFinite(item));
+  } catch {
+    console.warn(`[predict] ${gameCode} 号码列 JSON 解析失败，按空数组处理`);
+    return [];
+  }
 }
 
 export async function runPredict(
@@ -70,27 +104,43 @@ export async function runPredict(
 
     const meta = GAME_META[gameCode];
     if (!meta) return { ok: false, error: 'invalid_params' };
-    const maxNum = meta.mainMax;
 
-    // 1. Load draws
+    // 1. Load draws：最近 1000 期，外层正序（旧 → 新）
     const [rows] = await db.query(
-      `SELECT numbers_main FROM draws WHERE game_code = ? ORDER BY draw_date DESC LIMIT 1000`,
-      [gameCode]
+      `SELECT numbers_main, numbers_special FROM (
+         SELECT numbers_main, numbers_special, draw_date
+         FROM draws
+         WHERE game_code = ?
+         ORDER BY draw_date DESC
+         LIMIT ?
+       ) recent
+       ORDER BY draw_date ASC`,
+      [gameCode, MAX_HISTORY_DRAWS],
     );
-    const draws = (rows as Array<{ numbers_main: string }>).map((r) =>
-      JSON.parse(r.numbers_main).map(Number)
-    );
-    if (draws.length < 10) return { ok: false, error: 'db_error' };
 
-    // 2. Provider predictions (full history)
+    const rowArr = rows as Array<{ numbers_main: string; numbers_special: string }>;
+    if (rowArr.length < 10) return { ok: false, error: 'db_error' };
+
+    const rawMain = rowArr.map((row) => parseNumbers(row.numbers_main, gameCode));
+    const rawSpecial = rowArr.map((row) => parseNumbers(row.numbers_special, gameCode));
+
+    // 2. 映射到 1..N 索引空间：数字型彩种的 0 也是合法号码
+    const maxNum = meta.mainMax - meta.mainMin + 1;
+    const mainDraws = rawMain.map((nums) =>
+      nums
+        .filter((n) => n >= meta.mainMin && n <= meta.mainMax)
+        .map((n) => n - meta.mainMin + 1),
+    );
+
+    // 3. Provider predictions（全量历史，旧 → 新）
     const providers = getProviders(gameCode);
     const [bayesProbs, markovProbs, dlLogits] = await Promise.all([
-      providers.bayes.score({ gameCode, draws, maxNum }),
-      providers.markov.score({ gameCode, draws, maxNum }),
-      providers.dl.score({ gameCode, draws, maxNum }),
+      providers.bayes.score({ gameCode, draws: mainDraws, maxNum, pickCount: meta.mainPick }),
+      providers.markov.score({ gameCode, draws: mainDraws, maxNum, pickCount: meta.mainPick }),
+      providers.dl.score({ gameCode, draws: mainDraws, maxNum }),
     ]);
 
-    // 3. Compute weights
+    // 4. Compute weights
     let weights;
     if (config.mode === 'manual') {
       weights = manualWeights(config.manual!);
@@ -98,40 +148,69 @@ export async function runPredict(
       weights = await adaptiveWeights(
         providers,
         gameCode,
-        draws,
+        mainDraws,
         maxNum,
         config.adaptive!.gamma,
-        config.adaptive!.K
+        config.adaptive!.K,
       );
     }
 
-    // 4. Normalize DL logits
+    // 5. Normalize DL logits
     const dlProbs = softmaxWithTemperature(dlLogits, config.temperature);
 
-    // 5. Fuse
+    // 6. Fuse
     const finalScores = fuse(
       { bayes: bayesProbs, markov: markovProbs, dl: dlProbs },
       weights,
-      config.lambdaSmooth
+      config.lambdaSmooth,
     );
 
-    // 6. Generate top combinations
+    // 7. Generate top combinations（scores 是索引空间，返回真实号码）
     const topCombos = generateTopCombinations(
       finalScores,
       meta.mainPick,
       meta.ruleRanges,
       config.ruleWeights,
       config.topN,
-      draws,
-      100
+      rawMain,
+      100,
+      meta.mainMin,
     );
 
-    // 7. Format result
-    const perNumberScores: PerNumberScore[] = finalScores.map((s, i) => ({ num: i + 1, score: s }));
+    // 8. 特别号：独立池的预测 + 关联分析。
+    // 特别号是附加功能，数据异常或分区元数据缺失时不应拖垮主号预测，
+    // 因此这里单独兜底并记录告警。
+    let special: SpecialResult | null = null;
+    try {
+      special = await predictSpecial(gameCode, config, rawSpecial, rawMain);
+    } catch (e) {
+      console.warn('[predict] 特别号分支计算失败，已跳过：', e);
+    }
+    if (special) {
+      for (const combo of topCombos) combo.special = special.topPicks;
+    }
+
+    // 9. 复式展开（可选）
+    const compoundTickets = buildCompoundTickets(
+      topCombos,
+      finalScores,
+      { min: meta.mainMin, max: meta.mainMax, pickCount: meta.mainPick },
+      special,
+      config.compound,
+    );
+
+    // 10. Format result
+    const perNumberScores: PerNumberScore[] = finalScores.map((score, index) => ({
+      num: meta.mainMin + index,
+      score,
+    }));
+
     return {
       ok: true,
       perNumberScores,
       topCombinations: topCombos,
+      special,
+      compoundTickets,
       weightsUsed: weights,
       weightMode: config.mode,
       providerVersions: {

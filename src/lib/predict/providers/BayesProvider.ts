@@ -25,14 +25,16 @@ export class BayesProvider implements ScoringProvider {
     const prior = counts.map((c) => (c + ALPHA) / (total + ALPHA * N));
 
     // Conditional likelihood with exponential time decay:
-    // P(Xₜ | i) ∝ count(i in draw t) · wₜ + ε, wₜ = e^(-t/τ)
+    // 约定 draws 从旧到新排列，最近一期（index length-1）权重最大：
+    // P(Xₜ | i) ∝ count(i in draw t) · wₜ + ε, wₜ = e^(-(T-1-t)/τ)
     const eps = 1e-6;
+    const horizon = draws.length - 1;
     const condPerI = new Array(N).fill(0);
     for (let i = 0; i < N; i++) {
       let likelihood = 0;
       for (let t = 0; t < draws.length; t++) {
         const draw = draws[t]!;
-        const w = Math.exp(-t / TAU);
+        const w = Math.exp(-(horizon - t) / TAU);
         // binary indicator: does number (i+1) appear in draw at time t?
         const appears = draw.includes(i + 1) ? 1 : 0;
         likelihood += (appears + eps) * w;

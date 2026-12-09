@@ -4,10 +4,18 @@ import type { GameCode } from '../../../app/lib/games';
 
 export type ProviderName = 'bayes' | 'markov' | 'dl' | 'bagua';
 
+/**
+ * 预测引擎的输入。约定：
+ *   - `draws` 按时间从旧到新排列（index 0 最早，末尾最新）；
+ *   - 号码已经归一化到 `1..maxNum` 的索引空间，调用方负责把彩种的真实
+ *     号码范围（例如 3D 的 0–9）映射进来，输出时再映射回去。
+ *   - `pickCount` 仅在特别号/自定义分区需要覆盖默认位置数时传入。
+ */
 export interface ScoringInput {
   gameCode: GameCode;
   draws: number[][];
   maxNum: number;
+  pickCount?: number;
 }
 
 export interface ScoringProvider {
@@ -35,6 +43,16 @@ export interface RuleWeights {
   span: number;
 }
 
+/**
+ * 复式加号：在基准注数之外多选几个号。
+ *   - ssq 基准 6+1，`{ mainExtra: 1, specialExtra: 1 }` → 7+2（14 注）
+ *   - dlt 基准 5+2，`{ mainExtra: 1, specialExtra: 1 }` → 6+3（18 注）
+ */
+export interface CompoundConfig {
+  mainExtra: number;
+  specialExtra: number;
+}
+
 export interface WeightConfig {
   mode: WeightMode;
   manual?: ManualWeights;
@@ -43,6 +61,8 @@ export interface WeightConfig {
   lambdaSmooth: number;
   ruleWeights: RuleWeights;
   topN: number;
+  /** 可选的复式加号配置；缺省或全 0 时不生成复式票。 */
+  compound?: CompoundConfig;
 }
 
 export interface RuleRanges {
@@ -63,6 +83,8 @@ export interface TopCombination {
   partialScore: number;
   penalties: RulePenalty[];
   finalScore: number;
+  /** 与主号组合搭配的特别号（双色球蓝球 / 大乐透后区）。无特别号彩种缺省。 */
+  special?: number[];
 }
 
 export interface PerNumberScore {
@@ -70,10 +92,82 @@ export interface PerNumberScore {
   score: number;
 }
 
+export interface SpecialTransition {
+  from: number;
+  to: number;
+  count: number;
+}
+
+export interface SpecialValueStat {
+  num: number;
+  count: number;
+  /** 该特别号出现当期，主号号码之和的均值。 */
+  avgMainSum: number;
+  /** 距离最近一次出现已隔了多少期；从未出现为 null。 */
+  lastSeenDrawsAgo: number | null;
+}
+
+/** 特别号关联性分析：独立于主号的分布与跨期关联。 */
+export interface SpecialCorrelation {
+  totalDraws: number;
+  odd: number;
+  even: number;
+  small: number;
+  large: number;
+  /** 大小分界值：<= center 记小，> center 记大。 */
+  center: number;
+  /** 连续两期特别号存在重叠的期数（双色球通常 0 或 1）。 */
+  repeatDraws: number;
+  /** 特别号奇偶与该期主号奇数个数奇偶一致的次数。 */
+  paritySync: number;
+  parityTotal: number;
+  /** 相邻两期转移次数最高的若干组。 */
+  transitions: SpecialTransition[];
+  values: SpecialValueStat[];
+}
+
+export interface SpecialResult {
+  label: string;
+  min: number;
+  max: number;
+  pickCount: number;
+  perNumberScores: PerNumberScore[];
+  topPicks: number[];
+  weightsUsed: { bayes: number; markov: number };
+  providerVersions: { bayes: 'v1'; markov: 'v1' };
+  correlation: SpecialCorrelation;
+}
+
+export interface CompoundBet {
+  main: number[];
+  special: number[];
+}
+
+/** 由某一组排名组合扩展出的复式票。 */
+export interface CompoundTicket {
+  /** 来源组合在 topCombinations 中的名次（1 起）。 */
+  rank: number;
+  main: number[];
+  special: number[];
+  mainPick: number;
+  specialPick: number;
+  /** 展开后的单式注数：C(主号数, 主选数) × C(特别号数, 特选数)。 */
+  betCount: number;
+  /** 展开明细，最多 MAX_EXPANDED_BETS 注。 */
+  expanded: CompoundBet[];
+  truncated: boolean;
+  /** 来源组合的最终分数。 */
+  finalScore: number;
+}
+
 export interface PredictResult {
   ok: true;
   perNumberScores: PerNumberScore[];
   topCombinations: TopCombination[];
+  /** 特别号预测与关联分析；无特别号彩种或历史不足时为 null。 */
+  special: SpecialResult | null;
+  /** 复式推荐票；未配置加号时为空数组。 */
+  compoundTickets: CompoundTicket[];
   weightsUsed: { bayes: number; markov: number; dl: number };
   weightMode: WeightMode;
   providerVersions: { bayes: 'v1'; markov: 'v1'; dl: string };

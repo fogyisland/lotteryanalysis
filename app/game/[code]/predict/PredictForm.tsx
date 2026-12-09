@@ -1,17 +1,26 @@
 'use client';
 
 import { useState } from 'react';
+import { GAME_META } from '../../../../src/lib/predict/game-meta';
+import { binomial } from '../../../../src/lib/predict/compound';
+import { getSpecialLabel, type GameCode } from '../../../lib/games';
 import type { WeightConfig } from './action-types';
 
 const DEFAULT_AMPLITUDE = 0.05;
 
 export default function PredictForm({
+  gameCode,
   onSubmit,
   loading,
 }: {
+  gameCode: string;
   onSubmit: (config: WeightConfig) => void;
   loading: boolean;
 }) {
+  const meta = GAME_META[gameCode as GameCode];
+  const specialLabel = getSpecialLabel(gameCode);
+  const hasSpecial = Boolean(meta?.specialPick && meta.specialMax !== null);
+
   const [mode, setMode] = useState<'manual' | 'adaptive'>('manual');
   const [bayes, setBayes] = useState(0.4);
   const [markov, setMarkov] = useState(0.3);
@@ -21,13 +30,22 @@ export default function PredictForm({
   const [gamma, setGamma] = useState(2.0);
   const [K, setK] = useState(200);
   const [topN, setTopN] = useState(10);
+  const [mainExtra, setMainExtra] = useState(0);
+  const [specialExtra, setSpecialExtra] = useState(0);
 
   const sum = bayes + markov + dl;
   const sumOk = Math.abs(sum - 1) < 0.001;
 
+  const mainCount = (meta?.mainPick ?? 0) + mainExtra;
+  const specialCount = hasSpecial ? (meta?.specialPick ?? 0) + specialExtra : 0;
+  const betCount = meta
+    ? binomial(mainCount, meta.mainPick) * (hasSpecial ? binomial(specialCount, meta.specialPick ?? 0) : 1)
+    : 0;
+  const shape = hasSpecial ? `${mainCount}+${specialCount}` : `${mainCount}`;
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!sumOk) return;
+    if (!sumOk || !meta) return;
     const config: WeightConfig = {
       mode,
       manual: mode === 'manual' ? { bayes, markov, dl } : undefined,
@@ -36,6 +54,7 @@ export default function PredictForm({
       lambdaSmooth,
       ruleWeights: { hotColdRatio: 1, oddEven: 1, sumRange: 1, span: 1 },
       topN,
+      compound: { mainExtra, specialExtra: hasSpecial ? specialExtra : 0 },
     };
     onSubmit(config);
   };
@@ -86,6 +105,35 @@ export default function PredictForm({
         </fieldset>
       )}
 
+      <fieldset className="predict-fieldset">
+        <legend>复式设置</legend>
+        <label>
+          主号加号 <output>+{mainExtra}</output>
+          <select value={mainExtra} onChange={(e) => setMainExtra(Number(e.target.value))}>
+            {[0, 1, 2, 3, 4].map((n) => (
+              <option key={n} value={n}>+{n}（{(meta?.mainPick ?? 0) + n} 个主号）</option>
+            ))}
+          </select>
+        </label>
+        {hasSpecial && (
+          <label className="wide-field">
+            {specialLabel}加号 <output>+{specialExtra}</output>
+            <select value={specialExtra} onChange={(e) => setSpecialExtra(Number(e.target.value))}>
+              {[0, 1, 2, 3].map((n) => (
+                <option key={n} value={n}>+{n}（{(meta?.specialPick ?? 0) + n} 个{specialLabel}）</option>
+              ))}
+            </select>
+          </label>
+        )}
+        <p className="weight-status" role="status">
+          复式形态 {shape} · 展开 {betCount} 注
+          {mainExtra + specialExtra === 0 ? ' · 当前为单式' : ''}
+        </p>
+        <p className="field-hint">
+          复式按组合数展开：主号 C({mainCount},{meta?.mainPick ?? 0}){hasSpecial ? ` × ${specialLabel} C(${specialCount},${meta?.specialPick ?? 0})` : ''} = {betCount} 注。
+        </p>
+      </fieldset>
+
       <details className="advanced-options">
         <summary>高级参数</summary>
         <label>
@@ -102,7 +150,7 @@ export default function PredictForm({
         </label>
       </details>
 
-      <button type="submit" className="predict-submit" disabled={loading || !sumOk}>
+      <button type="submit" className="predict-submit" disabled={loading || !sumOk || !meta}>
         {loading ? (
           <>
             <span className="spinner" aria-hidden="true" />正在计算…

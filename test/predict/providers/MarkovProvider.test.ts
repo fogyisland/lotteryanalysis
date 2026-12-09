@@ -49,6 +49,35 @@ describe('MarkovProvider', () => {
     expect(sum).toBeCloseTo(1, 10);
   });
 
+  it('uses the newest draw as the current state', async () => {
+    // 第 0 位依次是 5 → 1 → 2 → 1 → 3 → 1，最后一期是 1。
+    // 历史上 1 后面只接过 2 和 3，所以这两个号码应高于均匀值；
+    // 若误用最早一期（5）当状态，这一位会退化成均匀分布。
+    const draws: number[][] = [
+      [5, 1, 1, 1, 1, 1],
+      [1, 1, 1, 1, 1, 1],
+      [2, 1, 1, 1, 1, 1],
+      [1, 1, 1, 1, 1, 1],
+      [3, 1, 1, 1, 1, 1],
+      [1, 1, 1, 1, 1, 1],
+    ];
+    const out = await provider.score({ gameCode: 'ssq', draws, maxNum: 33 });
+    const uniform = 1 / 33;
+    expect(out[1]!).toBeGreaterThan(uniform * 2); // 2 (idx 1)
+    expect(out[2]!).toBeGreaterThan(uniform * 2); // 3 (idx 2)
+  });
+
+  it('honours pickCount override for the special zone', async () => {
+    // 蓝球是 1 位；不覆盖位宽时会去读主号的第 2–6 位（undefined）。
+    const draws: number[][] = [[1], [2], [1], [2], [1]];
+    const out = await provider.score({ gameCode: 'ssq', draws, maxNum: 16, pickCount: 1 });
+    expect(out).toHaveLength(16);
+    const sum = out.reduce((a, b) => a + b, 0);
+    expect(sum).toBeCloseTo(1, 10);
+    expect(out[1]!).toBeGreaterThan(1 / 16); // 最后一期 1 → 历史后继是 2
+    expect(out[1]!).toBeGreaterThan(out[0]!);
+  });
+
   it('throws on invalid gameCode for 3d', async () => {
     // ssq with maxNum=33 should work; 3d has maxNum=10 — make sure position counts match
     const out = await provider.score({ gameCode: '3d', draws: [[1, 2, 3]], maxNum: 10 });

@@ -32,19 +32,33 @@ export async function trainOne(
   const epochs = options.epochs ?? DEFAULT_EPOCHS;
   const batchSize = options.batchSize ?? DEFAULT_BATCH_SIZE;
   const meta = GAME_META[gameCode];
-  const maxNum = meta.mainMax;
+  // 与推理端保持同一套索引空间：真实号码先映射到 1..N，
+  // 数字型彩种（3D/排列3/排列5/七星彩）的 0 也必须保留。
+  const maxNum = meta.mainMax - meta.mainMin + 1;
 
   // Import tfjs-node FIRST to select native backend
   await import('@tensorflow/tfjs-node');
   const tf = await import('@tensorflow/tfjs');
 
-  // Load draws from MySQL
+  // Load draws from MySQL：先倒序取最近 5000 期，再按时间正序喂给 LSTM，
+  // 否则序列方向是反的（最新一期会被当成序列起点）。
   const [rows] = await pool.query(
-    `SELECT numbers_main FROM draws WHERE game_code = ? ORDER BY draw_date DESC LIMIT 5000`,
+    `SELECT numbers_main FROM (
+       SELECT numbers_main, draw_date
+       FROM draws
+       WHERE game_code = ?
+       ORDER BY draw_date DESC
+       LIMIT 5000
+     ) recent
+     ORDER BY draw_date ASC`,
     [gameCode]
   );
   const draws = (rows as Array<{ numbers_main: string }>).map((r) =>
-    JSON.parse(r.numbers_main).map(Number)
+    (JSON.parse(r.numbers_main) as unknown[])
+      .map(Number)
+      .filter((n) => Number.isFinite(n))
+      .map((n) => n - meta.mainMin + 1)
+      .filter((n) => n >= 1 && n <= maxNum)
   );
 
   if (draws.length < SEQUENCE_LENGTH + 1) {
@@ -61,7 +75,8 @@ export async function trainOne(
       for (const num of draw) if (num >= 1 && num <= maxNum) row[num] = 1;
       return row;
     });
-    const next = draws[i + SEQUENCE_LENGTH];
+    // 循环上界保证 i + SEQUENCE_LENGTH 一定在数组内。
+    const next = draws[i + SEQUENCE_LENGTH]!;
     const label = new Array(maxNum + 1).fill(0);
     for (const num of next) if (num >= 1 && num <= maxNum) label[num] = 1;
     xs.push(matrix);

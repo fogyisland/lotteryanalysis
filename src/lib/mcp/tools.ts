@@ -130,7 +130,7 @@ export async function analyzeFrequency(gameCode: string, window = 100, db: Db = 
     JSON.parse(r.numbers_main).map(Number),
   );
   const freq: Record<number, number> = {};
-  for (let n = 1; n <= meta.mainMax; n++) freq[n] = 0;
+  for (let n = meta.mainMin; n <= meta.mainMax; n++) freq[n] = 0;
   for (const nums of draws) for (const n of nums) if (n in freq) freq[n]!++;
   const sorted = Object.entries(freq)
     .map(([num, count]) => ({ num: Number(num), count }))

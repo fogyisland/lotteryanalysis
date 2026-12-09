@@ -16,7 +16,9 @@ export class MarkovProvider implements ScoringProvider {
     if (draws.length === 0) return new Array(N).fill(1 / N);
 
     const meta = GAME_META[gameCode];
-    const pickCount = meta.mainPick;
+    // 特别号分区与主号分区的位宽不同（ssq 主号 6 位、蓝球 1 位），
+    // 调用方可以显式覆盖；缺省沿用主号位宽。
+    const pickCount = input.pickCount ?? meta.mainPick;
 
     // kl8: no fixed positions — use 1-step co-occurrence
     if (gameCode === 'kl8') {
