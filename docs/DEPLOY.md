@@ -513,6 +513,35 @@ or re-run `npm run train:lstm -- <gameCode>`. The script builds deterministic
 artifacts from MySQL data and rewrites `weightsManifest` so the saved weights
 match the inference-side filename.
 
+### 采集计划与训练计划
+
+两个计划表，各自带自己的时间表：
+
+- `collect_plans` —— 抓取计划（触发时刻、模式、覆盖彩种）。默认播种一条
+  `daily`（沿用原 `settings.schedule.fireAt`，02:30）。**有启用的计划时按计划
+  触发**，全部停用才回退到旧的全局开关。
+- `train_plans` —— 训练预设（轮数、批大小、范围）+ **周计划**
+  （`fire_at` + `fire_days`，0=周日）。默认播种三档：
+
+  | 预设 | 轮数 | 批大小 | 自动执行 |
+  | --- | --- | --- | --- |
+  | 快速验证 | 10 | 64 | 不自动（手动） |
+  | 日常训练 | 30 | 32 | 每周一 03:00 |
+  | 完整重训 | 100 | 32 | 每周六 03:00 |
+
+训练按周排而不是按天：纯 JS 后端下 30 轮约 45 分钟/彩种，每天跑既没意义也
+抢 CPU。
+
+采集任务的空响应分三态（`fetched` / `no_data` / `failed`），判定依据是彩种的
+开奖时间表：
+
+- 今天不是该彩种开奖日 → `no_data`
+- 还没到开奖时间 / 刚过开奖时间（30 分钟宽限）→ `no_data`
+- 过了宽限期仍无数据 → `failed` → `job_failed` 告警
+
+计划刷新会写审计日志（`action='collect_plan_run'` / `'train_plan_run'`），
+在 `/admin/audit` 里能筛出来。
+
 ### Export / import models
 
 Train locally, deploy only the artifacts:
@@ -535,8 +564,43 @@ servers.
 
 ### Storage
 
-- model.json: ~50KB per game, committed (topology + manifest)
-- weights.bin: ~1MB per game, gitignored (parameters)
+实测（真实构建模型并落盘测量）：
+
+| 彩种 | 参数量 | model.json | weights.bin | 合计 |
+| --- | --- | --- | --- | --- |
+| 双色球 / 大乐透 / 七乐彩 | 2.7–2.8 万 | 1.9 KB | 104–110 KB | ~110 KB |
+| 福彩3D / 排列3 / 排列5 / 七星彩 | 2.0 万 | 1.9 KB | 79 KB | 81 KB |
+| 快乐8 | 4.3 万 | 1.9 KB | 167 KB | 168 KB |
+
+- 8 个彩种合计 **约 818 KB**
+- model.json（拓扑 + manifest）**已提交**；weights.bin（参数）**不进版本库**
+- 模型很小（2–4 万参数），这也是 GPU 对它没有收益的原因
+
+### 模型版本与评测
+
+每次训练除了更新当前生效的模型，还会把产物再存一份到
+`data/models/history/<彩种>/<版本>-model.json|weights.bin`（**每个彩种保留最近
+10 个版本**），并在 `model_train_jobs` 记录 `final_loss` / `artifact_version` /
+`data_snapshot`（训练时数据里的最后一期）。
+
+训练**固定了随机源**（`src/lib/train/reproducible.ts`）：种子由「彩种 + 轮数 +
+批大小 + 数据快照」派生，因此
+
+- 同参数 + 同数据 ⇒ 权重**逐字节相同**（实测两次训练 SHA256 一致）
+- 数据变了（采集了新期号）⇒ 模型不同，且能确定是数据导致的
+
+每次「生成号码分析」时，历史版本也会各跑一遍并记录（`model_predictions`）；
+开奖后按真实号码回填命中，`/admin/train` 的「模型版本排行」给出每个版本的
+平均命中。也可以离线对比：
+
+```bash
+npx tsx scripts/compare-models.ts qxc                       # 当前模型 vs 最近历史版本
+npx tsx scripts/compare-models.ts qxc <版本A> <版本B>       # 两个历史版本
+```
+
+注意：命中个数高只说明这批样本上表现好，**不代表中奖概率**——每期开奖独立随机。
+实测两个相差 1 个 epoch 的模型，逐号最大差异只有 4.1e-3、余弦相似度 0.9998，
+区分度很低，排行榜需要大量样本才有意义。
 
 Logs for web-triggered training live under `data/raw/train/.log/<uuid>.log`
 (gitignored with the rest of `data/raw/`).
