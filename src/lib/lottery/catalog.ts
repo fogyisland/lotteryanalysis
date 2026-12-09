@@ -48,6 +48,21 @@ export interface LotterySpecialSpec {
   label: string;
 }
 
+/**
+ * 开奖时间表。
+ *
+ * 存在的意义是区分「源返回空」的两种原因：
+ *   · 还没到开奖时间 → 正常（今天还没开）
+ *   · 已经过了开奖时间 → 异常（数据源出问题）
+ * 没有它，采集任务只能把空响应一律当成失败，夜里跑「抓今天」必然误报。
+ */
+export interface LotteryDrawSchedule {
+  /** 开奖时间（北京时间 HH:mm）。 */
+  drawTime: string;
+  /** 每周开奖的星期（0=周日，1=周一 … 6=周六）；null = 每天开奖。 */
+  drawDays: number[] | null;
+}
+
 /** 一个彩种的完整定义。 */
 export interface LotteryGameDefinition {
   code: LotteryGameCode;
@@ -67,6 +82,8 @@ export interface LotteryGameDefinition {
   ruleRanges: RuleRanges | null;
   /** 八卦推荐是否适用：仅 0–9 的数字型彩种能把号码映射到洛书九宫。 */
   baguaApplicable: boolean;
+  /** 开奖时间表：用来判断「今天这一期开没开」。 */
+  drawSchedule: LotteryDrawSchedule;
 }
 
 /**
@@ -97,6 +114,7 @@ export const CATALOG: LotteryGameDefinition[] = [
       span: [18, 28],
     },
     baguaApplicable: false,
+    drawSchedule: { drawTime: '21:15', drawDays: [2, 4, 0] },
   },
   {
     code: '3d',
@@ -109,6 +127,7 @@ export const CATALOG: LotteryGameDefinition[] = [
     sources: ['zhcw', 'cwl'],
     ruleRanges: { sumRange: [0, 27], span: [0, 9] },
     baguaApplicable: true,
+    drawSchedule: { drawTime: '21:15', drawDays: null },
   },
   {
     code: 'qlc',
@@ -121,6 +140,7 @@ export const CATALOG: LotteryGameDefinition[] = [
     sources: ['zhcw', 'cwl'],
     ruleRanges: { sumRange: [50, 130], span: [15, 28] },
     baguaApplicable: false,
+    drawSchedule: { drawTime: '21:15', drawDays: [1, 3, 5] },
   },
   {
     code: 'kl8',
@@ -133,6 +153,7 @@ export const CATALOG: LotteryGameDefinition[] = [
     sources: ['cwl'],
     ruleRanges: null,
     baguaApplicable: false,
+    drawSchedule: { drawTime: '21:30', drawDays: null },
   },
   {
     code: 'dlt',
@@ -150,6 +171,7 @@ export const CATALOG: LotteryGameDefinition[] = [
       span: [15, 30],
     },
     baguaApplicable: false,
+    drawSchedule: { drawTime: '21:25', drawDays: [1, 3, 6] },
   },
   {
     code: 'pl3',
@@ -162,6 +184,7 @@ export const CATALOG: LotteryGameDefinition[] = [
     sources: ['sporttery'],
     ruleRanges: { sumRange: [0, 27], span: [0, 9] },
     baguaApplicable: true,
+    drawSchedule: { drawTime: '21:25', drawDays: null },
   },
   {
     code: 'pl5',
@@ -174,6 +197,7 @@ export const CATALOG: LotteryGameDefinition[] = [
     sources: ['sporttery'],
     ruleRanges: { sumRange: [0, 45], span: [0, 9] },
     baguaApplicable: true,
+    drawSchedule: { drawTime: '21:25', drawDays: null },
   },
   {
     code: 'qxc',
@@ -186,6 +210,7 @@ export const CATALOG: LotteryGameDefinition[] = [
     sources: ['sporttery'],
     ruleRanges: { sumRange: [0, 54], span: [0, 9] },
     baguaApplicable: true,
+    drawSchedule: { drawTime: '21:25', drawDays: [2, 5, 0] },
   },
 ];
 
@@ -207,4 +232,22 @@ export function mainNumberCount(def: LotteryGameDefinition): number {
 /** 目录里的彩种代码列表（顺序与 CATALOG 一致）。 */
 export function catalogCodes(): LotteryGameCode[] {
   return CATALOG.map((def) => def.code);
+}
+
+/**
+ * 某个彩种「今天这一期」的开奖时刻（本地时区）。
+ *
+ * 返回 null 表示**今天不开奖**（该彩种不是每周都开）。
+ * 数字型彩种（3D/排列3/排列5/快乐8）每天都开，返回当天开奖时刻。
+ */
+export function drawMomentOfToday(
+  schedule: LotteryDrawSchedule,
+  now: Date,
+): Date | null {
+  if (schedule.drawDays !== null && !schedule.drawDays.includes(now.getDay())) return null;
+  const [hh, mm] = schedule.drawTime.split(':').map(Number);
+  if (hh === undefined || mm === undefined || !Number.isFinite(hh) || !Number.isFinite(mm)) return null;
+  const at = new Date(now);
+  at.setHours(hh, mm, 0, 0);
+  return at;
 }

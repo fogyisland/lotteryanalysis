@@ -106,11 +106,27 @@ export class DlProvider implements ScoringProvider {
   }
 
   private computeVersionHash(): string {
+    // 哈希要反映「模型身份」：同样的权重 + 同样的拓扑 = 同一个模型。
+    // 直接哈希 model.json 会把 weightsManifest 里的文件名也算进去——历史版本的文件名
+    // 带版本号（<version>-weights.bin），于是同一个模型算出的哈希却不一致。
+    // 所以先把 manifest 的 paths 归一化再哈希。
     const modelJson = fs.readFileSync(this.opts.modelPath, 'utf-8');
+    let normalized = modelJson;
+    try {
+      const parsed = JSON.parse(modelJson) as { weightsManifest?: Array<{ paths?: string[] }> };
+      if (Array.isArray(parsed.weightsManifest)) {
+        for (const group of parsed.weightsManifest) {
+          if (Array.isArray(group.paths)) group.paths = ['<weights>'];
+        }
+        normalized = JSON.stringify(parsed);
+      }
+    } catch {
+      // 解析失败就按原文哈希
+    }
     const weightsPath = weightsPathForModel(this.opts.modelPath);
     const weights = fs.existsSync(weightsPath) ? fs.readFileSync(weightsPath) : Buffer.alloc(0);
     const h = crypto.createHash('sha256');
-    h.update(modelJson);
+    h.update(normalized);
     h.update(weights);
     return h.digest('hex').slice(0, 16);
   }

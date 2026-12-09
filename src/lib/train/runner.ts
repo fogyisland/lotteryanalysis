@@ -18,6 +18,8 @@ export interface SpawnTrainOptions {
   epochs?: number;
   batchSize?: number;
   trigger?: string;
+  /** 训练计划代码；写入 jobs.options，便于把一次训练和它的计划对应起来。 */
+  planCode?: string;
 }
 
 export interface SpawnTrainResult {
@@ -56,6 +58,7 @@ export async function spawnTrain(opts: SpawnTrainOptions): Promise<SpawnTrainRes
       epochs: opts.epochs,
       batchSize: opts.batchSize,
       trigger: opts.trigger ?? 'manual',
+      ...(opts.planCode ? { planCode: opts.planCode } : {}),
     },
   });
 

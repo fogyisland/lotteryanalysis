@@ -1,6 +1,9 @@
 import { pool } from '../db/client';
 import { toMySQLDatetime } from '../db/util';
 import { runScheduledCollect } from './run-scheduled';
+import { isPlanDue, listCollectPlans, markPlanRan, runCollectPlan, ymd } from './plans';
+import { dueTrainPlans, markTrainPlanRan, runTrainPlan } from '../train/plans';
+import { writeAudit } from '../audit';
 import { pidAlive } from './pid-alive';
 import { fireWebhook } from './alerts';
 import { runScheduledBackup } from '../backup/scheduled';
@@ -13,6 +16,10 @@ import {
 
 export interface TickResult {
   scheduleTriggered: boolean;
+  /** 本次触发了几个采集计划。 */
+  plansTriggered: number;
+  /** 本次触发了几个训练计划。 */
+  trainPlansTriggered: number;
   watchdogRecovered: number;
   backupTriggered: boolean;
 }
@@ -28,31 +35,53 @@ function parseHHmm(s: string, now: Date): Date | null {
   return d;
 }
 
-function ymd(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
-}
-
 export async function tick(now: Date): Promise<TickResult> {
-  const result: TickResult = { scheduleTriggered: false, watchdogRecovered: 0, backupTriggered: false };
+  const result: TickResult = {
+    scheduleTriggered: false,
+    plansTriggered: 0,
+    trainPlansTriggered: 0,
+    watchdogRecovered: 0,
+    backupTriggered: false,
+  };
 
-  // 调度分支：只在 settings 表里实际存在 schedule 行且 fireAt 合法时才触发。
-  // 不走 getScheduleTime()，因为它会在解析失败时回退到默认值，会让 watchdog
-  // 测试（不写 schedule）也误触发 dispatch 并真实 spawn 8 个 job。
-  let fireAt: Date | null = null;
-  const [schedRows] = await pool.query(
-    `SELECT value FROM settings WHERE \`key\` = 'schedule'`,
-    [],
-  );
-  const schedRow = (schedRows as Array<{ value: string }>)[0];
-  if (schedRow) {
+  // 调度分支（计划优先）：有启用中的采集计划时，按各自的时间表触发；
+  // 一个计划都没有启用时，才回退到 settings.schedule.fireAt 这个老开关。
+  const plans = await listCollectPlans(pool);
+  const enabledPlans = plans.filter((p) => p.enabled);
+  const due = enabledPlans.filter((p) => isPlanDue(p, now));
+
+  for (const plan of due) {
     try {
-      const cfg = JSON.parse(schedRow.value) as { fireAt: string };
-      fireAt = parseHHmm(cfg.fireAt, now);
-    } catch {
-      fireAt = null;
+      await runCollectPlan(pool, plan, { triggerUserId: null });
+      await markPlanRan(pool, plan.code, ymd(now));
+      result.plansTriggered++;
+    } catch (e) {
+      await fireWebhook(pool, {
+        source: 'lottery',
+        event: 'schedule_failed',
+        ts: now.toISOString(),
+        data: { error: String(e), planCode: plan.code },
+      });
+    }
+  }
+
+  // 旧开关：只在没有任何启用的计划时生效（避免与计划重复触发）。
+  let fireAt: Date | null = null;
+  if (enabledPlans.length === 0) {
+    // 不走 getScheduleTime()，因为它会在解析失败时回退到默认值，会让 watchdog
+    // 测试（不写 schedule）也误触发 dispatch 并真实 spawn 8 个 job。
+    const [schedRows] = await pool.query(
+      `SELECT value FROM settings WHERE \`key\` = 'schedule'`,
+      [],
+    );
+    const schedRow = (schedRows as Array<{ value: string }>)[0];
+    if (schedRow) {
+      try {
+        const cfg = JSON.parse(schedRow.value) as { fireAt: string };
+        fireAt = parseHHmm(cfg.fireAt, now);
+      } catch {
+        fireAt = null;
+      }
     }
   }
   if (fireAt && now >= fireAt) {
@@ -79,6 +108,43 @@ export async function tick(now: Date): Promise<TickResult> {
     result.backupTriggered = await runScheduledBackup(pool, now);
   } catch (e) {
     console.error('[scheduler] 定时备份分支失败：', e);
+  }
+
+  // 训练计划：按周排（fire_days + fire_at）。训练是重活，不适合按天跑。
+  try {
+    for (const plan of await dueTrainPlans(pool, now)) {
+      try {
+        const outcome = await runTrainPlan(pool, plan, { triggerUserId: null });
+        await markTrainPlanRan(pool, plan.code, ymd(now));
+        result.trainPlansTriggered++;
+        await writeAudit(pool, {
+          actorId: null,
+          actorEmail: 'scheduler',
+          action: 'train_plan_run',
+          targetType: 'train_plan',
+          targetId: plan.code,
+          detail: JSON.stringify({
+            planCode: plan.code,
+            at: now.toISOString(),
+            epochs: plan.epochs,
+            batchSize: plan.batchSize,
+            scope: plan.scope,
+            jobUuids: outcome.jobUuids,
+            skippedGames: outcome.skippedGames,
+          }),
+        });
+      } catch (e) {
+        console.error(`[scheduler] 训练计划 ${plan.code} 执行失败：`, e);
+        await fireWebhook(pool, {
+          source: 'lottery',
+          event: 'schedule_failed',
+          ts: now.toISOString(),
+          data: { error: String(e), planCode: plan.code },
+        });
+      }
+    }
+  } catch (e) {
+    console.error('[scheduler] 训练计划分支失败：', e);
   }
 
   // watchdog

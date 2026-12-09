@@ -1,0 +1,265 @@
+// src/lib/train/plans.ts
+//
+// 训练计划（预设）：把「轮数 / 批大小 / 范围」固化成可命名、可复用的配置。
+//
+// 为什么需要：
+//   · 训练时间几乎完全由 epochs 决定。纯 JS 后端下 100 轮要 2–3 小时，
+//     10 轮只要十几分钟——「先快速验证一轮能不能收敛」和「正式重训」需要
+//     两套参数，不该每次手填。
+//   · batch_size 之前只有 CLI 能传，后台页面根本没有这个入口。
+//
+// 计划既可以在后台页面选着启动（startTrainByPlan），也可以被调度器按计划执行
+// （runTrainPlan）。计划本身不带时间表——训练不适合按天跑，触发时机由人决定。
+
+import type { Db } from '../db/client';
+import { firstRow } from '../db/util';
+import { spawnTrain, TrainRunningError } from './runner';
+import { MAX_EPOCHS, MIN_EPOCHS, MAX_BATCH_SIZE, MIN_BATCH_SIZE, DEFAULT_BATCH_SIZE } from './args';
+import { parseHhmm, ymd } from '../scheduler/plans';
+import { GAME_META } from '../predict/game-meta';
+
+/** 全部可训练彩种（目录里的 8 个）。 */
+function allGameCodes(): string[] {
+  return Object.keys(GAME_META);
+}
+
+export type TrainPlanScope = 'single' | 'all';
+
+export interface TrainPlan {
+  id: number;
+  /** 计划标识（审计日志用它关联一次训练）。 */
+  code: string;
+  name: string;
+  enabled: boolean;
+  epochs: number;
+  batchSize: number;
+  /** 'single' 每次训练一个彩种；'all' 一次训练全部彩种。 */
+  scope: TrainPlanScope;
+  /** 限定彩种；空数组 = 不限定。 */
+  games: string[];
+  /** 触发时刻 HH:mm；空字符串 = 不自动触发（只能手动跑）。 */
+  fireAt: string;
+  /** 每周哪几天触发（0=周日 … 6=周六）；null = 不限定（配合 fireAt 就是每天）。 */
+  fireDays: number[] | null;
+  lastRunDate: string | null;
+}
+
+interface TrainPlanRow {
+  id: number;
+  code: string;
+  name: string;
+  enabled: number;
+  epochs: number;
+  batch_size: number;
+  scope: string;
+  games: string;
+  fire_at: string;
+  fire_days: string | null;
+  last_run_date: string | null;
+}
+
+function parseGames(raw: string): string[] {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.map((g) => String(g).trim()).filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+/** 解析每周哪几天；null 表示不限定。 */
+function parseDays(raw: string | null): number[] | null {
+  if (raw === null || raw === '') return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return null;
+    const days = parsed.map((d) => Number(d)).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6);
+    return days.length > 0 ? days : null;
+  } catch {
+    return null;
+  }
+}
+
+function rowToPlan(row: TrainPlanRow): TrainPlan {
+  return {
+    id: row.id,
+    code: row.code,
+    name: row.name,
+    enabled: row.enabled === 1,
+    epochs: Number(row.epochs),
+    batchSize: Number(row.batch_size),
+    scope: row.scope === 'all' ? 'all' : 'single',
+    games: parseGames(row.games),
+    fireAt: row.fire_at ?? '',
+    fireDays: parseDays(row.fire_days ?? null),
+    lastRunDate: row.last_run_date,
+  };
+}
+
+/** 列出全部训练计划（按轮数升序，快的排前面）。 */
+export async function listTrainPlans(db: Db): Promise<TrainPlan[]> {
+  const [rows] = await db.query(
+    `SELECT id, code, name, enabled, epochs, batch_size, scope, games, fire_at, fire_days, last_run_date
+       FROM train_plans
+      ORDER BY epochs ASC, id ASC`,
+    [],
+  );
+  return (rows as TrainPlanRow[]).map(rowToPlan);
+}
+
+export async function getTrainPlan(db: Db, code: string): Promise<TrainPlan | null> {
+  const [rows] = await db.query(
+    `SELECT id, code, name, enabled, epochs, batch_size, scope, games, fire_at, fire_days, last_run_date
+       FROM train_plans WHERE code = ? LIMIT 1`,
+    [code],
+  );
+  const row = firstRow<TrainPlanRow>(rows);
+  return row ? rowToPlan(row) : null;
+}
+
+/** 写入或更新一个训练计划（code 相同即视为更新）。 */
+export async function upsertTrainPlan(
+  db: Db,
+  input: {
+    code: string;
+    name: string;
+    enabled: boolean;
+    epochs: number;
+    batchSize: number;
+    scope: TrainPlanScope;
+    games: string[];
+    /** 触发时刻 HH:mm；空 = 不自动触发。 */
+    fireAt?: string;
+    /** 每周哪几天；null = 不限定。 */
+    fireDays?: number[] | null;
+  },
+): Promise<void> {
+  await db.query(
+    `INSERT INTO train_plans
+       (code, name, enabled, epochs, batch_size, scope, games, fire_at, fire_days)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON DUPLICATE KEY UPDATE
+       name       = VALUES(name),
+       enabled    = VALUES(enabled),
+       epochs     = VALUES(epochs),
+       batch_size = VALUES(batch_size),
+       scope      = VALUES(scope),
+       games      = VALUES(games),
+       fire_at    = VALUES(fire_at),
+       fire_days  = VALUES(fire_days),
+       updated_at = NOW()`,
+    [
+      input.code,
+      input.name,
+      input.enabled ? 1 : 0,
+      input.epochs,
+      input.batchSize,
+      input.scope,
+      JSON.stringify(input.games),
+      input.fireAt ?? '',
+      input.fireDays ? JSON.stringify(input.fireDays) : null,
+    ],
+  );
+}
+
+export async function setTrainPlanEnabled(db: Db, code: string, enabled: boolean): Promise<boolean> {
+  const [result] = await db.query(
+    `UPDATE train_plans SET enabled = ?, updated_at = NOW() WHERE code = ?`,
+    [enabled ? 1 : 0, code],
+  );
+  return (result as { affectedRows?: number }).affectedRows === 1;
+}
+
+/** 记录计划今天已经跑过（同一计划一天只自动跑一次）。 */
+export async function markTrainPlanRan(db: Db, code: string, date: string): Promise<void> {
+  await db.query(
+    `UPDATE train_plans SET last_run_date = ?, updated_at = NOW() WHERE code = ?`,
+    [date, code],
+  );
+}
+
+/**
+ * 训练计划今天是否该跑。
+ *
+ * 训练按**周**排：fire_days 给出每周哪几天（0=周日），fire_at 给触发时刻。
+ * fire_at 为空 = 不自动触发（只能手动跑）。
+ */
+export function isTrainPlanDue(plan: TrainPlan, now: Date): boolean {
+  if (!plan.enabled) return false;
+  if (!plan.fireAt) return false;
+  if (plan.fireDays !== null && !plan.fireDays.includes(now.getDay())) return false;
+  const parsed = parseHhmm(plan.fireAt);
+  if (!parsed) return false;
+  const at = new Date(now);
+  at.setHours(parsed.hh, parsed.mm, 0, 0);
+  if (now < at) return false;
+  return plan.lastRunDate !== ymd(now);
+}
+
+/** 找出当前该跑的训练计划。 */
+export async function dueTrainPlans(db: Db, now: Date): Promise<TrainPlan[]> {
+  const plans = await listTrainPlans(db);
+  return plans.filter((plan) => isTrainPlanDue(plan, now));
+}
+
+/** 参数是否合法（轮数 / 批大小）。 */
+export function isValidTrainParams(epochs: number, batchSize: number): boolean {
+  return (
+    Number.isInteger(epochs) && epochs >= MIN_EPOCHS && epochs <= MAX_EPOCHS &&
+    Number.isInteger(batchSize) && batchSize >= MIN_BATCH_SIZE && batchSize <= MAX_BATCH_SIZE
+  );
+}
+
+export interface TrainPlanRunResult {
+  planCode: string;
+  jobUuids: string[];
+  skippedGames: string[];
+}
+
+/**
+ * 按计划启动训练。
+ *
+ * scope='single'：只训一个彩种（由调用方指定，或取计划里的第一个彩种）。
+ * scope='all'：计划覆盖的每个彩种各起一个训练任务（同一彩种已有训练在跑时跳过）。
+ *   计划没限定彩种时 = 全部彩种。
+ */
+export async function runTrainPlan(
+  db: Db,
+  plan: TrainPlan,
+  opts: { gameCode?: string; triggerUserId?: number | null } = {},
+): Promise<TrainPlanRunResult> {
+  const jobUuids: string[] = [];
+  const skippedGames: string[] = [];
+
+  const targets = plan.scope === 'all'
+    ? (plan.games.length > 0 ? plan.games : allGameCodes())
+    : [opts.gameCode ?? plan.games[0]].filter((g): g is string => Boolean(g));
+
+  if (targets.length === 0) {
+    throw new Error('训练计划没有指定彩种');
+  }
+
+  for (const gameCode of targets) {
+    try {
+      const { jobUuid } = await spawnTrain({
+        gameCode,
+        triggerUserId: opts.triggerUserId ?? null,
+        epochs: plan.epochs,
+        batchSize: plan.batchSize,
+        trigger: 'manual',
+        planCode: plan.code,
+      });
+      jobUuids.push(jobUuid);
+    } catch (error) {
+      if (error instanceof TrainRunningError) {
+        skippedGames.push(gameCode);
+        continue;
+      }
+      throw error;
+    }
+  }
+  return { planCode: plan.code, jobUuids, skippedGames };
+}
+
+export { DEFAULT_BATCH_SIZE };

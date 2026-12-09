@@ -11,9 +11,19 @@
 // "weights.bin" 改写为 "<gameCode>-weights.bin"，tfjs 加载时按 model.json
 // 所在目录解析，因此两个文件必须始终位于同一目录。
 
+import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 export const MODELS_DIR = path.join(process.cwd(), 'data', 'models');
+
+/**
+ * 历史版本目录：data/models/history/<gameCode>/
+ *
+ * 每次训练都会把产物**再存一份**到这里（文件名带 jobUuid），当前生效的模型
+ * 仍然是 data/models/<gameCode>-model.json。没有历史版本就无法回答
+ * 「上周训练的模型和这周的预测结果差多少」。
+ */
+export const MODELS_HISTORY_DIR = path.join(MODELS_DIR, 'history');
 
 export function modelPath(gameCode: string): string {
   return path.join(MODELS_DIR, `${gameCode}-model.json`);
@@ -21,6 +31,31 @@ export function modelPath(gameCode: string): string {
 
 export function weightsPath(gameCode: string): string {
   return path.join(MODELS_DIR, `${gameCode}-weights.bin`);
+}
+
+/** 历史版本的 model.json 路径。 */
+export function historyModelPath(gameCode: string, version: string): string {
+  return path.join(MODELS_HISTORY_DIR, gameCode, `${version}-model.json`);
+}
+
+/** 历史版本的权重路径。 */
+export function historyWeightsPath(gameCode: string, version: string): string {
+  return path.join(MODELS_HISTORY_DIR, gameCode, `${version}-weights.bin`);
+}
+
+/** 列出某彩种的历史版本（按版本名倒序，新的在前）。 */
+export function listModelVersions(gameCode: string): string[] {
+  const dir = path.join(MODELS_HISTORY_DIR, gameCode);
+  try {
+    return fs
+      .readdirSync(dir)
+      .filter((name) => name.endsWith('-model.json'))
+      .map((name) => name.slice(0, -'-model.json'.length))
+      .sort()
+      .reverse();
+  } catch {
+    return [];
+  }
 }
 
 /**

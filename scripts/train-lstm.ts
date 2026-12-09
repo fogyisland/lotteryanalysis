@@ -22,8 +22,11 @@ import * as path from 'node:path';
 import { createWriteStream, type WriteStream } from 'node:fs';
 import { loadEnvFiles } from '../src/lib/mcp/load-env';
 import { GAME_META } from '../src/lib/predict/game-meta';
-import { MODELS_DIR, modelPath, weightsPath } from '../src/lib/predict/model-paths';
+import { MODELS_DIR, MODELS_HISTORY_DIR, modelPath, weightsPath } from '../src/lib/predict/model-paths';
+import { makeVersion, pruneModelVersions, MAX_MODEL_VERSIONS } from '../src/lib/predict/model-versions';
 import { loadTf, saveModelToDir } from '../src/lib/predict/tf';
+import { deriveSeed, withSeededRandom } from '../src/lib/train/reproducible';
+import type { Db } from '../src/lib/db/client';
 import {
   DEFAULT_BATCH_SIZE, DEFAULT_EPOCHS, TrainArgsError, parseTrainArgs, type TrainArgs,
 } from '../src/lib/train/args';
@@ -110,6 +113,27 @@ interface TrainOneOptions {
   jobId?: string;
 }
 
+/**
+ * 训练时的数据快照：库内最后一期的期号与日期。
+ *
+ * 它有两个用途：
+ *   · 参与随机种子派生 —— 数据变了，种子就变，训练结果本就应该不同；
+ *   · 记录到 model_train_jobs —— 事后能判断「这个模型是用哪一期的数据训的」。
+ */
+async function readDataSnapshot(db: Db, gameCode: string): Promise<string> {
+  try {
+    const [rows] = await db.query(
+      `SELECT issue, draw_date FROM draws WHERE game_code = ? ORDER BY draw_date DESC LIMIT 1`,
+      [gameCode],
+    );
+    const row = (rows as Array<{ issue: string; draw_date: string }>)[0];
+    return row ? `${row.issue}@${row.draw_date}` : 'empty';
+  } catch (error) {
+    console.error(`[train-lstm] 读取数据快照失败：${(error as Error).message}`);
+    return 'unknown';
+  }
+}
+
 export async function trainOne(
   gameCode: GameCode,
   options: TrainOneOptions = {},
@@ -190,36 +214,55 @@ export async function trainOne(
   const xTensor = tf.tensor3d(xs);
   const yTensor = tf.tensor2d(ys);
 
-  // 模型：LSTM(64) → Dense(maxNum+1, sigmoid)。
-  const model = tf.sequential();
-  model.add(tf.layers.lstm({
-    units: 64,
-    inputShape: [SEQUENCE_LENGTH, maxNum + 1],
-    returnSequences: false,
-  }));
-  model.add(tf.layers.dense({ units: maxNum + 1, activation: 'sigmoid' }));
-  model.compile({
-    optimizer: tf.train.adam(1e-3),
-    loss: 'binaryCrossentropy',
+  // 固定随机源，让训练**可复现**。
+  //
+  // tfjs 的权重初始化（glorotNormal）最终走 Math.random，fit 的数据打散也是。
+  // 不固定的话，同一份数据、同样参数重训两次，模型权重不同、预测自然不同——
+  // 「历史模型跑出来的差异到底是数据变了还是随机性」就永远分不清。
+  // 种子由彩种 + 参数 + 数据快照派生：数据或参数变了，种子就变。
+  const snapshot = await readDataSnapshot(pool, gameCode);
+  const seed = deriveSeed(`${gameCode}|${epochs}|${batchSize}|${snapshot}`);
+
+  // 用对象装最终损失：TS 的控制流分析看不到回调里的赋值，裸变量会被收窄成 null。
+  const metrics: { finalLoss: number | null } = { finalLoss: null };
+  const jobId = options.jobId ?? null;
+
+  const model = await withSeededRandom(seed, () => {
+    // 模型：LSTM(64) → Dense(maxNum+1, sigmoid)。
+    const m = tf.sequential();
+    m.add(tf.layers.lstm({
+      units: 64,
+      inputShape: [SEQUENCE_LENGTH, maxNum + 1],
+      returnSequences: false,
+    }));
+    m.add(tf.layers.dense({ units: maxNum + 1, activation: 'sigmoid' }));
+    m.compile({
+      optimizer: tf.train.adam(1e-3),
+      loss: 'binaryCrossentropy',
+    });
+    return m;
   });
 
   try {
-    await model.fit(xTensor, yTensor, {
-      epochs,
-      batchSize,
-      callbacks: {
-        onEpochEnd: (epoch: number, logs?: { loss?: number }) => {
-          const loss = logs?.loss;
-          const step = epoch + 1;
-          if (step === 1 || step % 10 === 0 || step === epochs) {
-            console.log(
-              `[train-lstm] ${gameCode}: epoch ${step}/${epochs}`
-              + (typeof loss === 'number' && Number.isFinite(loss) ? ` loss=${loss.toFixed(4)}` : ''),
-            );
-          }
+    await withSeededRandom(seed, () =>
+      model.fit(xTensor, yTensor, {
+        epochs,
+        batchSize,
+        callbacks: {
+          onEpochEnd: (epoch: number, logs?: { loss?: number }) => {
+            const loss = logs?.loss;
+            if (typeof loss === 'number' && Number.isFinite(loss)) metrics.finalLoss = loss;
+            const step = epoch + 1;
+            if (step === 1 || step % 10 === 0 || step === epochs) {
+              console.log(
+                `[train-lstm] ${gameCode}: epoch ${step}/${epochs}`
+                + (typeof loss === 'number' && Number.isFinite(loss) ? ` loss=${loss.toFixed(4)}` : ''),
+              );
+            }
+          },
         },
-      },
-    });
+      }),
+    );
 
     if (cancelled) throw new TrainCancelledError();
 
@@ -254,12 +297,60 @@ export async function trainOne(
       fs.rmSync(weightsPath(gameCode), { force: true });
       fs.renameSync(tmpWeightsPath, weightsPath(gameCode));
       fs.renameSync(tmpModelJsonPath, modelPath(gameCode));
+
+      // 存历史版本：每次训练的产物都留一份，历史模型才能对比。
+      // 版本号带时间戳前缀（按名字即可排序）+ jobUuid。
+      const version = makeVersion(jobId, new Date());
+      const historyDir = path.join(MODELS_HISTORY_DIR, gameCode);
+      fs.mkdirSync(historyDir, { recursive: true });
+      const historyRaw: unknown = JSON.parse(fs.readFileSync(modelPath(gameCode), 'utf8'));
+      const historyManifest = (historyRaw as { weightsManifest?: Array<{ paths?: string[] }> })
+        .weightsManifest;
+      if (Array.isArray(historyManifest)) {
+        for (const group of historyManifest) {
+          if (Array.isArray(group.paths) && group.paths.length > 0) {
+            group.paths = [`${version}-weights.bin`];
+          }
+        }
+      }
+      fs.writeFileSync(
+        path.join(historyDir, `${version}-model.json`),
+        JSON.stringify(historyRaw),
+        'utf8',
+      );
+      fs.copyFileSync(weightsPath(gameCode), path.join(historyDir, `${version}-weights.bin`));
+
+      // 只保留最近 10 个历史版本（当前生效的模型不算在内）。
+      const removed = pruneModelVersions(gameCode);
+      if (removed.length > 0) {
+        console.log(`[train-lstm] ${gameCode}: 清理旧版本 ${removed.length} 个（保留 ${MAX_MODEL_VERSIONS} 个）`);
+      }
+
+      // 记录训练指标：最终损失 + 模型版本 + 数据快照。
+      // 数据快照是「训练时数据里的最后一期」，用来判断模型是否已经过时。
+      if (jobId) {
+        try {
+          const { recordTrainMetrics } = await import('../src/lib/train/db');
+          await recordTrainMetrics(jobId, {
+            finalLoss: metrics.finalLoss,
+            artifactVersion: version,
+            dataSnapshot: snapshot,
+          });
+        } catch (error) {
+          console.error(`[train-lstm] 写入训练指标失败：${(error as Error).message}`);
+        }
+      }
+
+      console.log(
+        `[train-lstm] ${gameCode}: 模型已保存到 ${modelPath(gameCode)}`
+        + `（历史版本 ${version}，final loss=`
+        + `${metrics.finalLoss === null ? '—' : metrics.finalLoss.toFixed(4)}，`
+        + `数据快照 ${snapshot}）`,
+      );
+      return { artifactPath: modelPath(gameCode) };
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
-
-    console.log(`[train-lstm] ${gameCode}: 模型已保存到 ${modelPath(gameCode)}`);
-    return { artifactPath: modelPath(gameCode) };
   } finally {
     xTensor.dispose();
     yTensor.dispose();

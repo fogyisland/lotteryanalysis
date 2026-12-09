@@ -9,6 +9,9 @@ import { insertJob, updateJobStatus, getJob } from '../lib/jobs/db';
 import type { JobStatusUpdate } from '../lib/jobs/db';
 import { reportCollectResults, isScheduledTrigger, type GameCollectResult } from '../lib/notify/collect-report';
 import { parseCollectArgs, type CollectArgs } from '../lib/collect/args';
+import { getGameDefinition, drawMomentOfToday } from '../lib/lottery/catalog';
+import { judgeEmptyResponse } from '../lib/lottery/collect-outcome';
+import { writeAudit } from '../lib/audit';
 
 function fmt(n: number): string {
   return n.toLocaleString('en-US');
@@ -77,12 +80,18 @@ async function main(): Promise<void> {
   });
 
   const failures: string[] = [];
+  // results 收集每个彩种的三态结果（抓到了 / 本期无数据 / 失败），
+  // 既用于写审计日志，也用于把「没抓到」和「今天没数据」分开。
   const results: GameCollectResult[] = [];
 
   for (const source of targets) {
     if (cancelled) break;
     const started = Date.now();
     await upsertGame(pool, { code: source.code, name: source.name, source: source.source });
+
+    const definition = getGameDefinition(source.code);
+    const now = new Date();
+    const drawAt = definition ? drawMomentOfToday(definition.drawSchedule, now) : null;
 
     const draws: NormalizedDraw[] = [];
 
@@ -99,14 +108,41 @@ async function main(): Promise<void> {
       const msg = (err as Error)?.message ?? String(err);
       console.error(`✗ ${source.name}（${source.code}）抓取失败，跳过：${msg}`);
       failures.push(source.code);
+      results.push({
+        gameCode: source.code,
+        gameName: source.name,
+        newCount: 0,
+        fetched: 0,
+        outcome: 'failed',
+        reason: `抓取异常：${msg}`,
+        drawAt: drawAt ? drawAt.toISOString() : null,
+        latest: null,
+      });
       continue;
     }
 
     if (cancelled) break;
 
     if (draws.length === 0) {
-      console.error(`✗ ${source.name}（${source.code}）抓取失败，跳过：空响应`);
-      failures.push(source.code);
+      // 空响应要区分「今天本来就没有这一期」和「数据源出问题了」——
+      // 早先一律记成失败，夜里跑「抓今天」必然误报。
+      const judged = judgeEmptyResponse(definition, now, drawAt);
+      if (judged.outcome === 'failed') {
+        console.error(`✗ ${source.name}（${source.code}）抓取失败，跳过：${judged.reason}`);
+        failures.push(source.code);
+      } else {
+        console.log(`· ${source.name}（${source.code}）本期无数据：${judged.reason}`);
+      }
+      results.push({
+        gameCode: source.code,
+        gameName: source.name,
+        newCount: 0,
+        fetched: 0,
+        outcome: judged.outcome,
+        reason: judged.reason,
+        drawAt: drawAt ? drawAt.toISOString() : null,
+        latest: null,
+      });
       continue;
     }
 
@@ -134,7 +170,16 @@ async function main(): Promise<void> {
         };
       }
     }
-    results.push({ gameCode: source.code, gameName: source.name, newCount, latest });
+    results.push({
+      gameCode: source.code,
+      gameName: source.name,
+      newCount,
+      fetched: draws.length,
+      outcome: 'fetched',
+      reason: `抓到 ${draws.length} 期，新增 ${newCount} 期`,
+      drawAt: drawAt ? drawAt.toISOString() : null,
+      latest,
+    });
     const [earliestRows] = await pool.query(
       'SELECT min(draw_date) AS d FROM draws WHERE game_code=?',
       [source.code],
@@ -151,6 +196,41 @@ async function main(): Promise<void> {
   const [grandRows] = await pool.query('SELECT count(*) AS c FROM draws', []);
   const grand = firstRow<{ c: number }>(grandRows) ?? { c: 0 };
   console.log(`\n合计 ${fmt(grand.c)} 期`);
+
+  // 计划刷新的审计记录：写清每个彩种的三态结果（抓到了 / 本期无数据 / 失败）。
+  // 只有由采集计划触发时才写——手动重跑不是「计划刷新」，不污染审计日志。
+  if (args.planCode) {
+    try {
+      await writeAudit(pool, {
+        actorId: null,
+        actorEmail: 'scheduler',
+        action: 'collect_plan_run',
+        targetType: 'collect_plan',
+        targetId: args.planCode,
+        detail: JSON.stringify({
+          planCode: args.planCode,
+          at: new Date().toISOString(),
+          summary: {
+            fetched: results.filter((r) => r.outcome === 'fetched').length,
+            noData: results.filter((r) => r.outcome === 'no_data').length,
+            failed: results.filter((r) => r.outcome === 'failed').length,
+            totalNew: results.reduce((s, r) => s + r.newCount, 0),
+          },
+          games: results.map((r) => ({
+            gameCode: r.gameCode,
+            gameName: r.gameName,
+            outcome: r.outcome,
+            fetched: r.fetched,
+            newCount: r.newCount,
+            drawAt: r.drawAt,
+            reason: r.reason,
+          })),
+        }),
+      });
+    } catch (e) {
+      console.error(`[!] 写入计划刷新审计失败：${(e as Error).message}`);
+    }
+  }
 
   // 采集结果通知（best-effort，任何失败不影响任务状态）
   try {

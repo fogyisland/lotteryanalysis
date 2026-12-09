@@ -188,7 +188,26 @@ export async function runPredict(
       for (const combo of topCombos) combo.special = special.topPicks;
     }
 
-    // 9. 复式展开（可选）
+    // 9. 历史模型一起跑一遍并记录（用于「哪个模型更准」的评测）。
+    //    失败不影响主结果：预测已经算完了，这里只是附加信息。
+    try {
+      const { recordVersionPredictions, evaluatePendingPredictions } =
+        await import('./version-eval');
+      // 先给之前的预测补分（那期已经开奖了），再记录这次的。
+      await evaluatePendingPredictions(db, gameCode);
+      await recordVersionPredictions(db, {
+        gameCode,
+        draws: mainDraws,
+        maxNum,
+        pickCount: meta.mainPick,
+        topCombos: topCombos.map((combo) => combo.combo),
+        specialPicks: special?.topPicks ?? [],
+      });
+    } catch (e) {
+      console.warn('[predict] 模型版本评测失败（不影响预测结果）：', e);
+    }
+
+    // 10. 复式展开（可选）
     const compoundTickets = buildCompoundTickets(
       topCombos,
       finalScores,

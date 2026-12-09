@@ -6,6 +6,8 @@ export interface CollectArgs {
   batchId: string;
   logFile: string;
   jobId: string | null;
+  /** 采集计划代码；非空表示本次采集由某个计划触发，结果要写审计日志。 */
+  planCode: string | null;
   /** 非 replay 模式下每个彩种最多抓取的期数；null 表示全量历史 */
   maxDraws: number | null;
 }
@@ -24,6 +26,7 @@ export function parseCollectArgs(argv: string[]): CollectArgs {
   const batchId = argv.find((a) => a.startsWith('--batch-id='))?.slice('--batch-id='.length);
   const logFile = argv.find((a) => a.startsWith('--log-file='))?.slice('--log-file='.length);
   const jobId = argv.find((a) => a.startsWith('--job-id='))?.slice('--job-id='.length);
+  const planCode = argv.find((a) => a.startsWith('--plan='))?.slice('--plan='.length);
   const recentArg = argv.find((a) => a.startsWith('--recent='))?.slice('--recent='.length);
   const recent = recentArg === undefined ? DEFAULT_RECENT_DRAWS : Number(recentArg);
   const replay = argv.includes('--replay');
@@ -33,6 +36,7 @@ export function parseCollectArgs(argv: string[]): CollectArgs {
     batchId: batchId ?? randomUUID(),
     logFile: logFile ?? `data/raw/.log/${randomUUID()}.log`,
     jobId: jobId ?? null,
+    planCode: planCode || null,
     // --full 与 --replay 都表示「不受最近 N 期限制」：回放从存档完整重建，
     // --full 从数据源逐页抓全部历史。
     maxDraws: replay || argv.includes('--full')

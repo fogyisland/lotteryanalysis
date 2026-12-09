@@ -11,6 +11,7 @@ await ensureSchema();
 const result = await seedDatabase(pool);
 console.log(
   `[seed] games inserted: ${result.gamesInserted}, settings inserted: ${result.settingsInserted},`
+  + ` collect plans: ${result.plansInserted}, train plans: ${result.trainPlansInserted},`
   + ` sources normalized: ${result.sourcesNormalized}`,
 );
 process.exit(0);

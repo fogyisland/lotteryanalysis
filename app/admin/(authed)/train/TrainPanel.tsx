@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { cancelTrainAction, startTrainAction } from './actions';
+import { cancelTrainAction, startTrainAction, startTrainByPlanAction } from './actions';
 import type { TrainActionError } from './actions';
 import type { TrainJob } from '../../../../src/lib/train/db';
 import { jobDuration } from '../../../../src/lib/jobs/status';
@@ -18,7 +18,15 @@ export interface TrainGameView {
   runningJobUuid: string | null;
 }
 
-const EPOCH_OPTIONS = [50, 100, 200];
+/** 训练预设（计划）视图：把轮数/批大小固化成可复用的配置。 */
+export interface TrainPlanView {
+  code: string;
+  name: string;
+  epochs: number;
+  batchSize: number;
+}
+
+const EPOCH_OPTIONS = [10, 30, 50, 100, 200];
 const POLL_MS = 5000;
 
 const ERROR_MESSAGES: Record<TrainActionError, string> = {
@@ -26,6 +34,7 @@ const ERROR_MESSAGES: Record<TrainActionError, string> = {
   forbidden: '只有管理员可以启动模型训练。',
   unknown_game: '未知彩种，请求已拒绝。',
   invalid_epochs: '训练轮数不合法。',
+  unknown_plan: '训练预设不存在。',
   job_running: '该彩种已有训练任务在运行。',
   spawn_failed: '训练进程启动失败，请查看服务器日志。',
   not_found: '训练任务不存在。',
@@ -56,12 +65,15 @@ function formatDateTime(value: string | null): string {
 export function TrainPanel({
   games,
   jobs,
+  plans,
 }: {
   games: TrainGameView[];
   jobs: TrainJob[];
+  plans: TrainPlanView[];
 }) {
   const router = useRouter();
   const [epochs, setEpochs] = useState(100);
+  const [planCode, setPlanCode] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [pendingGame, setPendingGame] = useState<string | null>(null);
@@ -90,7 +102,10 @@ export function TrainPanel({
     setNotice(null);
     setPendingGame(game.code);
     try {
-      const result = await startTrainAction(game.code, epochs);
+      // 选了训练预设就按预设的轮数/批大小跑；否则用手动填的轮数。
+      const result = planCode
+        ? await startTrainByPlanAction(planCode, game.code)
+        : await startTrainAction(game.code, epochs);
       if (result.ok) {
         setNotice(`${game.name} 训练已启动，完成后下次预测会自动加载新模型。`);
         router.refresh();
@@ -134,10 +149,33 @@ export function TrainPanel({
           <p>每个彩种独立训练；训练进程在后台运行，本页每 5 秒自动刷新。</p>
         </div>
         <label className="train-epochs">
+          <span>训练预设</span>
+          <select
+            value={planCode}
+            onChange={(event) => {
+              const code = event.target.value;
+              setPlanCode(code);
+              const plan = plans.find((p) => p.code === code);
+              if (plan) setEpochs(plan.epochs);
+            }}
+            disabled={pendingGame !== null}
+          >
+            <option value="">自定义轮数</option>
+            {plans.map((plan) => (
+              <option key={plan.code} value={plan.code}>
+                {plan.name}（{plan.epochs} 轮 / batch {plan.batchSize}）
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="train-epochs">
           <span>训练轮数</span>
           <select
             value={epochs}
-            onChange={(event) => setEpochs(Number(event.target.value))}
+            onChange={(event) => {
+              setEpochs(Number(event.target.value));
+              setPlanCode('');
+            }}
             disabled={pendingGame !== null}
           >
             {EPOCH_OPTIONS.map((option) => (

@@ -104,7 +104,49 @@ def fail(message: str) -> None:
 # ---------------------------------------------------------------------------
 # 0. 质量门禁 —— 必须在拷贝任何文件之前
 # ---------------------------------------------------------------------------
+def dev_server_running() -> bool:
+    """本项目是否还跑着 next dev。
+
+    打包门禁要跑 e2e 测试，而 e2e 会为本项目目录起一个 next dev。
+    Next 16 不允许同一目录并存两个 dev server —— 本机跑着 dev server 时，
+    e2e 必然失败，等于白等 20 分钟。这里提前拦下来。
+
+    两个信号：
+      · .next/dev/lock 被运行中的 dev server 独占（Windows 上读会 PermissionError）
+      · 进程列表里有指向本目录的 next dev（POSIX）
+    """
+    lock_file = os.path.join(ROOT, '.next', 'dev', 'lock')
+    if os.path.exists(lock_file):
+        try:
+            with open(lock_file, 'r', encoding='utf-8'):
+                pass
+        except OSError:
+            return True
+
+    try:
+        ps = subprocess.run(
+            ['ps', '-eo', 'pid,args'],
+            capture_output=True,
+            text=True,
+            check=False,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        ps = ''
+    if ps:
+        flat_root = ROOT.replace('\\', '/').lower()
+        for line in ps.splitlines():
+            low = line.replace('\\', '/').lower()
+            if 'next' in low and 'dev' in low and flat_root in low:
+                return True
+    return False
+
+
 def run_quality_gate() -> None:
+    if dev_server_running():
+        print('[gate] 检测到本项目还跑着 next dev —— e2e 测试起不来自己的 dev server，')
+        print('       门禁必然失败。先停掉开发服务器再打包（Up/ 保持上一次的好包）。')
+        fail('存在运行中的 dev server，未产出任何包。')
+
     print('[gate] 1/3 · 类型检查 ...')
     if run(['npx', 'tsc', '--noEmit']) != 0:
         fail('类型检查未通过 —— 未产出任何包（Up/ 保持上一次的好包）。')

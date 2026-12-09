@@ -24,6 +24,10 @@ import { DEFAULTS } from '../settings';
 export interface SeedResult {
   gamesInserted: number;
   settingsInserted: number;
+  /** 播种的采集计划数（已存在同名计划时为 0）。 */
+  plansInserted: number;
+  /** 播种的训练计划数（已存在同名计划时为 0）。 */
+  trainPlansInserted: number;
   /** 被去重修正的 games.source 行数（历史遗留的重复拼接）。 */
   sourcesNormalized: number;
 }
@@ -143,12 +147,110 @@ export async function seedSettings(db: Db): Promise<number> {
   return inserted;
 }
 
-/** 完整种子：彩种 + 设置 + 数据源去重。可重复调用。 */
+/** 播种用的默认采集计划代码。 */
+export const DEFAULT_COLLECT_PLAN_CODE = 'daily';
+
+/**
+ * 播种默认采集计划。
+ *
+ * fire_at 沿用 settings 里的 schedule.fireAt（默认 02:30），这样老环境升级后
+ * 抓取时机不变；最近期数沿用 collect.recentDraws。
+ * 已经存在的同名计划不动——用户改过的时间/范围不能被默认值冲掉。
+ */
+export async function seedCollectPlans(db: Db): Promise<number> {
+  const [existing] = await db.query(
+    `SELECT id FROM collect_plans WHERE code = ?`,
+    [DEFAULT_COLLECT_PLAN_CODE],
+  );
+  if ((existing as unknown[]).length > 0) return 0;
+
+  let fireAt = '02:30';
+  const [schedRows] = await db.query(
+    `SELECT value FROM settings WHERE \`key\` = 'schedule'`,
+    [],
+  );
+  const schedRaw = (schedRows as Array<{ value: string }>)[0]?.value;
+  if (schedRaw) {
+    try {
+      const parsed = JSON.parse(schedRaw) as { fireAt?: string };
+      if (parsed.fireAt && /^\d{2}:\d{2}$/.test(parsed.fireAt)) fireAt = parsed.fireAt;
+    } catch {
+      // 解析失败就用默认值。
+    }
+  }
+
+  let recentDraws = 3;
+  const [collectRows] = await db.query(
+    `SELECT value FROM settings WHERE \`key\` = 'collect'`,
+    [],
+  );
+  const collectRaw = (collectRows as Array<{ value: string }>)[0]?.value;
+  if (collectRaw) {
+    try {
+      const parsed = JSON.parse(collectRaw) as { recentDraws?: number };
+      if (Number.isInteger(parsed.recentDraws) && (parsed.recentDraws as number) >= 1) {
+        recentDraws = parsed.recentDraws as number;
+      }
+    } catch {
+      // 解析失败就用默认值。
+    }
+  }
+
+  const [info] = await db.query(
+    `INSERT IGNORE INTO collect_plans
+       (code, name, enabled, fire_at, mode, recent_draws, games)
+     VALUES (?, ?, 1, ?, 'recent', ?, ?)`,
+    [DEFAULT_COLLECT_PLAN_CODE, '每日开奖抓取', fireAt, recentDraws, JSON.stringify([])],
+  );
+  return (info as { affectedRows?: number }).affectedRows ? 1 : 0;
+}
+
+/**
+ * 播种默认训练计划（预设）。
+ *
+ * 训练时间几乎完全由 epochs 决定：纯 JS 后端下 100 轮要 2–3 小时，10 轮只要
+ * 十几分钟。所以给三档预设：
+ *   quick  快速验证（10 轮 / 大 batch）——先看能不能收敛，默认不自动跑
+ *   daily  日常训练（30 轮）——每周一 03:00 自动跑（跟在周一 02:30 的采集之后）
+ *   full   完整重训（100 轮）——每周六 03:00 自动跑
+ *
+ * 已经存在的同名计划不动——用户改过的轮数不能被默认值冲掉。
+ */
+export async function seedTrainPlans(db: Db): Promise<number> {
+  const presets = [
+    { code: 'quick', name: '快速验证', epochs: 10, batchSize: 64, fireAt: '', fireDays: null },
+    { code: 'daily', name: '日常训练', epochs: 30, batchSize: 32, fireAt: '03:00', fireDays: [1] },
+    { code: 'full', name: '完整重训', epochs: 100, batchSize: 32, fireAt: '03:00', fireDays: [6] },
+  ];
+  let inserted = 0;
+  for (const preset of presets) {
+    const [result] = await db.query(
+      `INSERT IGNORE INTO train_plans
+         (code, name, enabled, epochs, batch_size, scope, games, fire_at, fire_days)
+       VALUES (?, ?, 1, ?, ?, 'all', ?, ?, ?)`,
+      [
+        preset.code,
+        preset.name,
+        preset.epochs,
+        preset.batchSize,
+        JSON.stringify([]),
+        preset.fireAt,
+        preset.fireDays ? JSON.stringify(preset.fireDays) : null,
+      ],
+    );
+    if ((result as { affectedRows?: number }).affectedRows) inserted++;
+  }
+  return inserted;
+}
+
+/** 完整种子：彩种 + 设置 + 采集计划 + 训练计划 + 数据源去重。可重复调用。 */
 export async function seedDatabase(db: Db): Promise<SeedResult> {
   const [gamesInserted, settingsInserted] = await Promise.all([
     seedGames(db),
     seedSettings(db),
   ]);
+  const plansInserted = await seedCollectPlans(db);
+  const trainPlansInserted = await seedTrainPlans(db);
   const sourcesNormalized = await normalizeGameSources(db);
-  return { gamesInserted, settingsInserted, sourcesNormalized };
+  return { gamesInserted, settingsInserted, plansInserted, trainPlansInserted, sourcesNormalized };
 }

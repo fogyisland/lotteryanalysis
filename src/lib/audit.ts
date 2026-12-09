@@ -19,6 +19,8 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'model.train.cancel': '取消模型训练',
   'model.export': '导出模型',
   'model.import': '导入模型',
+  'collect_plan_run': '采集计划刷新',
+  'train_plan_run': '训练计划执行',
 };
 
 export function auditActionLabel(action: string): string {

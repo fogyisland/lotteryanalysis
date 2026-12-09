@@ -155,10 +155,11 @@ describe('seedSettings', () => {
 });
 
 describe('seedDatabase', () => {
-  it('一次补齐彩种 + 设置', async () => {
+  it('一次补齐彩种 + 设置 + 采集计划', async () => {
     const r = await seedDatabase(getTestPool());
     expect(r.gamesInserted).toBe(8);
     expect(r.settingsInserted).toBe(8);
+    expect(r.plansInserted).toBe(1);
     expect(r.sourcesNormalized).toBe(0);
   }, 20_000);
 
@@ -168,5 +169,6 @@ describe('seedDatabase', () => {
     const second = await seedDatabase(pool);
     expect(second.gamesInserted).toBe(0);
     expect(second.settingsInserted).toBe(0);
+    expect(second.plansInserted).toBe(0);
   }, 20_000);
 });

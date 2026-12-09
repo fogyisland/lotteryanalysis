@@ -12,6 +12,10 @@ function result(over: Partial<GameCollectResult> = {}): GameCollectResult {
     gameCode: 'ssq',
     gameName: '双色球',
     newCount: 1,
+    fetched: 1,
+    outcome: 'fetched',
+    reason: '抓到 1 期，新增 1 期',
+    drawAt: null,
     latest: {
       issue: '2026080',
       drawDate: '2026-08-20',

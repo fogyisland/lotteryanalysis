@@ -13,11 +13,29 @@ import type { Db } from '../db/client';
 import { fireWebhook } from '../scheduler/alerts';
 import { hasSubscribers } from './dispatch';
 
+/**
+ * 单个彩种的采集结果。
+ *
+ * outcome 三态，区分「源返回空」的两种原因：
+ *   - 'fetched' 抓到了数据（newCount 可能为 0，表示都是已入库的重复期号）
+ *   - 'no_data' 源返回空，但**这是正常的**：今天不是该彩种开奖日，或还没到开奖
+ *               时间，或刚过开奖时间数据源还没更新完
+ *   - 'failed'  异常：抓取报错，或已过开奖时间（含宽限）仍然拿不到数据
+ */
+export type CollectOutcome = 'fetched' | 'no_data' | 'failed';
+
 export interface GameCollectResult {
   gameCode: string;
   gameName: string;
   /** 本次新入库的期数（已扣除幂等重放）。 */
   newCount: number;
+  /** 源返回的期数（抓到的原始条数）。 */
+  fetched: number;
+  outcome: CollectOutcome;
+  /** 判定依据（写进日志与通知，便于区分「没抓到」和「没有数据」）。 */
+  reason: string;
+  /** 今天这一期的开奖时刻（ISO）；今天不开奖为 null。 */
+  drawAt: string | null;
   /** 库内最新开奖（仅 newCount > 0 时需要）。 */
   latest: {
     issue: string;
@@ -72,6 +90,8 @@ export async function reportCollectResults(
   }
 
   // 2. 定时任务无新增告警（手动重跑没新数据是正常的，不外发）
+  //    no_data（今天没开奖 / 还没到开奖时间）与 fetched 但无新增要分开标，
+  //    否则运维分不清「源挂了」和「今天本来就没有这一期」。
   if (opts.scheduled) {
     for (const r of opts.results) {
       if (r.newCount > 0) continue;
@@ -79,7 +99,12 @@ export async function reportCollectResults(
         source: 'lottery',
         event: 'zero_new_draws',
         ts,
-        data: { gameCode: r.gameCode, gameName: r.gameName },
+        data: {
+          gameCode: r.gameCode,
+          gameName: r.gameName,
+          outcome: r.outcome,
+          reason: r.reason,
+        },
       });
     }
   }
@@ -107,6 +132,9 @@ export async function reportCollectResults(
           gameCode: r.gameCode,
           gameName: r.gameName,
           newCount: r.newCount,
+          fetched: r.fetched,
+          outcome: r.outcome,
+          reason: r.reason,
         })),
         failures: opts.failures,
       },

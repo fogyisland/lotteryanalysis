@@ -168,6 +168,9 @@ CREATE TABLE IF NOT EXISTS model_train_jobs (
   exit_code         INT,
   error             TEXT,
   options           TEXT         NOT NULL,
+  final_loss        DOUBLE       NULL,
+  artifact_version  VARCHAR(64)  NULL,
+  data_snapshot     VARCHAR(64)  NULL,
   CONSTRAINT fk_train_jobs_user
     FOREIGN KEY (trigger_user_id) REFERENCES users(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -197,6 +200,55 @@ CREATE TABLE IF NOT EXISTS audit_log (
   detail      TEXT         NULL,
   ip          VARCHAR(64)  NULL,
   created_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS collect_plans (
+  id            BIGINT      NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  code          VARCHAR(32) NOT NULL,
+  name          VARCHAR(64) NOT NULL,
+  enabled       TINYINT(1)  NOT NULL DEFAULT 1,
+  fire_at       VARCHAR(5)  NOT NULL,
+  mode          VARCHAR(16) NOT NULL DEFAULT 'recent',
+  recent_draws  INT         NOT NULL DEFAULT 3,
+  games         TEXT        NOT NULL,
+  last_run_date VARCHAR(10) NULL,
+  created_at    DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at    DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uk_collect_plans_code (code)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS train_plans (
+  id            BIGINT      NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  code          VARCHAR(32) NOT NULL,
+  name          VARCHAR(64) NOT NULL,
+  enabled       TINYINT(1)  NOT NULL DEFAULT 1,
+  epochs        INT         NOT NULL DEFAULT 30,
+  batch_size    INT         NOT NULL DEFAULT 32,
+  scope         VARCHAR(16) NOT NULL DEFAULT 'single',
+  games         TEXT        NOT NULL,
+  fire_at       VARCHAR(5)  NOT NULL DEFAULT '',
+  fire_days     TEXT        NULL,
+  last_run_date VARCHAR(10) NULL,
+  created_at    DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at    DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uk_train_plans_code (code)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS model_predictions (
+  id             BIGINT       NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  game_code      VARCHAR(32)  NOT NULL,
+  version        VARCHAR(64)  NOT NULL,
+  is_current     TINYINT(1)   NOT NULL DEFAULT 0,
+  predicted_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  issue          VARCHAR(32)  NULL,
+  draw_date      VARCHAR(32)  NULL,
+  top_combos     TEXT         NOT NULL,
+  special_picks  TEXT         NULL,
+  hits           INT          NULL,
+  special_hit    TINYINT(1)   NULL,
+  scored_at      DATETIME     NULL,
+  KEY idx_model_pred_game (game_code, predicted_at DESC),
+  KEY idx_model_pred_pending (game_code, scored_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS predict_runs (
@@ -247,6 +299,8 @@ export const INDEXES: IndexSpec[] = [
   { name: 'idx_audit_action', table: 'audit_log', columnSql: '(action, created_at DESC)' },
   { name: 'idx_predict_user', table: 'predict_runs', columnSql: '(user_id, created_at DESC)' },
   { name: 'idx_predict_game', table: 'predict_runs', columnSql: '(user_id, game_code, created_at DESC)' },
+  { name: 'idx_plan_enabled', table: 'collect_plans', columnSql: '(enabled, fire_at)' },
+  { name: 'idx_train_plan_enabled', table: 'train_plans', columnSql: '(enabled, epochs)' },
 ];
 
 /**
@@ -322,6 +376,19 @@ export async function applyMigrations(db: MySQLQueryable): Promise<void> {
     { name: 'special_count', ddl: 'INT NULL' },
     { name: 'special_label', ddl: 'VARCHAR(32) NULL' },
     { name: 'rule_ranges', ddl: 'TEXT NULL' },
+  ]);
+
+  // train_plans 的周计划列（训练按周排，不按天）。
+  await ensureColumns(db, 'train_plans', [
+    { name: 'fire_at', ddl: "VARCHAR(5) NOT NULL DEFAULT ''" },
+    { name: 'fire_days', ddl: 'TEXT NULL' },
+  ]);
+
+  // model_train_jobs 的训练指标与版本指针（历史模型要能对比）。
+  await ensureColumns(db, 'model_train_jobs', [
+    { name: 'final_loss', ddl: 'DOUBLE NULL' },
+    { name: 'artifact_version', ddl: 'VARCHAR(64) NULL' },
+    { name: 'data_snapshot', ddl: 'VARCHAR(64) NULL' },
   ]);
 }
 

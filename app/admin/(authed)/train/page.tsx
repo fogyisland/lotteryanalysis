@@ -4,7 +4,10 @@ import { modelPath, weightsPath } from '../../../../src/lib/predict/model-paths'
 import {
   countTrainJobsByStatus, listRecentTrainJobs, listRunningTrainJobs, reapDeadTrainJobs,
 } from '../../../../src/lib/train/db';
-import { TrainPanel, type TrainGameView } from './TrainPanel';
+import { listTrainPlans } from '../../../../src/lib/train/plans';
+import { getModelLeaderboard } from '../../../../src/lib/predict/version-eval';
+import { pool } from '../../../../src/lib/db/client';
+import { TrainPanel, type TrainGameView, type TrainPlanView } from './TrainPanel';
 import { ModelImportPanel } from './ModelImportPanel';
 
 export const dynamic = 'force-dynamic';
@@ -35,11 +38,24 @@ export default async function TrainPage() {
   // 先修复僵尸任务，避免已崩溃的进程一直显示「训练中」并挡住再次训练。
   await reapDeadTrainJobs();
 
-  const [runningJobs, recentJobs, stats] = await Promise.all([
+  const [runningJobs, recentJobs, stats, trainPlans] = await Promise.all([
     listRunningTrainJobs(),
     listRecentTrainJobs(20),
     countTrainJobsByStatus(),
+    listTrainPlans(pool),
   ]);
+
+  // 模型版本排行：哪个版本在真实开奖上命中更多。
+  const leaderboard = await getModelLeaderboard(pool, 'ssq');
+
+  const plans: TrainPlanView[] = trainPlans
+    .filter((plan) => plan.enabled)
+    .map((plan) => ({
+      code: plan.code,
+      name: plan.name,
+      epochs: plan.epochs,
+      batchSize: plan.batchSize,
+    }));
 
   const runningByGame = new Map(runningJobs.map((job) => [job.gameCode, job.jobUuid]));
 
@@ -108,7 +124,50 @@ export default async function TrainPage() {
         </div>
       </div>
 
-      <TrainPanel games={games} jobs={recentJobs} />
+      <TrainPanel games={games} jobs={recentJobs} plans={plans} />
+
+      <div className="section-heading">
+        <div>
+          <h2>模型版本排行</h2>
+          <p>
+            每次生成号码分析时，历史版本也会各跑一遍；开奖后按真实号码回填命中。
+            命中个数高只说明这批样本上表现好，<strong>不代表中奖概率</strong>——每期开奖独立随机。
+          </p>
+        </div>
+      </div>
+
+      {leaderboard.length === 0 ? (
+        <div className="empty">
+          还没有可比较的记录。生成一次号码分析、且对应期开奖后，这里会出现各版本的命中情况。
+        </div>
+      ) : (
+        <div className="table-wrap">
+          <table className="draws draws-detail">
+            <caption className="sr-only">各模型版本的命中排行</caption>
+            <thead>
+              <tr>
+                <th>版本</th>
+                <th className="num">样本数</th>
+                <th className="num">主号平均命中</th>
+                <th className="num">特别号命中</th>
+              </tr>
+            </thead>
+            <tbody>
+              {leaderboard.map((row) => (
+                <tr key={row.version}>
+                  <td>
+                    <span className="issue-cell">{row.label}</span>
+                    {row.isCurrent && <span className="latest-pill">当前</span>}
+                  </td>
+                  <td className="num">{row.samples}</td>
+                  <td className="num">{row.avgHits === null ? '—' : row.avgHits.toFixed(2)}</td>
+                  <td className="num">{row.specialHits}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
 
       <div className="section-heading">
         <div>

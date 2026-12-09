@@ -16,6 +16,9 @@ const TABLES = [
   'settings',
   'users',
   'games',
+  'collect_plans',
+  'train_plans',
+  'model_predictions',
 ];
 
 /**

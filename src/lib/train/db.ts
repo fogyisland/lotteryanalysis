@@ -182,6 +182,26 @@ export async function getTrainJob(jobUuid: string): Promise<TrainJob | null> {
   return row ? rowToTrainJob(row) : null;
 }
 
+/**
+ * 记录一次训练的产出：最终损失、模型版本号、数据快照。
+ *
+ * 这三项决定了「这个模型是什么」：
+ *   · final_loss      收敛到什么程度
+ *   · artifact_version 指向 data/models/history/<game>/<version>-*.json
+ *   · data_snapshot   训练时数据里的最后一期（期号+日期），用来判断模型是否过时
+ */
+export async function recordTrainMetrics(
+  jobUuid: string,
+  metrics: { finalLoss: number | null; artifactVersion: string | null; dataSnapshot: string | null },
+): Promise<void> {
+  await pool.query(
+    `UPDATE model_train_jobs
+        SET final_loss = ?, artifact_version = ?, data_snapshot = ?
+      WHERE job_uuid = ?`,
+    [metrics.finalLoss, metrics.artifactVersion, metrics.dataSnapshot, jobUuid],
+  );
+}
+
 export async function findRunningTrainJobForGame(gameCode: string): Promise<TrainJob | null> {
   const [rows] = await pool.query(
     `SELECT * FROM model_train_jobs
