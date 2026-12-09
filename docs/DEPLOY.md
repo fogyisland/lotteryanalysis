@@ -46,6 +46,25 @@ sudo -u lottery cp -r .next/static .next/standalone/.next/
 sudo systemctl restart lottery
 ```
 
+### 服务器端的两个硬性前提
+
+1. **`npm ci` 不要加 `--omit=optional`。** `@tensorflow/tfjs-node`（原生训练后端，
+   装上快一个数量级）和 `better-sqlite3`（只被一次性迁移脚本用）都在
+   optionalDependencies：
+   - 装上了 → 训练走原生 C++ 后端；
+   - 装不上（平台没有预编译包 / 拿不到 storage.googleapis.com）→ npm 会跳过它们，
+     **安装不会失败**，训练自动退回纯 JS 后端（慢，但功能一致）。
+
+   `src/types/tfjs-node.d.ts` 提供了一个最小类型声明，保证「原生后端装不上」
+   只影响速度、不会让 `next build` 的类型检查失败。
+
+2. **`next build` 不需要数据库。** 读实时开奖数据的页面（`/game` 等）都标了
+   `export const dynamic = 'force-dynamic'`，构建期不会查库。数据库连接只在
+   **运行期**需要——也就是说部署顺序可以是「先构建、后初始化」：
+   `npm ci` → `npm run build` → 配 `.env` → 建库 → 启动 → 首次访问 `/setup`。
+   （`.env` 里仍然要有 MYSQL_* 六个变量：路由模块在加载时就会读它们，缺一个直接
+   fail-fast 报 `MYSQL_HOST is required`。）
+
 > 打包前请确保本机**没有**跑着本项目的 `next dev`：Next 16 不允许同一目录
 > 并存两个 dev server，会让 `test/auth/e2e.test.ts` 起不来并让门禁失败。
 

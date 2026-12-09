@@ -15,11 +15,22 @@
 
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
-import Database from 'better-sqlite3';
 import { createPool, type Pool, type PoolConnection } from 'mysql2/promise';
 import { getPoolConfig } from '../src/lib/db/config.js';
 import { ensureSchema } from '../src/lib/db/client.js';
 import { toMySQLDatetime } from '../src/lib/db/util.js';
+
+// better-sqlite3 是**可选依赖**：应用运行时已经不用 SQLite，只有这个一次性
+// 迁移脚本需要它。放在 optionalDependencies 里，装不上（缺原生工具链）时
+// `npm ci` 不会失败，需要迁移的人再单独装即可。
+let Database: typeof import('better-sqlite3').default;
+try {
+  ({ default: Database } = await import('better-sqlite3'));
+} catch {
+  console.error('better-sqlite3 不可用 —— 它只在这个一次性迁移脚本里需要。');
+  console.error('安装：npm install better-sqlite3 --no-save');
+  process.exit(1);
+}
 
 const BATCH_SIZE = 5000;
 const PROGRESS_EVERY = 1000;
