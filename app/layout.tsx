@@ -1,11 +1,12 @@
 import type { ReactNode } from 'react';
-import { Inter, Noto_Serif_SC, Noto_Sans_SC, JetBrains_Mono } from 'next/font/google';
 import './globals.css';
 
-const inter = Inter({ subsets: ['latin'], variable: '--font-inter', display: 'swap' });
-const serif = Noto_Serif_SC({ subsets: ['latin'], weight: ['400', '700'], variable: '--font-noto-serif', display: 'swap' });
-const sans = Noto_Sans_SC({ subsets: ['latin'], weight: ['400', '500', '700'], variable: '--font-noto-sans', display: 'swap' });
-const mono = JetBrains_Mono({ subsets: ['latin'], variable: '--font-jetbrains', display: 'swap' });
+/**
+ * 字体策略：使用系统字体栈而非 next/font/google。
+ * next/font/google 在构建期下载字体，在 Turbopack + 受限网络环境下会失败
+ * （@vercel/turbopack-next/internal/font/google/font 无法解析）。
+ * 字体栈定义在 globals.css 的 --font-* 变量中，组件引用方式保持不变。
+ */
 
 export const metadata = {
   title: {
@@ -31,10 +32,26 @@ export const viewport = {
   colorScheme: 'dark',
 };
 
+/**
+ * 预水合主题脚本：在 React 接管前把用户上次选择的 data-theme 写回 <html>，
+ * 避免深色页面闪白（FOUC）。必须同步执行、必须在 <head> 内、必须加 suppressHydrationWarning。
+ */
+const THEME_BOOTSTRAP = `(function(){try{var t=localStorage.getItem('theme');if(t)document.documentElement.setAttribute('data-theme',t)}catch(e){}})()`;
+
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="zh-CN" className={`${inter.variable} ${serif.variable} ${sans.variable} ${mono.variable}`}>
-      <body>{children}</body>
+    <html
+      lang="zh-CN"
+      data-theme="dark"
+      suppressHydrationWarning
+    >
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_BOOTSTRAP }} />
+      </head>
+      <body>
+        <a className="skip-link" href="#main-content">跳到主内容</a>
+        {children}
+      </body>
     </html>
   );
 }

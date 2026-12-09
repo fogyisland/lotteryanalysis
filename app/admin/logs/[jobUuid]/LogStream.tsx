@@ -70,7 +70,10 @@ export function LogStream(props: {
 
   return (
     <section className="log-stream-section">
-      <p className="log-status muted">{statusText}</p>
+      <p className={`log-status log-status-${status} muted`}>
+        <span className="log-status-dot" aria-hidden="true" />
+        {statusText}
+      </p>
       <pre ref={preRef} className="log-stream" onScroll={onScroll}>
         {content || (props.fileExists ? '' : '等待日志生成…')}
       </pre>

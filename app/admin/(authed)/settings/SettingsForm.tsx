@@ -15,13 +15,16 @@ export interface SettingsFormProps {
 
 export function SettingsForm({ defaults }: SettingsFormProps) {
   const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
   const [isPending, startTransition] = useTransition();
 
   function onSubmit(formData: FormData) {
     setError(null);
+    setSaved(false);
     startTransition(async () => {
       const r = await saveSettingsAction(formData);
       if (!r.ok) setError(r.error);
+      else setSaved(true);
     });
   }
 
@@ -30,8 +33,9 @@ export function SettingsForm({ defaults }: SettingsFormProps) {
       <fieldset>
         <legend>调度</legend>
         <label>
-          每天采集时间（HH:MM，24h）：
+          每日采集时间
           <input type="text" name="fireAt" defaultValue={defaults.fireAt} pattern="\d{2}:\d{2}" required />
+          <span className="field-hint">使用 24 小时制，例如 02:30。</span>
         </label>
       </fieldset>
 
@@ -39,30 +43,34 @@ export function SettingsForm({ defaults }: SettingsFormProps) {
         <legend>报警</legend>
         <label>
           <input type="checkbox" name="enabled" defaultChecked={defaults.enabled} />
-          启用 webhook 报警
+          启用通用 Webhook 报警
         </label>
         <label>
           Webhook URL：
           <input type="url" name="webhookUrl" defaultValue={defaults.webhookUrl ?? ''} placeholder="https://" />
+          <span className="field-hint">发送原始 JSON 事件。企业微信群机器人请在下方单独配置。</span>
         </label>
       </fieldset>
 
       <fieldset>
         <legend>轮询间隔</legend>
         <label>
-          日志轮询（50–60000 ms）：
+          日志更新间隔（50–60000 毫秒）：
           <input type="number" name="logPollMs" defaultValue={defaults.logPollMs} min={50} max={60000} required />
         </label>
         <label>
-          心跳（50–60000 ms）：
+          调度心跳（50–60000 毫秒）：
           <input type="number" name="heartbeatMs" defaultValue={defaults.heartbeatMs} min={50} max={60000} required />
         </label>
       </fieldset>
 
-      <button type="submit" disabled={isPending}>
-        {isPending ? '保存中…' : '保存'}
+      <div className="settings-actions">
+        <button className="btn" type="submit" disabled={isPending}>
+        {isPending ? '保存中…' : '保存常规设置'}
       </button>
-      {error && <p style={{ color: 'crimson' }}>保存失败：{error}</p>}
+      {saved && <span className="save-success" role="status">设置已保存</span>}
+      {error && <p className="collect-error" role="alert">保存失败：{error}</p>}
+      </div>
     </form>
   );
 }

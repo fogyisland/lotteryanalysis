@@ -22,23 +22,23 @@ export function ArchiveList({ files, limit }: { files: ArchiveFile[]; limit: num
   const shown = files.slice(0, limit);
   const remaining = files.length - shown.length;
   return (
-    <div>
-      <h4 style={{ margin: '8px 0 4px', fontSize: 13 }}>原始存档（前 {limit} 条）</h4>
-      <table className="draws" style={{ fontSize: 12 }}>
+    <div className="archive-list">
+      <h4 className="detail-subtitle">原始存档（前 {limit} 条）</h4>
+      <table className="draws draws-compact">
         <thead>
-          <tr><th>文件</th><th style={{ width: 80 }}>大小</th><th style={{ width: 140 }}>修改时间</th></tr>
+          <tr><th>文件</th><th className="num" style={{ width: 80 }}>大小</th><th style={{ width: 140 }}>修改时间</th></tr>
         </thead>
         <tbody>
           {shown.map((f) => (
             <tr key={f.name}>
               <td><code>{shortName(f.name)}</code></td>
-              <td>{fmtSize(f.size)}</td>
+              <td className="num">{fmtSize(f.size)}</td>
               <td>{fmtTime(f.mtime)}</td>
             </tr>
           ))}
         </tbody>
       </table>
-      {remaining > 0 && <p className="muted" style={{ fontSize: 12 }}>共 {files.length} 条</p>}
+      {remaining > 0 && <p className="muted list-note">共 {files.length} 条</p>}
     </div>
   );
 }

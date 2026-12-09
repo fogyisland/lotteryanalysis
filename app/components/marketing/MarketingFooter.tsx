@@ -12,33 +12,17 @@ export default function MarketingFooter() {
             <h4 className={styles.heading}>产品</h4>
             <ul className={styles.list}>
               <li><Link href="/">首页</Link></li>
-              <li><Link href="/game">彩种</Link></li>
-              <li><Link href="/docs">文档</Link></li>
-              <li><Link href="/status">状态</Link></li>
-              <li><Link href="/roadmap">路线图</Link></li>
+              <li><Link href="/app">个人空间</Link></li>
+              <li><Link href="/#api">MCP 接入</Link></li>
+              <li><Link href="/admin/login">管理后台</Link></li>
             </ul>
           </div>
           <div>
             <h4 className={styles.heading}>资源</h4>
             <ul className={styles.list}>
               <li><a href={SITE.github} target="_blank" rel="noopener noreferrer">GitHub</a></li>
-              <li><Link href="/changelog">更新日志</Link></li>
-              <li><Link href="/blog">博客</Link></li>
-              <li><Link href="/community">社区</Link></li>
-            </ul>
-          </div>
-          <div>
-            <h4 className={styles.heading}>公司</h4>
-            <ul className={styles.list}>
-              <li><Link href="/about">关于</Link></li>
-              <li><Link href="/contact">联系</Link></li>
-            </ul>
-          </div>
-          <div>
-            <h4 className={styles.heading}>法务</h4>
-            <ul className={styles.list}>
-              <li><Link href="/terms">服务条款</Link></li>
-              <li><Link href="/privacy">隐私政策</Link></li>
+              <li><a href={`${SITE.github}/blob/main/docs/mcp.md`} target="_blank" rel="noopener noreferrer">接入说明 ↗</a></li>
+              <li><a href={SITE.github} target="_blank" rel="noopener noreferrer">问题反馈与源码 ↗</a></li>
             </ul>
           </div>
         </div>

@@ -7,12 +7,12 @@ export interface StatusBadge {
 
 export function jobStatusBadge(status: JobStatus): StatusBadge {
   switch (status) {
-    case 'pending':     return { className: 'job-status pending',     label: '⋯ pending' };
-    case 'running':     return { className: 'job-status running',     label: '⋯ running' };
-    case 'done':        return { className: 'job-status done',        label: '✓ done' };
-    case 'failed':      return { className: 'job-status failed',      label: '✗ failed' };
-    case 'cancelled':   return { className: 'job-status cancelled',   label: '⊘ cancelled' };
-    case 'rolled_back': return { className: 'job-status rolled-back', label: '↶ rolled back' };
+    case 'pending':     return { className: 'job-status pending',     label: '待运行' };
+    case 'running':     return { className: 'job-status running',     label: '运行中' };
+    case 'done':        return { className: 'job-status done',        label: '已完成' };
+    case 'failed':      return { className: 'job-status failed',      label: '失败' };
+    case 'cancelled':   return { className: 'job-status cancelled',   label: '已取消' };
+    case 'rolled_back': return { className: 'job-status rolled-back', label: '已回滚' };
   }
 }
 
@@ -23,6 +23,8 @@ export function jobDuration(startedAt: string, finishedAt: string | null): strin
   const end = finishedAt ? new Date(finishedAt).getTime() : Date.now();
   if (Number.isNaN(end)) return '—';
   const secs = (end - start) / 1000;
+  // 时钟偏差或异常记录会出现结束早于开始的情况，避免显示负值。
+  if (secs < 0) return '—';
   if (secs < 60) return `${secs.toFixed(1)}s`;
   const m = Math.floor(secs / 60);
   const s = Math.floor(secs % 60);

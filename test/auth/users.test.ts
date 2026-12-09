@@ -6,7 +6,7 @@ import {
   countUsers, registerUser, signInUser, MIN_PASSWORD_LENGTH,
 } from '../../src/lib/auth/users';
 import {
-  BadCredentialsError, RegistrationClosedError, PasswordTooShortError, InvalidEmailError,
+  BadCredentialsError, PasswordTooShortError, InvalidEmailError, EmailTakenError,
 } from '../../src/lib/auth/errors';
 
 describe('users (in-memory MySQL)', () => {
@@ -19,20 +19,30 @@ describe('users (in-memory MySQL)', () => {
     expect(await countUsers(pool)).toBe(0);
   });
 
-  it('registerUser creates first user', async () => {
+  it('registerUser creates first user as admin', async () => {
     const pool = getTestPool();
     const u = await registerUser(pool, 'admin@example.com', 'hunter2-correct');
     expect(u.id).toBeGreaterThan(0);
     expect(u.email).toBe('admin@example.com');
+    expect(u.role).toBe('admin');
     expect(await countUsers(pool)).toBe(1);
   });
 
-  it('registerUser rejects second registration', async () => {
+  it('registerUser allows second user as member', async () => {
+    const pool = getTestPool();
+    await registerUser(pool, 'admin@example.com', 'hunter2-correct');
+    const member = await registerUser(pool, 'other@example.com', 'another-pass');
+    expect(member.email).toBe('other@example.com');
+    expect(member.role).toBe('member');
+    expect(await countUsers(pool)).toBe(2);
+  });
+
+  it('registerUser rejects duplicate email', async () => {
     const pool = getTestPool();
     await registerUser(pool, 'admin@example.com', 'hunter2-correct');
     await expect(
-      registerUser(pool, 'other@example.com', 'another-pass'),
-    ).rejects.toThrow(RegistrationClosedError);
+      registerUser(pool, 'admin@example.com', 'another-pass'),
+    ).rejects.toThrow(EmailTakenError);
   });
 
   it('registerUser rejects password shorter than 8 chars', async () => {
@@ -55,6 +65,14 @@ describe('users (in-memory MySQL)', () => {
     const u = await signInUser(pool, 'admin@example.com', 'hunter2-correct');
     expect(u.email).toBe('admin@example.com');
     expect(u.last_login_at).not.toBeNull();
+  });
+
+  it('signInUser returns user with correct role', async () => {
+    const pool = getTestPool();
+    await registerUser(pool, 'admin@example.com', 'hunter2-correct');
+    await registerUser(pool, 'member@example.com', 'hunter2-correct');
+    expect((await signInUser(pool, 'admin@example.com', 'hunter2-correct')).role).toBe('admin');
+    expect((await signInUser(pool, 'member@example.com', 'hunter2-correct')).role).toBe('member');
   });
 
   it('signInUser throws BadCredentialsError on wrong password', async () => {

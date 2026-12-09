@@ -1,31 +1,26 @@
 import type { ReactNode } from 'react';
-import { getSession } from '../../../src/lib/auth/session';
+import { redirect } from 'next/navigation';
+import { getActiveSession } from '../../../src/lib/auth/session';
+import { AdminSidebar } from '../AdminSidebar';
 
 export const metadata = {
   title: '后台管理 · 中国彩票历史数据',
+  description: '采集与数据运营控制台：任务、数据、用户、通知与备份。',
 };
 
 export default async function AdminLayout({ children }: { children: ReactNode }) {
-  const session = await getSession();
+  const session = await getActiveSession();
+  // proxy 已拦截；这里再做一次 defense in depth（含角色与强制下线校验）
+  if (!session) redirect('/admin/login');
+  if (session.role !== 'admin') redirect('/app?notice=admin_only');
+
   return (
-    <div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 16 }}>
-        <span className="admin-badge">后台管理</span>
-        <h2 style={{ margin: 0 }}>采集与数据</h2>
-        {session && (
-          <span className="muted" style={{ marginLeft: 'auto', fontSize: 13 }}>
-            {session.email}
-          </span>
-        )}
-        <form action="/admin/logout" method="post">
-          <button type="submit" className="btn" style={{ background: 'var(--muted)' }}>登出</button>
-        </form>
+    <div className="admin-shell">
+      <a className="skip-link" href="#main-content">跳到主内容</a>
+      <AdminSidebar email={session.email} role={session.role} />
+      <div className="admin-workspace">
+        <main id="main-content" className="admin-main">{children}</main>
       </div>
-      <nav style={{ display: 'flex', gap: 12, marginBottom: 16, fontSize: 14 }}>
-        <a href="/admin">采集控制</a>
-        <a href="/admin/settings">设置</a>
-      </nav>
-      {children}
     </div>
   );
 }

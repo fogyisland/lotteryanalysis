@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "collect": "tsx src/scripts/collect.ts",
+    "mcp": "tsx src/scripts/mcp-server.ts",
+    "seed": "tsx --env-file=.env.local scripts/seed.ts",
     "dev": "next dev -p 6660",
     "build": "next build",
     "start": "next start",
@@ -12,25 +14,30 @@
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
     "migrate:mysql": "tsx scripts/migrate-sqlite-to-mysql.ts",
+    "migrate:schema": "tsx --env-file=.env.local scripts/migrate-schema.ts",
     "train:lstm": "tsx scripts/train-lstm.ts"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@tensorflow/tfjs": "^4.22.0",
     "bcrypt": "^6.0.0",
     "better-sqlite3": "^11.7.0",
     "iron-session": "^8.0.4",
     "mysql2": "^3.23.3",
     "next": "^16.3.0",
+    "nodemailer": "^10.6.0",
     "pdfjs-dist": "^6.2.108",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
-    "recharts": "^3.10.1"
+    "recharts": "^3.10.1",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@tensorflow/tfjs-node": "^4.22.0",
     "@types/bcrypt": "^6.0.0",
     "@types/better-sqlite3": "^7.6.12",
     "@types/node": "^22.10.2",
+    "@types/nodemailer": "^8.0.2",
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.4",
     "tsx": "^4.19.2",

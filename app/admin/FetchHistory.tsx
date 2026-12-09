@@ -8,17 +8,17 @@ export function FetchHistory({ entries }: { entries: { fetched_at: string; issue
     return <p className="muted">尚无采集记录</p>;
   }
   return (
-    <div>
-      <h4 style={{ margin: '8px 0 4px', fontSize: 13 }}>最近 {entries.length} 次采集</h4>
-      <table className="draws" style={{ fontSize: 12 }}>
+    <div className="fetch-history">
+      <h4 className="detail-subtitle">最近 {entries.length} 次采集</h4>
+      <table className="draws draws-compact">
         <thead>
-          <tr><th>采集时间</th><th style={{ width: 100 }}>写入期数</th></tr>
+          <tr><th>采集时间</th><th className="num" style={{ width: 100 }}>写入期数</th></tr>
         </thead>
         <tbody>
           {entries.map((e) => (
             <tr key={e.fetched_at}>
               <td>{fmtTime(e.fetched_at)}</td>
-              <td>{e.issues.toLocaleString('en-US')}</td>
+              <td className="num">{e.issues.toLocaleString('en-US')}</td>
             </tr>
           ))}
         </tbody>

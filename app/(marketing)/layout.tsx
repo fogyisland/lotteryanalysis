@@ -6,7 +6,7 @@ export default function MarketingLayout({ children }: { children: ReactNode }) {
   return (
     <>
       <MarketingNav />
-      <main>{children}</main>
+      <main id="main-content">{children}</main>
       <MarketingFooter />
     </>
   );

@@ -1,31 +1,48 @@
 import Container from './Container';
 import styles from './ApiSnippet.module.css';
+import { SITE } from '../../../src/lib/marketing/meta';
 
 const SNIPPETS = [
   {
-    lang: 'curl',
-    code: `curl https://api.luoshu.dev/draws \\
-  -H "Authorization: Bearer $KEY"`,
+    lang: 'HTTP / curl',
+    code: `curl http://localhost:6660/api/mcp \\
+  -H "Authorization: Bearer $MCP_TOKEN" \\
+  -H "Content-Type: application/json" \\
+  -H "Accept: application/json, text/event-stream" \\
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'`,
   },
   {
-    lang: 'JavaScript',
-    code: `import { Luoshu } from '@luoshu/sdk';
-const client = new Luoshu({ apiKey: process.env.LUOSHU_KEY });
-const draws = await client.draws.list({ game: 'ssq' });`,
+    lang: 'Claude Desktop',
+    code: `{
+  "mcpServers": {
+    "lottery": {
+      "type": "http",
+      "url": "https://your-domain/api/mcp",
+      "headers": {
+        "Authorization": "Bearer <MCP_TOKEN>"
+      }
+    }
+  }
+}`,
   },
   {
-    lang: 'Python',
-    code: `from luoshu import Luoshu
-client = Luoshu(api_key=os.environ["LUOSHU_KEY"])
-draws = client.draws.list(game="ssq")`,
+    lang: 'MCP 工具',
+    code: `可用工具：
+• lottery_list_games
+• lottery_get_latest_draws
+• lottery_analyze_frequency
+• lottery_predict
+• lottery_trigger_collection
+
+完整接入说明见 docs/mcp.md`,
   },
 ];
 
 export default function ApiSnippet() {
   return (
-    <section className={styles.section}>
+    <section className={styles.section} id="api">
       <Container>
-        <h2 className={styles.heading}>5 行代码接入</h2>
+        <h2 className={styles.heading}>连接你的 AI 客户端</h2>
         <div className={styles.tabs}>
           {SNIPPETS.map((s, i) => (
             <details key={s.lang} open={i === 0} className={styles.tab}>
@@ -35,7 +52,7 @@ export default function ApiSnippet() {
           ))}
         </div>
         <p className={styles.more}>
-          <a href="/docs/quickstart">查看完整文档 →</a>
+          <a href={`${SITE.github}/blob/main/docs/mcp.md`} target="_blank" rel="noopener noreferrer">查看接入说明 →</a>
         </p>
       </Container>
     </section>

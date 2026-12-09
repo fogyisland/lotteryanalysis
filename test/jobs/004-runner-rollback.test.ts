@@ -60,7 +60,10 @@ describe('spawnCollect (mock child_process.spawn)', () => {
     const result = await spawnCollect({ gameCode: 'ssq', scope: 'single', triggerUserId: 1 });
     expect(cp.spawn).toHaveBeenCalledOnce();
     const [cmd, args, opts] = vi.mocked(cp.spawn).mock.calls[0]!;
-    expect(cmd).toBe('npx');
+    // Windows 上 npx 是 .cmd 包装脚本，必须走 shell 启动。
+    const isWindows = process.platform === 'win32';
+    expect(cmd).toBe(isWindows ? 'npx.cmd' : 'npx');
+    expect((opts as cp.SpawnOptions).shell).toBe(isWindows);
     expect(args).toEqual(expect.arrayContaining([
       'tsx', expect.stringContaining('collect.ts'),
       '--game=ssq', expect.stringMatching(/^--batch-id=/),

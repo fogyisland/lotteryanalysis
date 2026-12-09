@@ -26,5 +26,10 @@ export default defineConfig({
     // The slow wall-clock cost (~10s × file count) is acceptable for a test
     // suite that's expected to scale linearly as more tables/tests are added.
     fileParallelism: false,
+    // 本地 MySQL 每个语句约 150–250ms，部分用例的 beforeEach 需要截断 + 批量
+    // 插入 30 期，默认 5s/10s 在串行全量运行时会偶发超时。放宽到与真实耗时
+    // 匹配的上限，避免把慢 I/O 误判为失败。
+    testTimeout: 20_000,
+    hookTimeout: 30_000,
   },
 });

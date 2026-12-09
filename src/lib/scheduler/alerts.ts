@@ -1,25 +1,40 @@
 import type { Db } from '../db/client';
 import { getAlertsConfig } from '../settings';
+import { dispatchWecom, dispatchEmail } from '../notify/dispatch';
+import type { AlertEvent, AlertPayload, NotifyEvent } from '../notify/types';
 
-export type AlertEvent = 'job_failed' | 'watchdog' | 'schedule_failed' | 'zero_new_draws' | 'test';
+// 类型已迁移到 src/lib/notify/types.ts；这里再导出保持旧 import 路径兼容。
+export type { AlertEvent, AlertPayload };
+export type { NotifyEvent };
 
-export interface AlertPayload {
-  source: 'lottery';
-  event: AlertEvent;
-  ts: string;
-  data: Record<string, unknown>;
-}
-
+/**
+ * 报警出口：同时走两个通道——
+ * 1. 旧的通用 webhook（原样 POST AlertPayload JSON，兼容既有消费方）；
+ * 2. 企业微信群机器人（按 notify 配置的频道订阅扇出，中文可读消息）。
+ *
+ * 两个通道都启用与否互不影响；任何失败都不抛（只 console.error）。
+ */
 export async function fireWebhook(db: Db, payload: AlertPayload): Promise<void> {
   const cfg = await getAlertsConfig(db);
-  if (!cfg.enabled || !cfg.webhookUrl) return;
+  if (cfg.enabled && cfg.webhookUrl) {
+    try {
+      await fetch(cfg.webhookUrl, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(5_000),
+      });
+    } catch (e) {
+      console.error('[alert] webhook failed:', cfg.webhookUrl, e);
+    }
+  }
   try {
-    await fetch(cfg.webhookUrl, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(5_000),
-    });
+    await dispatchWecom(db, payload);
   } catch (e) {
-    console.error('[alert] webhook failed:', cfg.webhookUrl, e);
+    console.error('[alert] wecom dispatch failed:', e);
+  }
+  try {
+    await dispatchEmail(db, payload);
+  } catch (e) {
+    console.error('[alert] email dispatch failed:', e);
   }
 }

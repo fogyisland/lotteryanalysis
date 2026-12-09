@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { pool } from '../db/client';
+import { pool, type Db } from '../db/client';
 import { firstRow } from '../db/util';
 
 export type JobStatus =
@@ -19,7 +19,7 @@ export interface Job {
   logPath: string;
   exitCode: number | null;
   error: string | null;
-  options: { replay?: boolean };
+  options: { replay?: boolean; trigger?: string };
 }
 
 export interface JobInsert {
@@ -34,7 +34,7 @@ export interface JobInsert {
   logPath: string;
   exitCode: number | null;
   error: string | null;
-  options: { replay?: boolean };
+  options: { replay?: boolean; trigger?: string };
 }
 
 export interface JobStatusUpdate {
@@ -85,7 +85,7 @@ function rowToJob(r: JobRow): Job {
     logPath: r.log_path,
     exitCode: r.exit_code,
     error: r.error,
-    options: options as { replay?: boolean },
+    options: options as { replay?: boolean; trigger?: string },
   };
 }
 
@@ -170,6 +170,125 @@ export async function listRunningJobs(): Promise<Job[]> {
     [],
   );
   return (rows as JobRow[]).map(rowToJob);
+}
+
+export interface JobStatusCount {
+  status: JobStatus;
+  count: number;
+}
+
+/** 后台任务中心的统计条：按状态分组计数。 */
+export async function countJobsByStatus(): Promise<JobStatusCount[]> {
+  const [rows] = await pool.query(
+    `SELECT status, count(*) AS count FROM jobs GROUP BY status`,
+    [],
+  );
+  return (rows as Array<{ status: string; count: number }>).map((row) => ({
+    status: row.status as JobStatus,
+    count: Number(row.count),
+  }));
+}
+
+export interface JobListQuery {
+  gameCode?: string;
+  /** 状态筛选；空数组/undefined 表示全部 */
+  statuses?: JobStatus[];
+  /** YYYY-MM-DD（含） */
+  from?: string;
+  /** YYYY-MM-DD（含） */
+  to?: string;
+  limit?: number;
+  offset?: number;
+}
+
+function addDays(ymd: string, days: number): string {
+  const date = new Date(`${ymd}T00:00:00`);
+  if (Number.isNaN(date.getTime())) return ymd;
+  date.setDate(date.getDate() + days);
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+/**
+ * 任务列表查询（服务端筛选 + 分页）。`includeStatus` 控制是否应用状态条件，
+ * 便于任务中心同时展示「当前筛选下的总数」与「各状态计数」。
+ */
+function buildJobWhere(
+  query: JobListQuery,
+  includeStatus: boolean,
+): { sql: string; args: Array<string | number> } {
+  const where: string[] = [];
+  const args: Array<string | number> = [];
+  if (query.gameCode) {
+    where.push('game_code = ?');
+    args.push(query.gameCode);
+  }
+  if (includeStatus && query.statuses && query.statuses.length > 0) {
+    where.push(`status IN (${query.statuses.map(() => '?').join(', ')})`);
+    args.push(...query.statuses);
+  }
+  if (query.from) {
+    where.push('started_at >= ?');
+    args.push(`${query.from} 00:00:00`);
+  }
+  if (query.to) {
+    where.push('started_at < ?');
+    args.push(`${addDays(query.to, 1)} 00:00:00`);
+  }
+  return { sql: where.length > 0 ? `WHERE ${where.join(' AND ')}` : '', args };
+}
+
+export async function queryJobs(
+  db: Db,
+  query: JobListQuery = {},
+): Promise<{ jobs: Job[]; total: number }> {
+  const where = buildJobWhere(query, true);
+  const limit = Math.max(1, Math.min(query.limit ?? 50, 200));
+  const offset = Math.max(0, query.offset ?? 0);
+
+  const [countRows] = await db.query(
+    `SELECT count(*) AS n FROM jobs ${where.sql}`,
+    where.args,
+  );
+  const total = Number((countRows as Array<{ n: number | string }>)[0]?.n ?? 0);
+
+  const [rows] = await db.query(
+    `SELECT * FROM jobs ${where.sql} ORDER BY started_at DESC, id DESC LIMIT ? OFFSET ?`,
+    [...where.args, limit, offset],
+  );
+  return { jobs: (rows as JobRow[]).map(rowToJob), total };
+}
+
+export async function queryJobStatusCounts(
+  db: Db,
+  query: JobListQuery = {},
+): Promise<JobStatusCount[]> {
+  const where = buildJobWhere(query, false);
+  const [rows] = await db.query(
+    `SELECT status, count(*) AS count FROM jobs ${where.sql} GROUP BY status`,
+    where.args,
+  );
+  return (rows as Array<{ status: string; count: number | string }>).map((row) => ({
+    status: row.status as JobStatus,
+    count: Number(row.count),
+  }));
+}
+
+/**
+ * 清理历史任务行。只清理「已结束且结束时间早于 N 天前」的记录，
+ * 运行中/待运行的任务永远保留，避免误删正在写入的日志归属。
+ */
+export async function deleteFinishedJobs(olderThanDays = 7): Promise<number> {
+  const [result] = await pool.query(
+    `DELETE FROM jobs
+      WHERE status IN ('done', 'failed', 'cancelled', 'rolled_back')
+        AND finished_at IS NOT NULL
+        AND finished_at < DATE_SUB(NOW(), INTERVAL ? DAY)`,
+    [olderThanDays],
+  );
+  return (result as { affectedRows?: number }).affectedRows ?? 0;
 }
 
 export { randomUUID };

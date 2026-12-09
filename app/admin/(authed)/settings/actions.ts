@@ -2,16 +2,31 @@
 
 import { revalidatePath } from 'next/cache';
 import { getSession } from '../../../../src/lib/auth/session';
+import { requireAdminAction } from '../../../../src/lib/auth/admin-action';
 import { pool } from '../../../../src/lib/db/client';
 import {
-  getAlertsConfig, getScheduleTime, getPollIntervals,
-  writeSetting,
+  getAlertsConfig, getNotifyConfig, getSmtpConfig,
+  getRetentionConfig, writeSetting,
 } from '../../../../src/lib/settings';
 import { runScheduledCollect } from '../../../../src/lib/scheduler/run-scheduled';
 import { fireWebhook } from '../../../../src/lib/scheduler/alerts';
+import { sendWecom } from '../../../../src/lib/notify/wecom';
+import { sendEmail } from '../../../../src/lib/notify/email';
 import { JobRunningError } from '../../../../src/lib/jobs/runner';
+import { deleteFinishedJobs } from '../../../../src/lib/jobs/db';
+import { deleteOldLogFiles } from '../../../../src/lib/jobs/log-files';
+import { deleteOldLoginAttempts } from '../../../../src/lib/auth/login-attempts';
+import { createBackupArchive } from '../../../../src/lib/backup/scheduled';
+import { writeAudit } from '../../../../src/lib/audit';
+import { NOTIFY_EVENTS } from '../../../../src/lib/notify/types';
+import type { WecomChannel, NotifyEvent } from '../../../../src/lib/notify/types';
+import type {
+  BackupScheduleConfig, CollectConfig, RetentionConfig, SmtpConfig,
+} from '../../../../src/lib/settings';
 import type {
   SaveResult, RunNowResult, TestAlertResult,
+  WecomSaveResult, WecomTestResult, SmtpSaveResult, SmtpTestResult,
+  RangeSaveResult, RetentionSaveResult, BackupSaveResult, CleanupResult, BackupNowResult,
 } from './action-types';
 
 export async function saveSettingsAction(formData: FormData): Promise<SaveResult> {
@@ -75,7 +90,9 @@ export async function sendTestAlertAction(): Promise<TestAlertResult> {
 
   try {
     const cfg = await getAlertsConfig(pool);
-    if (!cfg.webhookUrl) return { ok: false, error: 'no_webhook_url' };
+    const notify = await getNotifyConfig(pool);
+    const hasWecomTest = notify.channels.some((c) => c.enabled && c.events.includes('test'));
+    if (!cfg.webhookUrl && !hasWecomTest) return { ok: false, error: 'no_webhook_url' };
     await fireWebhook(pool, {
       source: 'lottery',
       event: 'test',
@@ -86,5 +103,310 @@ export async function sendTestAlertAction(): Promise<TestAlertResult> {
   } catch (e) {
     console.error('[settings] testAlert failed:', e);
     return { ok: false, error: 'unknown' };
+  }
+}
+
+const MAX_WECOM_CHANNELS = 10;
+
+export async function saveWecomChannelsAction(raw: string): Promise<WecomSaveResult> {
+  const session = await getSession();
+  if (!session) return { ok: false, error: 'no_session' };
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return { ok: false, error: 'invalid_payload' };
+  }
+  if (!Array.isArray(parsed)) return { ok: false, error: 'invalid_payload' };
+  if (parsed.length > MAX_WECOM_CHANNELS) return { ok: false, error: 'too_many_channels' };
+
+  const channels: WecomChannel[] = [];
+  const seenIds = new Set<string>();
+  for (const item of parsed) {
+    const c = item as Partial<WecomChannel>;
+    if (typeof c.id !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(c.id) || seenIds.has(c.id)) {
+      return { ok: false, error: 'invalid_channel' };
+    }
+    seenIds.add(c.id);
+    if (typeof c.name !== 'string' || c.name.trim().length === 0 || c.name.length > 64) {
+      return { ok: false, error: 'invalid_channel' };
+    }
+    if (typeof c.webhookUrl !== 'string' || !/^https?:\/\//.test(c.webhookUrl)) {
+      return { ok: false, error: 'invalid_channel' };
+    }
+    if (typeof c.enabled !== 'boolean') return { ok: false, error: 'invalid_channel' };
+    if (!Array.isArray(c.events)
+      || c.events.some((e) => !NOTIFY_EVENTS.includes(e as NotifyEvent))) {
+      return { ok: false, error: 'invalid_channel' };
+    }
+    channels.push({
+      id: c.id,
+      name: c.name.trim(),
+      webhookUrl: c.webhookUrl,
+      enabled: c.enabled,
+      events: [...new Set(c.events as NotifyEvent[])],
+    });
+  }
+
+  try {
+    await writeSetting(pool, 'notify', { channels });
+    revalidatePath('/admin/settings');
+    return { ok: true };
+  } catch (e) {
+    console.error('[settings] saveWecomChannels failed:', e);
+    return { ok: false, error: 'unknown' };
+  }
+}
+
+export async function sendWecomChannelTestAction(channelId: string): Promise<WecomTestResult> {
+  const session = await getSession();
+  if (!session) return { ok: false, error: 'no_session' };
+
+  try {
+    const cfg = await getNotifyConfig(pool);
+    const channel = cfg.channels.find((c) => c.id === channelId);
+    if (!channel) return { ok: false, error: 'no_channel' };
+    const r = await sendWecom(
+      channel.webhookUrl,
+      '测试消息',
+      `来自管理后台的测试消息（频道：${channel.name}）\n发送人：${session.email}`,
+    );
+    return r.ok ? { ok: true } : { ok: false, error: 'send_failed' };
+  } catch (e) {
+    console.error('[settings] wecom channel test failed:', e);
+    return { ok: false, error: 'unknown' };
+  }
+}
+
+/** 保存邮件通道配置；密码留空表示沿用已保存的密码。 */
+export async function saveSmtpConfigAction(raw: string): Promise<SmtpSaveResult> {
+  const session = await getSession();
+  if (!session) return { ok: false, error: 'no_session' };
+
+  let parsed: Partial<SmtpConfig>;
+  try {
+    parsed = JSON.parse(raw) as Partial<SmtpConfig>;
+  } catch {
+    return { ok: false, error: 'invalid_payload' };
+  }
+  if (typeof parsed.enabled !== 'boolean'
+    || typeof parsed.host !== 'string'
+    || !Number.isInteger(parsed.port) || (parsed.port! < 1 || parsed.port! > 65535)
+    || typeof parsed.secure !== 'boolean'
+    || typeof parsed.user !== 'string'
+    || typeof parsed.pass !== 'string'
+    || typeof parsed.from !== 'string'
+    || !Array.isArray(parsed.to)
+    || !Array.isArray(parsed.events)
+    || parsed.events.some((e) => !NOTIFY_EVENTS.includes(e as NotifyEvent))) {
+    return { ok: false, error: 'invalid_channel' };
+  }
+
+  try {
+    const previous = await getSmtpConfig(pool);
+    const cfg: SmtpConfig = {
+      enabled: parsed.enabled,
+      host: parsed.host.trim(),
+      port: parsed.port!,
+      secure: parsed.secure,
+      user: parsed.user.trim(),
+      // 密码留空 → 保留旧密码（避免 UI 回显）
+      pass: parsed.pass.length > 0 ? parsed.pass : previous.pass,
+      from: parsed.from.trim(),
+      to: parsed.to.map((x) => String(x).trim()).filter(Boolean),
+      events: [...new Set(parsed.events as NotifyEvent[])],
+    };
+    await writeSetting(pool, 'smtp', cfg);
+    revalidatePath('/admin/settings');
+    return { ok: true };
+  } catch (e) {
+    console.error('[settings] saveSmtpConfig failed:', e);
+    return { ok: false, error: 'unknown' };
+  }
+}
+
+export async function sendSmtpTestAction(): Promise<SmtpTestResult> {
+  const session = await getSession();
+  if (!session) return { ok: false, error: 'no_session' };
+  try {
+    const cfg = await getSmtpConfig(pool);
+    if (!cfg.enabled || !cfg.host || cfg.to.length === 0) {
+      return { ok: false, error: 'not_configured' };
+    }
+    const r = await sendEmail(cfg, '测试邮件', `这是一封来自洛书数洛的测试邮件。\n操作人：${session.email}`);
+    return r.ok ? { ok: true } : { ok: false, error: 'send_failed' };
+  } catch (e) {
+    console.error('[settings] smtp test failed:', e);
+    return { ok: false, error: 'unknown' };
+  }
+}
+
+function isValidClock(value: string): boolean {
+  return /^\d{2}:\d{2}$/.test(value)
+    && Number(value.slice(0, 2)) <= 23
+    && Number(value.slice(3, 5)) <= 59;
+}
+
+/** 采集范围：每个彩种每次抓取的最近期数。写入后由任务执行器读取。 */
+export async function saveCollectRangeAction(input: CollectConfig): Promise<RangeSaveResult> {
+  const guard = await requireAdminAction();
+  if (!guard.ok) return { ok: false, error: guard.error };
+  if (!Number.isInteger(input.recentDraws) || input.recentDraws < 1 || input.recentDraws > 100) {
+    return { ok: false, error: 'invalid_range' };
+  }
+
+  try {
+    await writeSetting(pool, 'collect', { recentDraws: input.recentDraws });
+    await writeAudit(pool, {
+      actorId: guard.session.userId,
+      actorEmail: guard.session.email,
+      action: 'settings.save',
+      targetType: 'settings',
+      targetId: 'collect',
+      detail: `采集范围：最近 ${input.recentDraws} 期`,
+      ip: guard.ip,
+    });
+    revalidatePath('/admin/settings');
+    revalidatePath('/admin/system');
+    return { ok: true };
+  } catch (e) {
+    console.error('[settings] saveCollectRange failed:', e);
+    return { ok: false, error: 'unknown' };
+  }
+}
+
+/** 保留策略：登录记录 / 日志文件 / 任务记录分别保留多少天（0 表示不清理）。 */
+export async function saveRetentionAction(input: RetentionConfig): Promise<RetentionSaveResult> {
+  const guard = await requireAdminAction();
+  if (!guard.ok) return { ok: false, error: guard.error };
+
+  const fields: Array<keyof RetentionConfig> = ['loginAttemptDays', 'logDays', 'jobDays'];
+  for (const field of fields) {
+    const value = input[field];
+    if (!Number.isInteger(value) || value < 0 || value > 3650) {
+      return { ok: false, error: 'invalid_retention' };
+    }
+  }
+
+  try {
+    await writeSetting(pool, 'retention', {
+      loginAttemptDays: input.loginAttemptDays,
+      logDays: input.logDays,
+      jobDays: input.jobDays,
+    });
+    await writeAudit(pool, {
+      actorId: guard.session.userId,
+      actorEmail: guard.session.email,
+      action: 'settings.save',
+      targetType: 'settings',
+      targetId: 'retention',
+      detail: `登录记录 ${input.loginAttemptDays} 天 / 日志 ${input.logDays} 天 / 任务 ${input.jobDays} 天`,
+      ip: guard.ip,
+    });
+    revalidatePath('/admin/settings');
+    return { ok: true };
+  } catch (e) {
+    console.error('[settings] saveRetention failed:', e);
+    return { ok: false, error: 'unknown' };
+  }
+}
+
+/** 定时备份：每日 fireAt 生成一份 ZIP，仅保留最近 keep 份。 */
+export async function saveBackupScheduleAction(input: BackupScheduleConfig): Promise<BackupSaveResult> {
+  const guard = await requireAdminAction();
+  if (!guard.ok) return { ok: false, error: guard.error };
+  if (typeof input.enabled !== 'boolean'
+    || !isValidClock(input.fireAt)
+    || !Number.isInteger(input.keep) || input.keep < 1 || input.keep > 60) {
+    return { ok: false, error: 'invalid_schedule' };
+  }
+
+  try {
+    await writeSetting(pool, 'backup', {
+      enabled: input.enabled,
+      fireAt: input.fireAt,
+      keep: input.keep,
+    });
+    await writeAudit(pool, {
+      actorId: guard.session.userId,
+      actorEmail: guard.session.email,
+      action: 'settings.save',
+      targetType: 'settings',
+      targetId: 'backup',
+      detail: `${input.enabled ? `每日 ${input.fireAt}` : '未启用'} · 保留 ${input.keep} 份`,
+      ip: guard.ip,
+    });
+    revalidatePath('/admin/settings');
+    revalidatePath('/admin/backup');
+    return { ok: true };
+  } catch (e) {
+    console.error('[settings] saveBackupSchedule failed:', e);
+    return { ok: false, error: 'unknown' };
+  }
+}
+
+/**
+ * 立即按保留策略清理：登录记录、日志文件、已结束任务。
+ * 保留天数取当前设置；返回各表删除数量，便于在界面上反馈。
+ */
+export async function cleanupNowAction(): Promise<CleanupResult> {
+  const guard = await requireAdminAction();
+  if (!guard.ok) return { ok: false, error: guard.error };
+
+  try {
+    const cfg = await getRetentionConfig(pool);
+    const loginAttempts = cfg.loginAttemptDays > 0
+      ? await deleteOldLoginAttempts(pool, cfg.loginAttemptDays)
+      : 0;
+    const logs = cfg.logDays > 0 ? deleteOldLogFiles(cfg.logDays) : { deleted: 0, freedBytes: 0 };
+    const jobs = cfg.jobDays > 0 ? await deleteFinishedJobs(cfg.jobDays) : 0;
+
+    await writeAudit(pool, {
+      actorId: guard.session.userId,
+      actorEmail: guard.session.email,
+      action: 'logs.cleanup',
+      targetType: 'maintenance',
+      targetId: 'retention',
+      detail: `登录记录 ${loginAttempts} 条 / 日志 ${logs.deleted} 个 / 任务 ${jobs} 条`,
+      ip: guard.ip,
+    });
+    revalidatePath('/admin/settings');
+    revalidatePath('/admin/jobs');
+    return {
+      ok: true,
+      loginAttempts,
+      logFiles: logs.deleted,
+      jobs,
+      freedBytes: logs.freedBytes,
+    };
+  } catch (e) {
+    console.error('[settings] cleanupNow failed:', e);
+    return { ok: false, error: 'unknown' };
+  }
+}
+
+/** 立即生成一份服务端备份归档（与定时备份同一套文件格式）。 */
+export async function backupNowAction(): Promise<BackupNowResult> {
+  const guard = await requireAdminAction();
+  if (!guard.ok) return { ok: false, error: guard.error };
+
+  try {
+    const result = await createBackupArchive(pool);
+    await writeAudit(pool, {
+      actorId: guard.session.userId,
+      actorEmail: guard.session.email,
+      action: 'backup.export',
+      targetType: 'backup',
+      targetId: result.name,
+      detail: `${(result.bytes / 1024).toFixed(1)} KB`,
+      ip: guard.ip,
+    });
+    revalidatePath('/admin/backup');
+    revalidatePath('/admin/settings');
+    return { ok: true, name: result.name, bytes: result.bytes };
+  } catch (e) {
+    console.error('[settings] backupNow failed:', e);
+    return { ok: false, error: 'backup_failed' };
   }
 }

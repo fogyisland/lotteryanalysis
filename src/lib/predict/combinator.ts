@@ -39,7 +39,19 @@ export function generateTopCombinations(
       }
     }
     next.sort((a, b) => b.partialScore - a.partialScore);
-    beam = next.slice(0, beamWidth);
+    // 同一组号码的不同排列会得到相同的组合分数，若直接截断 beam，
+    // 有限的宽度会被排列重复占满，导致最终 topN 全是同一注组合。
+    // 这里按「号码集合」去重，让 beam 宽度用于真正不同的组合。
+    const seen = new Set<string>();
+    const uniqueBySet: BeamState[] = [];
+    for (const state of next) {
+      const key = [...state.combo].sort((a, b) => a - b).join(',');
+      if (seen.has(key)) continue;
+      seen.add(key);
+      uniqueBySet.push(state);
+      if (uniqueBySet.length >= beamWidth) break;
+    }
+    beam = uniqueBySet;
   }
 
   // Build TopCombinations with rule penalties

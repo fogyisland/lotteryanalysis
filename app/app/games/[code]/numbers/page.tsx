@@ -1,0 +1,119 @@
+import { notFound } from 'next/navigation';
+import Link from 'next/link';
+import { getGameMeta } from '@/app/lib/games';
+import { mainNumberFrequency, recentDraws } from '@/app/lib/db';
+import { getAnalysisData } from '@/app/lib/analysis';
+import NumberChart from '@/app/game/[code]/NumberChart';
+import Numbers from '@/app/game/[code]/Numbers';
+import AnalysisTabs from '@/app/components/AnalysisTabs';
+
+export default async function NumbersPage({ params }: { params: Promise<{ code: string }> }) {
+  const { code } = await params;
+  const meta = getGameMeta(code);
+  if (!meta) notFound();
+
+  const freq = await mainNumberFrequency(code, meta.mainMax);
+  const analysis = await getAnalysisData(code, meta.mainMax);
+  const draws = await recentDraws(code, 50);
+
+  const totalOccurrences = freq.reduce((s, r) => s + r.count, 0); // 每个号码被开出的次数之和
+  const totalDraws = totalOccurrences / meta.mainCount; // 折算为开奖期数
+  const avgPerNumber = totalOccurrences > 0 ? totalOccurrences / meta.mainMax : 0; // 单号平均出现次数
+  const topNumber = freq.reduce<(typeof freq)[number] | undefined>(
+    (best, row) => (!best || row.count > best.count ? row : best),
+    undefined,
+  );
+
+  return (
+    <>
+      <nav aria-label="面包屑" className="breadcrumb">
+        <Link href="/app">个人空间</Link><span aria-hidden="true">/</span>
+        <Link href="/app/games">数据中心</Link><span aria-hidden="true">/</span>
+        <Link href={`/app/games/${code}`}>{meta.name}</Link><span aria-hidden="true">/</span><span>号码分析</span>
+      </nav>
+      <header className="page-intro">
+        <div>
+          <span className="eyebrow">历史统计 / {meta.code.toUpperCase()}</span>
+          <h1 className="page-title">号码冷热分析</h1>
+          <p className="page-lede">
+            主号码范围 1–{meta.mainMax}。当前统计覆盖 {Math.round(totalDraws).toLocaleString('zh-CN')} 期，
+            每个号码历史平均出现 {avgPerNumber.toFixed(0)} 次。频次不代表下一期概率。
+          </p>
+        </div>
+      </header>
+      {totalDraws > 0 && (
+        <div className="summary-row" aria-label="频次摘要">
+          <div className="summary-chip">
+            <span className="chip-label">统计期数</span>
+            <span className="chip-value">{Math.round(totalDraws).toLocaleString('zh-CN')}</span>
+          </div>
+          <div className="summary-chip">
+            <span className="chip-label">平均每号出现</span>
+            <span className="chip-value">{avgPerNumber.toFixed(1)} 次</span>
+          </div>
+          <div className="summary-chip">
+            <span className="chip-label">出现最多</span>
+            <span className="chip-value">{topNumber ? `${topNumber.number} · ${topNumber.count} 次` : '—'}</span>
+          </div>
+        </div>
+      )}
+      {freq.every((r) => r.count === 0) ? (
+        <div className="empty">
+          <strong className="empty-title">暂无号码频次</strong>
+          <span className="empty-text">采集开奖数据后，这里会显示每个主号码的历史出现次数。</span>
+        </div>
+      ) : (
+        <div className="chart-frame">
+          <div className="chart-head">
+            <div>
+              <h3 className="chart-title">历史主号码出现次数</h3>
+              <p className="chart-sub">统计区间覆盖全部已收录开奖，柱高为该号码作为主号开出的总次数。</p>
+            </div>
+            <span className="chart-legend-item">共 {meta.mainMax} 个号码</span>
+          </div>
+          <NumberChart data={freq} />
+        </div>
+      )}
+
+      <div className="section-heading">
+        <div><h2>多维分析</h2><p>最近 {analysis.totalDraws} 期 · 频次、遗漏、结构、区间、趋势与尾数</p></div>
+      </div>
+      {analysis.totalDraws === 0 ? (
+        <div className="empty">暂无开奖数据，无法生成分析</div>
+      ) : (
+        <AnalysisTabs data={analysis} />
+      )}
+
+      <div className="section-heading">
+        <div><h2>近 50 期号码</h2><p>朱红表示主号码，玉青表示特别号码。</p></div>
+        {draws.length > 0 && <span className="section-hint">共 {draws.length} 期</span>}
+      </div>
+      {draws.length === 0 ? (
+        <div className="empty">
+          <strong className="empty-title">暂无开奖记录</strong>
+          <span className="empty-text">在后台执行一次采集，数据写入后会自动出现在这里。</span>
+        </div>
+      ) : (
+        <div className="table-wrap">
+          <table className="draws draws-detail">
+            <caption className="sr-only">{meta.name}最近 50 期开奖号码</caption>
+            <thead><tr><th>期号</th><th>开奖日期</th><th>开奖号码</th></tr></thead>
+            <tbody>
+              {draws.map((d, index) => {
+                const main: string[] = JSON.parse(d.numbers_main);
+                const special: string[] = JSON.parse(d.numbers_special);
+                return (
+                  <tr key={d.issue} className={index === 0 ? 'is-latest' : undefined}>
+                    <td><span className="issue-cell">{d.issue}</span>{index === 0 && <span className="latest-pill">最新</span>}</td>
+                    <td><span className="draw-date">{d.draw_date}</span></td>
+                    <td><Numbers main={main} special={special} hasSpecial={meta.hasSpecial} /></td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </>
+  );
+}

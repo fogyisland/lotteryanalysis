@@ -1,6 +1,8 @@
 import { spawn, type ChildProcess, type SpawnOptions as NodeSpawnOptions } from 'node:child_process';
 import { join, dirname } from 'node:path';
 import { mkdirSync } from 'node:fs';
+import { pool } from '../db/client';
+import { getCollectConfig } from '../settings';
 import { findRunningJobForGame, insertJob, updateJobStatus, randomUUID } from './db';
 
 export interface SpawnOptions {
@@ -8,6 +10,8 @@ export interface SpawnOptions {
   scope: 'single' | 'all';
   triggerUserId: number | null;
   replay?: boolean;
+  /** 触发来源标记，写入 jobs.options。'manual' 表示手动/API 触发（区别于每日调度）。 */
+  trigger?: string;
 }
 
 export interface SpawnResult {
@@ -45,10 +49,18 @@ export async function spawnCollect(opts: SpawnOptions): Promise<SpawnResult> {
     logPath,
     exitCode: null,
     error: null,
-    options: { replay: opts.replay ?? false },
+    options: { replay: opts.replay ?? false, trigger: opts.trigger },
   });
 
   mkdirSync(dirname(logPath), { recursive: true });
+
+  // 采集范围由后台设置决定（默认最近 3 期）；replay 时由 collect.ts 自己决定范围。
+  let recentDraws = 3;
+  try {
+    recentDraws = (await getCollectConfig(pool)).recentDraws;
+  } catch (error) {
+    console.error('[runner] 读取采集范围失败，回退到 3 期：', error);
+  }
 
   const args = [
     'tsx', COLLECT_TS,
@@ -56,6 +68,7 @@ export async function spawnCollect(opts: SpawnOptions): Promise<SpawnResult> {
     `--batch-id=${batchId}`,
     `--log-file=${logPath}`,
     `--job-id=${jobUuid}`,
+    `--recent=${recentDraws}`,
   ];
   if (opts.replay) args.push('--replay');
 
@@ -64,8 +77,17 @@ export async function spawnCollect(opts: SpawnOptions): Promise<SpawnResult> {
     stdio: ['ignore', 'pipe', 'pipe'],
     cwd: process.cwd(),
     env: process.env,
+    // Windows 下 detached + shell 会尝试开控制台窗口；隐藏它，日志只走文件。
+    windowsHide: true,
   };
-  const child: ChildProcess = spawn('npx', args, spawnOpts);
+  // Windows 上 npx 是 .cmd 包装脚本，不能直接 spawn（ENOENT/EINVAL），
+  // 必须经由 shell 启动；Linux/macOS 保持直接 spawn，避免多一层 shell。
+  const isWindows = process.platform === 'win32';
+  const child: ChildProcess = spawn(
+    isWindows ? 'npx.cmd' : 'npx',
+    args,
+    { ...spawnOpts, shell: isWindows },
+  );
 
   await updateJobStatus(jobUuid, { status: 'running', pid: child.pid ?? null });
   child.unref();

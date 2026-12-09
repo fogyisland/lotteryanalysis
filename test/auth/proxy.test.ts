@@ -33,7 +33,7 @@ describe('checkAdminAuth', () => {
   });
 
   it('passes /admin through when session has userId', async () => {
-    mockGetIronSession.mockResolvedValue({ userId: 42, email: 'a@b.c', createdAt: 1 });
+    mockGetIronSession.mockResolvedValue({ userId: 42, email: 'a@b.c', role: 'admin', createdAt: 1 });
     const r = await checkAdminAuth(makeReq('/admin'));
     expect(r).toBeUndefined();
   });

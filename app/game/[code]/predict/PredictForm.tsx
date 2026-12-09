@@ -43,59 +43,71 @@ export default function PredictForm({
   return (
     <form onSubmit={handleSubmit} className="predict-form">
       <label>
-        Mode:
+        权重策略
         <select value={mode} onChange={(e) => setMode(e.target.value as 'manual' | 'adaptive')}>
-          <option value="manual">Manual</option>
-          <option value="adaptive">Adaptive (Brier Score 回测)</option>
+          <option value="manual">手动调整</option>
+          <option value="adaptive">自适应回测</option>
         </select>
+        <span className="field-hint">选择不同算法权重的计算方式。</span>
       </label>
 
       {mode === 'manual' && (
-        <>
+        <fieldset className="predict-fieldset">
+          <legend>模型权重</legend>
           <label>
-            Bayes weight: {bayes.toFixed(2)}
+            贝叶斯 <output>{bayes.toFixed(2)}</output>
             <input type="range" min="0" max="1" step={DEFAULT_AMPLITUDE} value={bayes} onChange={(e) => setBayes(Number(e.target.value))} />
           </label>
           <label>
-            Markov weight: {markov.toFixed(2)}
+            马尔可夫 <output>{markov.toFixed(2)}</output>
             <input type="range" min="0" max="1" step={DEFAULT_AMPLITUDE} value={markov} onChange={(e) => setMarkov(Number(e.target.value))} />
           </label>
-          <label>
-            DL weight: {dl.toFixed(2)}
+          <label className="wide-field">
+            深度学习 <output>{dl.toFixed(2)}</output>
             <input type="range" min="0" max="1" step={DEFAULT_AMPLITUDE} value={dl} onChange={(e) => setDl(Number(e.target.value))} />
           </label>
-          <div className="muted">Sum: {sum.toFixed(2)} {sumOk ? '✓' : '✗ (must be 1.00)'}</div>
-        </>
+          <p className={sumOk ? 'weight-status' : 'weight-status invalid'} role="status">
+            权重合计 {sum.toFixed(2)} {sumOk ? '· 可生成' : '· 请调整至 1.00'}
+          </p>
+        </fieldset>
       )}
 
       {mode === 'adaptive' && (
-        <>
+        <fieldset className="predict-fieldset">
+          <legend>回测设置</legend>
           <label>
-            γ sensitivity: {gamma.toFixed(1)}
+            调整灵敏度 <output>{gamma.toFixed(1)}</output>
             <input type="range" min="0.1" max="10" step="0.1" value={gamma} onChange={(e) => setGamma(Number(e.target.value))} />
           </label>
           <label>
-            K lookback: {K}
+            回看期数 <output>{K}</output>
             <input type="range" min="50" max="500" step="50" value={K} onChange={(e) => setK(Number(e.target.value))} />
           </label>
-        </>
+        </fieldset>
       )}
 
-      <label>
-        Temperature (softmax T): {temperature.toFixed(2)}
-        <input type="range" min="0.1" max="3" step="0.1" value={temperature} onChange={(e) => setTemperature(Number(e.target.value))} />
-      </label>
-      <label>
-        λ uniform smoothing: {lambdaSmooth.toFixed(2)}
-        <input type="range" min="0" max="0.5" step="0.01" value={lambdaSmooth} onChange={(e) => setLambdaSmooth(Number(e.target.value))} />
-      </label>
-      <label>
-        Top N: {topN}
-        <input type="range" min="1" max="50" step="1" value={topN} onChange={(e) => setTopN(Number(e.target.value))} />
-      </label>
+      <details className="advanced-options">
+        <summary>高级参数</summary>
+        <label>
+          温度平滑 <output>{temperature.toFixed(2)}</output>
+          <input type="range" min="0.1" max="3" step="0.1" value={temperature} onChange={(e) => setTemperature(Number(e.target.value))} />
+        </label>
+        <label>
+          均匀平滑 <output>{lambdaSmooth.toFixed(2)}</output>
+          <input type="range" min="0" max="0.5" step="0.01" value={lambdaSmooth} onChange={(e) => setLambdaSmooth(Number(e.target.value))} />
+        </label>
+        <label>
+          推荐组合数 <output>{topN}</output>
+          <input type="range" min="1" max="50" step="1" value={topN} onChange={(e) => setTopN(Number(e.target.value))} />
+        </label>
+      </details>
 
-      <button type="submit" disabled={loading || !sumOk}>
-        {loading ? '计算中...' : 'Predict'}
+      <button type="submit" className="predict-submit" disabled={loading || !sumOk}>
+        {loading ? (
+          <>
+            <span className="spinner" aria-hidden="true" />正在计算…
+          </>
+        ) : '生成号码分析'}
       </button>
     </form>
   );

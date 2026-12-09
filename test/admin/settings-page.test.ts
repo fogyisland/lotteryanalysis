@@ -22,6 +22,12 @@ vi.mock('../../src/lib/settings', async () => {
     getScheduleTime: vi.fn(async () => ({ fireAt: '02:30' })),
     getAlertsConfig: vi.fn(async () => ({ enabled: false, webhookUrl: null })),
     getPollIntervals: vi.fn(async () => ({ logPollMs: 250, heartbeatMs: 15000 })),
+    getNotifyConfig: vi.fn(async () => ({ channels: [] })),
+    getSmtpConfig: vi.fn(async () => actual.DEFAULTS.smtp),
+    getCollectConfig: vi.fn(async () => ({ recentDraws: 3 })),
+    getRetentionConfig: vi.fn(async () => ({ loginAttemptDays: 30, logDays: 30, jobDays: 90 })),
+    getBackupConfig: vi.fn(async () => ({ enabled: false, fireAt: '03:30', keep: 7 })),
+    getLastBackupDate: vi.fn(async () => null),
   };
 });
 
@@ -44,6 +50,19 @@ vi.mock('../../app/admin/(authed)/settings/TestAlertButton', () => ({
   TestAlertButton: () => createElement('button', { type: 'button' }, '发送测试消息'),
 }));
 
+vi.mock('../../app/admin/(authed)/settings/WecomChannels', () => ({
+  WecomChannels: ({ defaults }: { defaults: Array<{ id: string }> }) =>
+    createElement('section', { 'data-testid': 'wecom-channels' }, `企业微信群通知(${defaults.length})`),
+}));
+
+// 采集范围/保留/备份面板是 async server page 里挂载的 client 组件，内部直接
+// import server actions。SSR 测试里替换成静态占位，避免触发 next/cache 等
+// 请求上下文依赖，同时保留“区块已渲染”的断言。
+vi.mock('../../app/admin/(authed)/settings/AutomationPanels', () => ({
+  AutomationPanels: () =>
+    createElement('section', { 'data-testid': 'automation-panels' }, '采集范围 数据保留与清理 定时备份'),
+}));
+
 function html(el: React.ReactElement | Promise<React.ReactElement>): string {
   // settings/page.tsx 是 async server component（Task 8 后），返回值是
   // Promise<JSX.Element>。renderToString 不能 await — 但 `el` 此时是 Promise，
@@ -54,7 +73,7 @@ function html(el: React.ReactElement | Promise<React.ReactElement>): string {
 describe('/admin/settings SSR', () => {
   beforeEach(async () => {
     await truncateAllTables(getTestPool());
-    vi.spyOn(session, 'getSession').mockResolvedValue({ userId: 1, email: 'a@b.c', createdAt: 1 });
+    vi.spyOn(session, 'getSession').mockResolvedValue({ userId: 1, email: 'a@b.c', role: 'admin' as const, createdAt: 1 });
   });
   afterEach(() => {
     vi.restoreAllMocks();
@@ -83,5 +102,19 @@ describe('/admin/settings SSR', () => {
     const { default: Page } = await import('../../app/admin/(authed)/settings/page');
     const out = html(await Page());
     expect(out).toMatch(/name="enabled"/);
+  });
+
+  it('含「企业微信群通知」区块', async () => {
+    const { default: Page } = await import('../../app/admin/(authed)/settings/page');
+    const out = html(await Page());
+    expect(out).toMatch(/企业微信群通知/);
+  });
+
+  it('含采集范围、保留策略与定时备份三个自动化面板', async () => {
+    const { default: Page } = await import('../../app/admin/(authed)/settings/page');
+    const out = html(await Page());
+    expect(out).toContain('采集范围');
+    expect(out).toContain('数据保留与清理');
+    expect(out).toContain('定时备份');
   });
 });

@@ -6,6 +6,8 @@ import type { Pool } from 'mysql2/promise';
 // we don't need to truncate job batch indexes or any other state — just
 // clear all rows from every table.
 const TABLES = [
+  'login_attempts',
+  'audit_log',
   'winner_regions',
   'prize_tiers',
   'draws',

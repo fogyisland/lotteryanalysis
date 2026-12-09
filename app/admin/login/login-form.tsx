@@ -1,30 +1,66 @@
 'use client';
 
-import { useActionState } from 'react';
+import { useActionState, useState } from 'react';
 import { useFormStatus } from 'react-dom';
 import { registerAction, signInAction, type ActionResult } from './actions';
 
 function Submit({ label }: { label: string }) {
   const { pending } = useFormStatus();
-  return <button type="submit" disabled={pending}>{pending ? '处理中…' : label}</button>;
+  return (
+    <button type="submit" disabled={pending}>
+      {pending ? (<><span className="spinner" aria-hidden="true" />处理中…</>) : label}
+    </button>
+  );
 }
 
-export function LoginForm({ mode }: { mode: 'register' | 'signin' }) {
+const ERROR_LABELS: Record<string, string> = {
+  bad_credentials: '邮箱或密码不正确',
+  email_taken: '该邮箱已注册，请直接登录',
+  password_too_short: '密码至少需要 8 位',
+  invalid_email: '请输入有效的邮箱地址',
+  too_many_attempts: '尝试次数过多，请稍后再试',
+  signin_failed: '登录失败，请稍后重试',
+  register_failed: '注册失败，请稍后重试',
+};
+
+export function LoginForm({ initialMode = 'signin' }: { initialMode?: 'register' | 'signin' }) {
+  const [mode, setMode] = useState<'register' | 'signin'>(initialMode);
   const action = mode === 'register' ? registerAction : signInAction;
   const [state, formAction] = useActionState<ActionResult | null, FormData>(action, null);
-  const labels = {
-    register: { title: '注册管理员', submit: '注册', hint: '这是首次访问，请创建管理员账号' },
-    signin:   { title: '登录',        submit: '登录', hint: '注册已关闭，请使用已有账号登录' },
-  }[mode];
+
+  // 每次切换模式都重新挂载 form，清掉上一个模式的错误状态
+  const formKey = mode;
+  const labels = mode === 'register'
+    ? { title: '创建个人账号', submit: '注册并进入', hint: '注册即可使用个人空间的数据与分析功能。首个账号将成为系统管理员。' }
+    : { title: '登录个人空间', submit: '登录', hint: '使用你的邮箱与密码登录。' };
 
   return (
-    <form action={formAction} className="login-form">
-      <h1>{labels.title}</h1>
-      <p className="muted">{labels.hint}</p>
-      <label>邮箱 <input type="email" name="email" required autoComplete="email" /></label>
-      <label>密码 <input type="password" name="password" required minLength={8} autoComplete={mode === 'register' ? 'new-password' : 'current-password'} /></label>
-      {state?.error && <p className="error" role="alert">{state.error}</p>}
-      <Submit label={labels.submit} />
-    </form>
+    <div className="login-form-wrap">
+      <form key={formKey} action={formAction} className="login-form">
+        <h1>{labels.title}</h1>
+        <p className="muted">{labels.hint}</p>
+        <label>邮箱地址<input type="email" name="email" required autoComplete="email" /></label>
+        <label>
+          密码
+          <input
+            type="password" name="password" required minLength={8}
+            autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
+          />
+          {mode === 'register' && <span className="field-hint">至少 8 位。</span>}
+        </label>
+        {state?.error && (
+          <p className="error" role="alert">
+            {ERROR_LABELS[state.error] ?? '操作失败，请重试'}
+          </p>
+        )}
+        <Submit label={labels.submit} />
+      </form>
+      <p className="login-switch">
+        {mode === 'register' ? '已有账号？' : '还没有账号？'}
+        <button type="button" onClick={() => setMode(mode === 'register' ? 'signin' : 'register')}>
+          {mode === 'register' ? '去登录' : '免费注册'}
+        </button>
+      </p>
+    </div>
   );
 }

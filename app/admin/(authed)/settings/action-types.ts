@@ -10,3 +10,40 @@ export type RunNowResult =
 export type TestAlertResult =
   | { ok: true }
   | { ok: false; error: 'no_session' | 'no_webhook_url' | 'unknown' };
+
+export type WecomSaveError = 'no_session' | 'invalid_payload' | 'invalid_channel'
+                          | 'too_many_channels' | 'unknown';
+export type WecomSaveResult = { ok: true } | { ok: false; error: WecomSaveError };
+
+export type WecomTestResult =
+  | { ok: true }
+  | { ok: false; error: 'no_session' | 'no_channel' | 'send_failed' | 'unknown' };
+
+export type SmtpSaveError = 'no_session' | 'invalid_payload' | 'invalid_channel' | 'unknown';
+export type SmtpSaveResult = { ok: true } | { ok: false; error: SmtpSaveError };
+
+export type SmtpTestResult =
+  | { ok: true }
+  | { ok: false; error: 'no_session' | 'not_configured' | 'send_failed' | 'unknown' };
+
+export type SettingsGuardError = 'no_session' | 'forbidden';
+
+export type RangeSaveResult =
+  | { ok: true }
+  | { ok: false; error: SettingsGuardError | 'invalid_range' | 'unknown' };
+
+export type RetentionSaveResult =
+  | { ok: true }
+  | { ok: false; error: SettingsGuardError | 'invalid_retention' | 'unknown' };
+
+export type BackupSaveResult =
+  | { ok: true }
+  | { ok: false; error: SettingsGuardError | 'invalid_schedule' | 'unknown' };
+
+export type CleanupResult =
+  | { ok: true; loginAttempts: number; logFiles: number; jobs: number; freedBytes: number }
+  | { ok: false; error: SettingsGuardError | 'unknown' };
+
+export type BackupNowResult =
+  | { ok: true; name: string; bytes: number }
+  | { ok: false; error: SettingsGuardError | 'backup_failed' };

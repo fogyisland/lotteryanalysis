@@ -1,13 +1,14 @@
 'use server';
 
 import { redirect } from 'next/navigation';
-import { headers } from 'next/headers';
 import { pool } from '../../../src/lib/db/client';
 import { registerUser, signInUser } from '../../../src/lib/auth/users';
 import { createSession } from '../../../src/lib/auth/session';
 import { checkRate, recordFailure, resetRate } from '../../../src/lib/auth/rate-limit';
+import { recordLoginAttempt } from '../../../src/lib/auth/login-attempts';
+import { clientIp } from '../../../src/lib/auth/client-ip';
 import {
-  BadCredentialsError, RegistrationClosedError, PasswordTooShortError, InvalidEmailError,
+  BadCredentialsError, PasswordTooShortError, InvalidEmailError, EmailTakenError,
 } from '../../../src/lib/auth/errors';
 
 const LOGIN_DELAY_MS = 500;
@@ -15,14 +16,6 @@ const LOGIN_DELAY_MS = 500;
 export interface ActionResult {
   ok: boolean;
   error?: string;
-}
-
-/** x-forwarded-for 第一个；fallback 到 'unknown'。 */
-async function clientIp(): Promise<string> {
-  const h = await headers();
-  const xff = h.get('x-forwarded-for');
-  if (xff) return xff.split(',')[0]!.trim();
-  return 'unknown';
 }
 
 function delay(ms: number): Promise<void> {
@@ -37,21 +30,40 @@ export async function registerAction(
   const password = String(formData.get('password') ?? '');
   const ip = await clientIp();
 
-  if (!checkRate(ip)) return { ok: false, error: 'too_many_attempts' };
+  if (!checkRate(ip)) {
+    await recordLoginAttempt(pool, { email, ip, ok: false, reason: 'rate_limited' });
+    return { ok: false, error: 'too_many_attempts' };
+  }
 
   try {
     const user = await registerUser(pool, email, password);
-    await createSession({ userId: user.id, email: user.email });
+    await recordLoginAttempt(pool, { email: user.email, ip, ok: true, reason: 'register' });
+    await createSession({
+      userId: user.id,
+      email: user.email,
+      role: user.role,
+      epoch: user.session_epoch ?? 0,
+    });
     resetRate(ip);
   } catch (e) {
     await delay(LOGIN_DELAY_MS);
-    if (e instanceof RegistrationClosedError) return { ok: false, error: 'registration_closed' };
-    if (e instanceof PasswordTooShortError) return { ok: false, error: 'password_too_short' };
-    if (e instanceof InvalidEmailError) return { ok: false, error: 'invalid_email' };
+    if (e instanceof EmailTakenError) {
+      await recordLoginAttempt(pool, { email, ip, ok: false, reason: 'email_taken' });
+      return { ok: false, error: 'email_taken' };
+    }
+    if (e instanceof PasswordTooShortError) {
+      await recordLoginAttempt(pool, { email, ip, ok: false, reason: 'password_too_short' });
+      return { ok: false, error: 'password_too_short' };
+    }
+    if (e instanceof InvalidEmailError) {
+      await recordLoginAttempt(pool, { email, ip, ok: false, reason: 'invalid_email' });
+      return { ok: false, error: 'invalid_email' };
+    }
+    await recordLoginAttempt(pool, { email, ip, ok: false, reason: 'register_failed' });
     recordFailure(ip);
     return { ok: false, error: 'register_failed' };
   }
-  redirect('/admin');
+  redirect('/app');
 }
 
 export async function signInAction(
@@ -62,17 +74,30 @@ export async function signInAction(
   const password = String(formData.get('password') ?? '');
   const ip = await clientIp();
 
-  if (!checkRate(ip)) return { ok: false, error: 'too_many_attempts' };
+  if (!checkRate(ip)) {
+    await recordLoginAttempt(pool, { email, ip, ok: false, reason: 'rate_limited' });
+    return { ok: false, error: 'too_many_attempts' };
+  }
 
   try {
     const user = await signInUser(pool, email, password);
-    await createSession({ userId: user.id, email: user.email });
+    await recordLoginAttempt(pool, { email: user.email, ip, ok: true, reason: null });
+    await createSession({
+      userId: user.id,
+      email: user.email,
+      role: user.role,
+      epoch: user.session_epoch ?? 0,
+    });
     resetRate(ip);
   } catch (e) {
     await delay(LOGIN_DELAY_MS);
     recordFailure(ip);
-    if (e instanceof BadCredentialsError) return { ok: false, error: 'bad_credentials' };
+    if (e instanceof BadCredentialsError) {
+      await recordLoginAttempt(pool, { email, ip, ok: false, reason: 'bad_credentials' });
+      return { ok: false, error: 'bad_credentials' };
+    }
+    await recordLoginAttempt(pool, { email, ip, ok: false, reason: 'signin_failed' });
     return { ok: false, error: 'signin_failed' };
   }
-  redirect('/admin');
+  redirect('/app');
 }

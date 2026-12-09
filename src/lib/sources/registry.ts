@@ -14,6 +14,11 @@ const ZHCW_PAGE_SIZE = 300; // 实测该接口接受的最大页大小
 const SPORTTERY_REFERER = 'https://static.sporttery.cn/';
 const SPORTTERY_PAGE_SIZE = 100; // 实测硬上限 100 条/页
 
+function fetchLimit(opts: FetchOptions): number {
+  if (opts.replay) return Number.POSITIVE_INFINITY;
+  return opts.maxDraws && opts.maxDraws > 0 ? opts.maxDraws : Number.POSITIVE_INFINITY;
+}
+
 /**
  * 翻页一律以「本页返回 0 条」为终止条件，不使用接口返回的 total。
  * 实测七乐彩的 total 与双色球完全相同（均为 2049），该字段不可信。
@@ -24,6 +29,8 @@ function cwlSource(code: string, name: string, apiName: string): LotterySource {
     name,
     source: 'cwl',
     async *fetchAll(opts: FetchOptions = {}): AsyncIterable<NormalizedDraw> {
+      const limit = fetchLimit(opts);
+      let yielded = 0;
       for (let page = 1; ; page++) {
         let json: unknown | null;
 
@@ -43,7 +50,11 @@ function cwlSource(code: string, name: string, apiName: string): LotterySource {
         if (!opts.replay) saveRaw(code, page, json, { batchId: opts.batchId });
         const ref = rawRef(code, page, { batchId: opts.batchId });
 
-        for (const rec of result) yield parseCwlRecord(code, rec, ref);
+        for (const rec of result) {
+          if (yielded >= limit) return;
+          yield parseCwlRecord(code, rec, ref);
+          yielded += 1;
+        }
 
         if (!opts.replay) await sleep(opts.delayMs ?? DEFAULT_DELAY_MS);
       }
@@ -65,6 +76,8 @@ function zhcwSource(code: string, name: string, lotteryId: number): LotterySourc
     name,
     source: 'zhcw',
     async *fetchAll(opts: FetchOptions = {}): AsyncIterable<NormalizedDraw> {
+      const limit = fetchLimit(opts);
+      let yielded = 0;
       for (let page = 1; ; page++) {
         let json: unknown | null;
 
@@ -86,7 +99,11 @@ function zhcwSource(code: string, name: string, lotteryId: number): LotterySourc
         if (!opts.replay) saveRaw(code, page, json, { batchId: opts.batchId });
         const ref = rawRef(code, page, { batchId: opts.batchId });
 
-        for (const rec of data) yield parseZhcwRecord(code, rec, ref);
+        for (const rec of data) {
+          if (yielded >= limit) return;
+          yield parseZhcwRecord(code, rec, ref);
+          yielded += 1;
+        }
 
         if (!opts.replay) await sleep(opts.delayMs ?? DEFAULT_DELAY_MS);
       }
@@ -105,6 +122,8 @@ function sportterySource(
     name,
     source: 'sporttery',
     async *fetchAll(opts: FetchOptions = {}): AsyncIterable<NormalizedDraw> {
+      const limit = fetchLimit(opts);
+      let yielded = 0;
       for (let page = 1; ; page++) {
         let json: unknown | null;
 
@@ -124,7 +143,11 @@ function sportterySource(
         if (!opts.replay) saveRaw(code, page, json, { batchId: opts.batchId });
         const ref = rawRef(code, page, { batchId: opts.batchId });
 
-        for (const rec of list) yield parseSportteryRecord(code, mainCount, rec, ref);
+        for (const rec of list) {
+          if (yielded >= limit) return;
+          yield parseSportteryRecord(code, mainCount, rec, ref);
+          yielded += 1;
+        }
 
         if (!opts.replay) await sleep(opts.delayMs ?? DEFAULT_DELAY_MS);
       }

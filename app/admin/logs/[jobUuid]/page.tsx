@@ -33,16 +33,18 @@ export default async function LogPage({
   }
 
   return (
-    <section className="admin-main">
+    <section className="admin-main log-page">
       <header className="log-header">
-        <a href="/admin" className="btn btn-collect">← 返回 Dashboard</a>
-        <h1>Job 日志</h1>
+        <div className="log-topline">
+          <a href="/admin" className="btn btn-collect">← 返回控制台</a>
+          <span className={`job-status ${job.status}`}>{job.status}</span>
+        </div>
+        <h1 className="page-title">Job 日志</h1>
         <dl className="log-meta">
-          <dt>UUID</dt><dd><code>{job.jobUuid}</code></dd>
-          <dt>彩种</dt><dd>{job.gameCode ?? '—'}</dd>
-          <dt>状态</dt><dd>{job.status}</dd>
-          <dt>batch</dt><dd><code>{job.batchId}</code></dd>
-          <dt>log</dt><dd><code>{job.logPath}</code></dd>
+          <div className="log-meta-item"><dt>UUID</dt><dd><code>{job.jobUuid}</code></dd></div>
+          <div className="log-meta-item"><dt>彩种</dt><dd>{job.gameCode ?? '—'}</dd></div>
+          <div className="log-meta-item"><dt>batch</dt><dd><code>{job.batchId}</code></dd></div>
+          <div className="log-meta-item"><dt>log</dt><dd><code>{job.logPath}</code></dd></div>
         </dl>
       </header>
       <LogStream

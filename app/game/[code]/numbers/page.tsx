@@ -1,7 +1,10 @@
 import { notFound } from 'next/navigation';
 import { getGameMeta } from '../../../lib/games';
-import { mainNumberFrequency } from '../../../lib/db';
+import { mainNumberFrequency, recentDraws } from '../../../lib/db';
+import { getAnalysisData } from '../../../lib/analysis';
 import NumberChart from '../NumberChart';
+import Numbers from '../Numbers';
+import AnalysisTabs from '../../../components/AnalysisTabs';
 
 export default async function NumbersPage({ params }: { params: Promise<{ code: string }> }) {
   const { code } = await params;
@@ -9,28 +12,77 @@ export default async function NumbersPage({ params }: { params: Promise<{ code: 
   if (!meta) notFound();
 
   const freq = await mainNumberFrequency(code, meta.mainMax);
+  const analysis = await getAnalysisData(code, meta.mainMax);
+  const draws = await recentDraws(code, 50);
 
-  const totalDraws = freq.reduce((s, r) => s + r.count, 0) / meta.mainCount;
-  const avgPerNumber = totalDraws > 0 ? totalDraws / meta.mainMax : 0;
+  const totalOccurrences = freq.reduce((s, r) => s + r.count, 0);
+  const totalDraws = totalOccurrences / meta.mainCount;
+  const avgPerNumber = totalOccurrences > 0 ? totalOccurrences / meta.mainMax : 0;
 
   return (
     <>
-      <h2>
-        <a href={`/game/${code}`}>{meta.name}</a>
-        {' / 主号码冷热分布'}
-      </h2>
-      <p className="muted">
-        主号码范围 1–{meta.mainMax}。柱高 = 该号码在历史中作为主号开出的总次数。
-        平均每个号码开出 <strong>{avgPerNumber.toFixed(0)}</strong> 次（共 {Math.round(totalDraws).toLocaleString('en-US')} 期）。
-      </p>
+      <nav aria-label="面包屑" className="breadcrumb">
+        <a href="/game">数据中心</a><span aria-hidden="true">/</span>
+        <a href={`/game/${code}`}>{meta.name}</a><span aria-hidden="true">/</span><span>号码分析</span>
+      </nav>
+      <header className="page-intro">
+        <div>
+          <span className="eyebrow">历史统计 / {meta.code.toUpperCase()}</span>
+          <h1 className="page-title">号码冷热分析</h1>
+          <p className="page-lede">
+            主号码范围 1–{meta.mainMax}。当前统计覆盖 {Math.round(totalDraws).toLocaleString('zh-CN')} 期，
+            每个号码历史平均出现 {avgPerNumber.toFixed(0)} 次。频次不代表下一期概率。
+          </p>
+        </div>
+      </header>
       {freq.every((r) => r.count === 0) ? (
         <div className="empty">暂无数据</div>
       ) : (
-        <NumberChart data={freq} />
+        <div className="chart-frame">
+          <p className="chart-title">历史主号码出现次数</p>
+          <NumberChart data={freq} />
+        </div>
       )}
 
-      <h2 style={{ marginTop: 32 }}>近 50 期号码</h2>
-      <p className="muted">红球为主号，蓝球为特别号（如有）。</p>
+      <div className="section-heading">
+        <div>
+          <h2>多维分析</h2>
+          <p>最近 {analysis.totalDraws} 期 · 频次、遗漏、结构、区间、趋势与尾数</p>
+        </div>
+      </div>
+      {analysis.totalDraws === 0 ? (
+        <div className="empty">暂无开奖数据，无法生成分析</div>
+      ) : (
+        <AnalysisTabs data={analysis} />
+      )}
+
+      <div className="section-heading">
+        <div><h2>近 50 期号码</h2><p>朱红表示主号码，玉青表示特别号码。</p></div>
+      </div>
+      {draws.length === 0 ? (
+        <div className="empty">暂无数据</div>
+      ) : (
+        <div className="table-wrap">
+          <table className="draws">
+            <thead>
+              <tr><th>期号</th><th>开奖日期</th><th>开奖号码</th></tr>
+            </thead>
+            <tbody>
+              {draws.map((d, index) => {
+                const main: string[] = JSON.parse(d.numbers_main);
+                const special: string[] = JSON.parse(d.numbers_special);
+                return (
+                  <tr key={d.issue}>
+                    <td><span className="issue-cell">{d.issue}</span>{index === 0 && <span className="latest-pill">最新</span>}</td>
+                    <td>{d.draw_date}</td>
+                    <td><Numbers main={main} special={special} hasSpecial={meta.hasSpecial} /></td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
     </>
   );
 }

@@ -12,8 +12,13 @@ import { truncateAllTables } from '../_lib/truncate.js';
 vi.mock('next/cache', () => ({
   revalidatePath: () => {},
 }));
+// 摘除邮件模块（nodemailer）以减小导入开销
+vi.mock('../../src/lib/notify/email', () => ({
+  sendEmail: vi.fn(async () => ({ ok: true })),
+  sendAlertEmail: vi.fn(async () => ({ ok: true })),
+}));
 
-const VALID_SESSION = { userId: 1, email: 'a@b.c', createdAt: 1 };
+const VALID_SESSION = { userId: 1, email: 'a@b.c', role: 'admin' as const, createdAt: 1 };
 
 beforeEach(async () => {
   await truncateAllTables(getTestPool());

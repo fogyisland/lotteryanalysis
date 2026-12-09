@@ -5,7 +5,7 @@ import * as session from '../../src/lib/auth/session';
 import * as jobsDb from '../../src/lib/jobs/db';
 import * as logStream from '../../src/lib/jobs/log-stream';
 
-const VALID_SESSION = { userId: 1, email: 'a@b.c', createdAt: 1 };
+const VALID_SESSION = { userId: 1, email: 'a@b.c', role: 'admin' as const, createdAt: 1 };
 
 // 32 字节 SESSION_SECRET，session 模块导入时读 env
 process.env.SESSION_SECRET = 'a'.repeat(64);

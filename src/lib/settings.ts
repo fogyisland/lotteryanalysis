@@ -1,16 +1,60 @@
 import type { Db } from './db/client';
+import type { NotifyConfig, NotifyEvent } from './notify/types';
+import { NOTIFY_EVENTS } from './notify/types';
 
-export type SettingsKey = 'schedule' | 'alerts' | 'poll' | 'last_triggered_date';
+export type SettingsKey =
+  | 'schedule' | 'alerts' | 'poll' | 'last_triggered_date' | 'notify' | 'smtp'
+  | 'collect' | 'retention' | 'backup' | 'last_backup_date';
 
 export interface ScheduleConfig { fireAt: string }
 export interface AlertsConfig { enabled: boolean; webhookUrl: string | null }
 export interface PollConfig { logPollMs: number; heartbeatMs: number }
 
-const DEFAULTS = {
+/** 采集范围：默认每次只抓每个彩种最近 N 期（N=3）。 */
+export interface CollectConfig { recentDraws: number }
+
+/** 数据保留策略（单位：天）。0 表示不自动清理。 */
+export interface RetentionConfig {
+  loginAttemptDays: number;
+  logDays: number;
+  jobDays: number;
+}
+
+/** 定时备份：按天在 fireAt 生成服务端 ZIP，保留最近 keep 份。 */
+export interface BackupScheduleConfig {
+  enabled: boolean;
+  fireAt: string;
+  keep: number;
+}
+
+/** 邮件通知通道配置。密码以明文存于 settings（与其他配置一致），UI 不回显。 */
+export interface SmtpConfig {
+  enabled: boolean;
+  host: string;
+  port: number;
+  /** 465 通常 true，587/25 通常 false */
+  secure: boolean;
+  user: string;
+  pass: string;
+  from: string;
+  to: string[];
+  events: NotifyEvent[];
+}
+
+export const DEFAULTS = {
   schedule: { fireAt: '02:30' },
   alerts: { enabled: false, webhookUrl: null },
   poll: { logPollMs: 250, heartbeatMs: 15_000 },
   last_triggered_date: null,
+  notify: { channels: [] } as NotifyConfig,
+  collect: { recentDraws: 3 } as CollectConfig,
+  retention: { loginAttemptDays: 30, logDays: 30, jobDays: 90 } as RetentionConfig,
+  backup: { enabled: false, fireAt: '03:30', keep: 7 } as BackupScheduleConfig,
+  last_backup_date: null,
+  smtp: {
+    enabled: false, host: '', port: 587, secure: false,
+    user: '', pass: '', from: '', to: [], events: [],
+  } as SmtpConfig,
 } as const;
 
 export async function readSetting<T>(
@@ -65,6 +109,33 @@ function parsePoll(raw: string): PollConfig {
   return j;
 }
 
+function parseNotify(raw: string): NotifyConfig {
+  const j = JSON.parse(raw) as NotifyConfig;
+  if (!j || !Array.isArray(j.channels)) throw new Error('bad channels');
+  for (const c of j.channels) {
+    if (typeof c.id !== 'string' || c.id.length === 0 || c.id.length > 64) throw new Error('bad channel id');
+    if (typeof c.name !== 'string' || c.name.length === 0 || c.name.length > 64) throw new Error('bad channel name');
+    if (typeof c.webhookUrl !== 'string' || !/^https?:\/\//.test(c.webhookUrl)) throw new Error('bad channel url');
+    if (typeof c.enabled !== 'boolean') throw new Error('bad channel enabled');
+    if (!Array.isArray(c.events) || c.events.some((e) => !NOTIFY_EVENTS.includes(e as NotifyEvent))) {
+      throw new Error('bad channel events');
+    }
+  }
+  return j;
+}
+
+function parseSmtp(raw: string): SmtpConfig {
+  const j = JSON.parse(raw) as SmtpConfig;
+  if (typeof j.enabled !== 'boolean') throw new Error('bad enabled');
+  if (typeof j.host !== 'string') throw new Error('bad host');
+  if (!Number.isInteger(j.port) || j.port < 1 || j.port > 65535) throw new Error('bad port');
+  if (typeof j.secure !== 'boolean') throw new Error('bad secure');
+  if (typeof j.user !== 'string' || typeof j.pass !== 'string' || typeof j.from !== 'string') throw new Error('bad credentials');
+  if (!Array.isArray(j.to) || j.to.some((x) => typeof x !== 'string')) throw new Error('bad recipients');
+  if (!Array.isArray(j.events) || j.events.some((e) => !NOTIFY_EVENTS.includes(e as NotifyEvent))) throw new Error('bad events');
+  return j;
+}
+
 function ymd(d: Date): string {
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, '0');
@@ -82,6 +153,66 @@ export async function getAlertsConfig(db: Db): Promise<AlertsConfig> {
 
 export async function getPollIntervals(db: Db): Promise<PollConfig> {
   return readSetting(db, 'poll', DEFAULTS.poll, parsePoll);
+}
+
+export async function getNotifyConfig(db: Db): Promise<NotifyConfig> {
+  return readSetting(db, 'notify', DEFAULTS.notify, parseNotify);
+}
+
+export async function getSmtpConfig(db: Db): Promise<SmtpConfig> {
+  return readSetting(db, 'smtp', DEFAULTS.smtp, parseSmtp);
+}
+
+function parseCollect(raw: string): CollectConfig {
+  const j = JSON.parse(raw) as CollectConfig;
+  if (!Number.isInteger(j.recentDraws) || j.recentDraws < 1 || j.recentDraws > 100) {
+    throw new Error('bad recentDraws');
+  }
+  return j;
+}
+
+function parseRetention(raw: string): RetentionConfig {
+  const j = JSON.parse(raw) as RetentionConfig;
+  const keys: Array<keyof RetentionConfig> = ['loginAttemptDays', 'logDays', 'jobDays'];
+  for (const key of keys) {
+    const value = j[key];
+    if (!Number.isInteger(value) || value < 0 || value > 3650) throw new Error(`bad ${key}`);
+  }
+  return j;
+}
+
+function parseBackup(raw: string): BackupScheduleConfig {
+  const j = JSON.parse(raw) as BackupScheduleConfig;
+  if (typeof j.enabled !== 'boolean') throw new Error('bad enabled');
+  if (!Number.isInteger(j.keep) || j.keep < 1 || j.keep > 60) throw new Error('bad keep');
+  if (typeof j.fireAt !== 'string' || !/^\d{2}:\d{2}$/.test(j.fireAt)) throw new Error('bad fireAt');
+  const [hh, mm] = j.fireAt.split(':').map(Number) as [number, number];
+  if (hh > 23 || mm > 59) throw new Error('bad fireAt');
+  return j;
+}
+
+export async function getCollectConfig(db: Db): Promise<CollectConfig> {
+  return readSetting(db, 'collect', DEFAULTS.collect, parseCollect);
+}
+
+export async function getRetentionConfig(db: Db): Promise<RetentionConfig> {
+  return readSetting(db, 'retention', DEFAULTS.retention, parseRetention);
+}
+
+export async function getBackupConfig(db: Db): Promise<BackupScheduleConfig> {
+  return readSetting(db, 'backup', DEFAULTS.backup, parseBackup);
+}
+
+export async function getLastBackupDate(db: Db): Promise<string | null> {
+  return readSetting(db, 'last_backup_date', null, (raw) => {
+    const j = JSON.parse(raw);
+    if (typeof j !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(j)) throw new Error('bad date');
+    return j;
+  });
+}
+
+export async function markBackupToday(db: Db, date: Date = new Date()): Promise<void> {
+  await writeSetting(db, 'last_backup_date', ymd(date));
 }
 
 export async function getLastTriggeredDate(db: Db): Promise<string | null> {

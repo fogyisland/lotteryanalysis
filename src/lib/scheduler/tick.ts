@@ -3,6 +3,7 @@ import { toMySQLDatetime } from '../db/util';
 import { runScheduledCollect } from './run-scheduled';
 import { pidAlive } from './pid-alive';
 import { fireWebhook } from './alerts';
+import { runScheduledBackup } from '../backup/scheduled';
 import {
   getLastTriggeredDate, markTriggeredToday,
 } from '../settings';
@@ -13,6 +14,7 @@ import {
 export interface TickResult {
   scheduleTriggered: boolean;
   watchdogRecovered: number;
+  backupTriggered: boolean;
 }
 
 function parseHHmm(s: string, now: Date): Date | null {
@@ -34,7 +36,7 @@ function ymd(d: Date): string {
 }
 
 export async function tick(now: Date): Promise<TickResult> {
-  const result: TickResult = { scheduleTriggered: false, watchdogRecovered: 0 };
+  const result: TickResult = { scheduleTriggered: false, watchdogRecovered: 0, backupTriggered: false };
 
   // 调度分支：只在 settings 表里实际存在 schedule 行且 fireAt 合法时才触发。
   // 不走 getScheduleTime()，因为它会在解析失败时回退到默认值，会让 watchdog
@@ -70,6 +72,13 @@ export async function tick(now: Date): Promise<TickResult> {
         });
       }
     }
+  }
+
+  // 定时备份：与采集调度互不影响，未启用时直接跳过（不写任何设置）。
+  try {
+    result.backupTriggered = await runScheduledBackup(pool, now);
+  } catch (e) {
+    console.error('[scheduler] 定时备份分支失败：', e);
   }
 
   // watchdog

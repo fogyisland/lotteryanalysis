@@ -117,6 +117,8 @@ CREATE TABLE IF NOT EXISTS users (
   id              BIGINT       NOT NULL AUTO_INCREMENT PRIMARY KEY,
   email           VARCHAR(255) NOT NULL UNIQUE,
   password_hash   VARCHAR(255) NOT NULL,
+  role            VARCHAR(16)  NOT NULL DEFAULT 'member',
+  session_epoch   INT          NOT NULL DEFAULT 0,
   created_at      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
   last_login_at   DATETIME     NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -145,6 +147,27 @@ CREATE TABLE IF NOT EXISTS settings (
   value        TEXT        NOT NULL,
   updated_at   DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS login_attempts (
+  id         BIGINT       NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  email      VARCHAR(255) NOT NULL,
+  ip         VARCHAR(64)  NOT NULL,
+  ok         TINYINT(1)   NOT NULL,
+  reason     VARCHAR(64)  NULL,
+  created_at DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS audit_log (
+  id          BIGINT       NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  actor_id    BIGINT       NULL,
+  actor_email VARCHAR(255) NOT NULL,
+  action      VARCHAR(64)  NOT NULL,
+  target_type VARCHAR(32)  NOT NULL,
+  target_id   VARCHAR(128) NULL,
+  detail      TEXT         NULL,
+  ip          VARCHAR(64)  NULL,
+  created_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 `;
 
 /**
@@ -170,6 +193,12 @@ export const INDEXES: IndexSpec[] = [
   { name: 'idx_users_email',  table: 'users', columnSql: '(email)' },
   { name: 'idx_jobs_status',  table: 'jobs',  columnSql: '(status)' },
   { name: 'idx_jobs_started', table: 'jobs',  columnSql: '(started_at DESC)' },
+  { name: 'idx_jobs_game',    table: 'jobs',  columnSql: '(game_code, started_at DESC)' },
+  { name: 'idx_login_created', table: 'login_attempts', columnSql: '(created_at DESC)' },
+  { name: 'idx_login_email',  table: 'login_attempts', columnSql: '(email, created_at DESC)' },
+  { name: 'idx_audit_created', table: 'audit_log', columnSql: '(created_at DESC)' },
+  { name: 'idx_audit_actor',  table: 'audit_log', columnSql: '(actor_id, created_at DESC)' },
+  { name: 'idx_audit_action', table: 'audit_log', columnSql: '(action, created_at DESC)' },
 ];
 
 /**
@@ -205,6 +234,31 @@ export async function applyMigrations(db: MySQLQueryable): Promise<void> {
 
   if (rows.length === 0) {
     await db.query(`ALTER TABLE draws ADD COLUMN batch_id VARCHAR(64) DEFAULT NULL`);
+  }
+
+  // users.role：三阶段权限（首个注册用户为 admin，后续为 member）。
+  // 旧库没有该列时补上，默认 member；首个用户由 registerUser 显式提升为 admin。
+  const [roleRows] = (await db.query(
+    `SELECT COLUMN_NAME
+       FROM INFORMATION_SCHEMA.COLUMNS
+      WHERE TABLE_SCHEMA = DATABASE()
+        AND TABLE_NAME   = 'users'
+        AND COLUMN_NAME  = 'role'`,
+  )) as [Array<{ COLUMN_NAME: string }>, unknown];
+  if (roleRows.length === 0) {
+    await db.query(`ALTER TABLE users ADD COLUMN role VARCHAR(16) NOT NULL DEFAULT 'member'`);
+  }
+
+  // users.session_epoch：强制下线。管理员 +1 后，旧 cookie 携带的 epoch 不匹配即失效。
+  const [epochRows] = (await db.query(
+    `SELECT COLUMN_NAME
+       FROM INFORMATION_SCHEMA.COLUMNS
+      WHERE TABLE_SCHEMA = DATABASE()
+        AND TABLE_NAME   = 'users'
+        AND COLUMN_NAME  = 'session_epoch'`,
+  )) as [Array<{ COLUMN_NAME: string }>, unknown];
+  if (epochRows.length === 0) {
+    await db.query(`ALTER TABLE users ADD COLUMN session_epoch INT NOT NULL DEFAULT 0`);
   }
 }
 

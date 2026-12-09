@@ -39,6 +39,17 @@ beforeAll(async () => {
     stdio: 'pipe',
     shell: true,
   });
+  // `stdio: 'pipe'` 必须持续排空。Next dev 会往 stdout/stderr 写大量编译警告，
+  // 没人读取时管道缓冲区写满，子进程阻塞在日志写入上，后续请求全部挂起
+  // （表现为后半段用例 30s 超时）。这里只保留尾部日志，失败时报出来。
+  const serverLog: string[] = [];
+  const keepTail = (chunk: Buffer): void => {
+    serverLog.push(chunk.toString());
+    if (serverLog.length > 200) serverLog.splice(0, serverLog.length - 200);
+  };
+  server.stdout?.on('data', keepTail);
+  server.stderr?.on('data', keepTail);
+
   // 等到 /admin/login 真的响应（最长 30s；首次编译可能 10s+）
   const deadline = Date.now() + 30000;
   while (Date.now() < deadline) {
@@ -50,7 +61,7 @@ beforeAll(async () => {
     }
     await new Promise((r) => setTimeout(r, 500));
   }
-  throw new Error('dev server failed to start within 30s');
+  throw new Error(`dev server failed to start within 30s\n${serverLog.join('').slice(-2000)}`);
 }, 45000);
 
 afterAll(async () => {
@@ -86,8 +97,8 @@ interface ActionMeta {
   key: string;
 }
 
-async function getActionMeta(): Promise<ActionMeta> {
-  const r = await fetch(`http://localhost:${PORT}/admin/login`, { redirect: 'manual' });
+async function getActionMeta(path = '/admin/login'): Promise<ActionMeta> {
+  const r = await fetch(`http://localhost:${PORT}${path}`, { redirect: 'manual' });
   const html = await r.text();
   const idMatch = html.match(/ACTION_1:0" value="\{(?:&quot;|")id(?:&quot;|")?:(?:&quot;|")([a-f0-9]+)(?:&quot;|")/);
   const keyMatch = html.match(/ACTION_KEY" value="([^"]+)"/);
@@ -133,7 +144,7 @@ describe('e2e auth flow', () => {
   }, TEST_TIMEOUT);
 
   it('registers first user and sets session cookie', async () => {
-    const meta = await getActionMeta();
+    const meta = await getActionMeta('/admin/login?mode=register');
     const r = await postServerAction(meta, {
       email: 'admin@example.com',
       password: 'hunter2-correct',
@@ -144,17 +155,16 @@ describe('e2e auth flow', () => {
     expect(setCookie).toContain('lottery_session');
   }, TEST_TIMEOUT);
 
-  it('second registration attempt is rejected', async () => {
-    const meta = await getActionMeta();
+  it('second registration succeeds as member (open registration)', async () => {
+    const meta = await getActionMeta('/admin/login?mode=register');
     const r = await postServerAction(meta, {
       email: 'other@example.com',
       password: 'another-pass',
     });
-    // registration_closed → 不会 redirect，停在 login 页面 200 + error
-    expect([200, 303, 307]).toContain(r.status);
-    const html = await r.text();
-    // 错误展示在 form 上方
-    expect(html).toMatch(/registration_closed|注册/);
+    // 注册成功 → 重定向到个人空间，并下发会话 cookie
+    expect([302, 303, 307]).toContain(r.status);
+    expect(r.headers.get('location')).toBe('/app');
+    expect(r.headers.get('set-cookie') ?? '').toContain('lottery_session');
   }, TEST_TIMEOUT);
 
   it('subsequent login with correct creds works', async () => {

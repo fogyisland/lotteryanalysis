@@ -4,7 +4,7 @@ import * as session from '../../src/lib/auth/session';
 import * as runner from '../../src/lib/jobs/runner';
 import * as rollbackLib from '../../src/lib/jobs/rollback';
 
-const VALID_SESSION = { userId: 1, email: 'a@b.c', createdAt: 1 };
+const VALID_SESSION = { userId: 1, email: 'a@b.c', role: 'admin' as const, createdAt: 1 };
 
 describe('triggerCollectAction', () => {
   afterEach(() => { vi.restoreAllMocks(); });

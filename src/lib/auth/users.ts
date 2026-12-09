@@ -2,43 +2,145 @@ import type { Db } from '../db/client';
 import { tx } from '../db/client';
 import { firstRow } from '../db/util';
 import { hashPassword, verifyPassword } from './password';
+import type { UserRole } from './session';
 import {
-  BadCredentialsError, RegistrationClosedError, PasswordTooShortError, InvalidEmailError,
+  BadCredentialsError, PasswordTooShortError, InvalidEmailError, EmailTakenError,
 } from './errors';
 
 export interface UserRow {
   id: number;
   email: string;
   password_hash: string;
+  role: UserRole;
   created_at: string;
   last_login_at: string | null;
+  session_epoch?: number;
 }
 
 export const MIN_PASSWORD_LENGTH = 8;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** 后台用户管理用：不含 password_hash 的安全投影。 */
+export interface UserSummary {
+  id: number;
+  email: string;
+  role: UserRole;
+  created_at: string;
+  last_login_at: string | null;
+}
 
 export async function countUsers(db: Db): Promise<number> {
   const [rows] = await db.query('SELECT count(*) AS n FROM users', []);
   return firstRow<{ n: number }>(rows)?.n ?? 0;
 }
 
+export async function countAdmins(db: Db): Promise<number> {
+  const [rows] = await db.query(`SELECT count(*) AS n FROM users WHERE role = 'admin'`, []);
+  return firstRow<{ n: number }>(rows)?.n ?? 0;
+}
+
+/** 后台用户列表：按注册顺序，绝不返回密码哈希。 */
+export async function listUsers(db: Db): Promise<UserSummary[]> {
+  const [rows] = await db.query(
+    `SELECT id, email, role, created_at, last_login_at
+       FROM users
+      ORDER BY id ASC`,
+    [],
+  );
+  return rows as UserSummary[];
+}
+
+export async function updateUserRole(db: Db, userId: number, role: UserRole): Promise<void> {
+  await db.query('UPDATE users SET role = ? WHERE id = ?', [role, userId]);
+}
+
+/** 后台「新建用户」：与开放注册同一套校验，但角色由管理员指定。 */
+export async function createUser(
+  db: Db,
+  input: { email: string; password: string; role: UserRole },
+): Promise<UserSummary> {
+  if (input.password.length < MIN_PASSWORD_LENGTH) throw new PasswordTooShortError(MIN_PASSWORD_LENGTH);
+  if (!EMAIL_RE.test(input.email)) throw new InvalidEmailError();
+
+  const hash = await hashPassword(input.password);
+  try {
+    const [info] = await db.query(
+      'INSERT INTO users (email, password_hash, role) VALUES (?, ?, ?)',
+      [input.email, hash, input.role],
+    );
+    const insertId = (info as { insertId: number }).insertId;
+    const [rows] = await db.query(
+      'SELECT id, email, role, created_at, last_login_at FROM users WHERE id = ?',
+      [insertId],
+    );
+    const row = firstRow<UserSummary>(rows);
+    if (!row) throw new Error('createUser succeeded but SELECT returned no row');
+    return row;
+  } catch (e) {
+    if ((e as { code?: string }).code === 'ER_DUP_ENTRY') throw new EmailTakenError();
+    throw e;
+  }
+}
+
+/** 重置密码：同时 +1 session_epoch，使该用户已有的登录会话立即失效。 */
+export async function resetUserPassword(db: Db, userId: number, newPassword: string): Promise<void> {
+  if (newPassword.length < MIN_PASSWORD_LENGTH) throw new PasswordTooShortError(MIN_PASSWORD_LENGTH);
+  const hash = await hashPassword(newPassword);
+  await db.query(
+    'UPDATE users SET password_hash = ?, session_epoch = session_epoch + 1 WHERE id = ?',
+    [hash, userId],
+  );
+}
+
+/** 读取当前 session_epoch；用户不存在返回 null。 */
+export async function getSessionEpoch(db: Db, userId: number): Promise<number | null> {
+  const [rows] = await db.query('SELECT session_epoch FROM users WHERE id = ?', [userId]);
+  const row = firstRow<{ session_epoch: number | string | null }>(rows);
+  if (!row) return null;
+  return Number(row.session_epoch ?? 0);
+}
+
+/** 强制下线：版本号 +1，旧 cookie 的 epoch 不再匹配。返回新版本号。 */
+export async function bumpSessionEpoch(db: Db, userId: number): Promise<number | null> {
+  await db.query('UPDATE users SET session_epoch = session_epoch + 1 WHERE id = ?', [userId]);
+  return getSessionEpoch(db, userId);
+}
+
+/**
+ * 删除用户。
+ *
+ * jobs.trigger_user_id 的外键没有 ON DELETE SET NULL，直接删用户会因外键约束
+ * 失败；先把该用户触发的任务归属解绑（保留任务历史），再删除账号。
+ */
+export async function deleteUser(db: Db, userId: number): Promise<void> {
+  await tx(async (conn) => {
+    await conn.query('UPDATE jobs SET trigger_user_id = NULL WHERE trigger_user_id = ?', [userId]);
+    await conn.query('DELETE FROM users WHERE id = ?', [userId]);
+  });
+}
+
+/**
+ * 开放注册：任何人都可以注册个人账号。
+ * 首个用户自动成为 admin（用于初始化系统），后续用户均为 member。
+ */
 export async function registerUser(db: Db, email: string, password: string): Promise<UserRow> {
-  if (await countUsers(db) > 0) throw new RegistrationClosedError();
   if (password.length < MIN_PASSWORD_LENGTH) throw new PasswordTooShortError(MIN_PASSWORD_LENGTH);
   if (!EMAIL_RE.test(email)) throw new InvalidEmailError();
 
+  const isFirst = (await countUsers(db)) === 0;
+  const role: UserRole = isFirst ? 'admin' : 'member';
   const hash = await hashPassword(password);
   try {
     const [info] = await db.query(
-      'INSERT INTO users (email, password_hash) VALUES (?, ?)',
-      [email, hash],
+      'INSERT INTO users (email, password_hash, role) VALUES (?, ?, ?)',
+      [email, hash, role],
     );
     const insertId = (info as { insertId: number }).insertId;
     const [rows] = await db.query('SELECT * FROM users WHERE id = ?', [insertId]);
     return firstRow<UserRow>(rows) as UserRow;
   } catch (e) {
     if ((e as { code?: string }).code === 'ER_DUP_ENTRY') {
-      throw new Error('email_taken');
+      throw new EmailTakenError();
     }
     throw e;
   }

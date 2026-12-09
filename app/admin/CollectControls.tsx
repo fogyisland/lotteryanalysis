@@ -29,7 +29,7 @@ export function CollectControls() {
         onClick={onClick}
         disabled={isPending}
       >
-        {isPending ? '启动中…' : '全量重跑所有彩种'}
+        {isPending ? '启动中…' : '启动全部彩种采集'}
       </button>
       {err && <span className="collect-error">{collectErrorMessage(err)}</span>}
     </div>

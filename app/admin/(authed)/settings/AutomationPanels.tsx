@@ -1,0 +1,326 @@
+'use client';
+
+import { useState, useTransition } from 'react';
+import { useRouter } from 'next/navigation';
+import type {
+  BackupScheduleConfig, CollectConfig, RetentionConfig,
+} from '../../../../src/lib/settings';
+import {
+  backupNowAction, cleanupNowAction, saveBackupScheduleAction,
+  saveCollectRangeAction, saveRetentionAction,
+} from './actions';
+
+const ERROR_LABELS: Record<string, string> = {
+  no_session: '登录已失效，请重新登录',
+  forbidden: '当前账号无权执行该操作',
+  invalid_range: '采集期数需为 1–100 的整数',
+  invalid_retention: '保留天数需为 0–3650 的整数（0 表示不清理）',
+  invalid_schedule: '备份时间或保留份数不合法',
+  backup_failed: '备份生成失败，请查看服务端日志',
+  unknown: '操作失败，请稍后重试',
+};
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function Feedback({ error, notice }: { error: string | null; notice: string | null }) {
+  if (error) return <p className="collect-error" role="alert">{error}</p>;
+  if (notice) return <p className="save-success" role="status">{notice}</p>;
+  return null;
+}
+
+export function AutomationPanels({
+  collect,
+  retention,
+  backup,
+}: {
+  collect: CollectConfig;
+  retention: RetentionConfig;
+  backup: BackupScheduleConfig;
+}) {
+  return (
+    <div className="settings-sections">
+      <CollectRangePanel defaults={collect} />
+      <RetentionPanel defaults={retention} />
+      <BackupSchedulePanel defaults={backup} />
+    </div>
+  );
+}
+
+function CollectRangePanel({ defaults }: { defaults: CollectConfig }) {
+  const router = useRouter();
+  const [recentDraws, setRecentDraws] = useState(String(defaults.recentDraws));
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [isPending, startTransition] = useTransition();
+
+  const onSubmit = () => {
+    setError(null);
+    setNotice(null);
+    const value = Number(recentDraws);
+    if (!Number.isInteger(value) || value < 1 || value > 100) {
+      setError(ERROR_LABELS.invalid_range ?? '采集期数需为 1–100 的整数');
+      return;
+    }
+    startTransition(async () => {
+      const result = await saveCollectRangeAction({ recentDraws: value });
+      if (!result.ok) {
+        setError(ERROR_LABELS[result.error] ?? '操作失败，请稍后重试');
+        return;
+      }
+      setNotice(`采集范围已更新：每次抓取最近 ${value} 期`);
+      router.refresh();
+    });
+  };
+
+  return (
+    <section className="settings-card" aria-labelledby="collect-range-heading">
+      <div className="settings-card-head">
+        <div>
+          <h3 id="collect-range-heading">采集范围</h3>
+          <p className="muted">
+            手动采集、定时调度与失败重跑都会按此期数抓取每个彩种的最近开奖。
+            历史回补请使用命令行 <code>--full</code>。
+          </p>
+        </div>
+      </div>
+      <div className="settings-inline-form">
+        <label className="admin-filter-field">
+          <span>每次抓取最近</span>
+          <span className="settings-input-with-unit">
+            <input
+              type="number"
+              min={1}
+              max={100}
+              value={recentDraws}
+              onChange={(event) => setRecentDraws(event.target.value)}
+            />
+            <em>期</em>
+          </span>
+        </label>
+        <button type="button" className="btn" onClick={onSubmit} disabled={isPending}>
+          {isPending ? '保存中…' : '保存采集范围'}
+        </button>
+      </div>
+      <Feedback error={error} notice={notice} />
+    </section>
+  );
+}
+
+function RetentionPanel({ defaults }: { defaults: RetentionConfig }) {
+  const router = useRouter();
+  const [loginAttemptDays, setLoginAttemptDays] = useState(String(defaults.loginAttemptDays));
+  const [logDays, setLogDays] = useState(String(defaults.logDays));
+  const [jobDays, setJobDays] = useState(String(defaults.jobDays));
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [isPending, startTransition] = useTransition();
+  const [isCleaning, startCleanup] = useTransition();
+
+  const parse = (raw: string): number | null => {
+    const value = Number(raw);
+    if (!Number.isInteger(value) || value < 0 || value > 3650) return null;
+    return value;
+  };
+
+  const onSave = () => {
+    setError(null);
+    setNotice(null);
+    const values = [parse(loginAttemptDays), parse(logDays), parse(jobDays)];
+    if (values.some((value) => value === null)) {
+      setError(ERROR_LABELS.invalid_retention ?? '保留天数需为 0–3650 的整数（0 表示不清理）');
+      return;
+    }
+    startTransition(async () => {
+      const result = await saveRetentionAction({
+        loginAttemptDays: values[0]!,
+        logDays: values[1]!,
+        jobDays: values[2]!,
+      });
+      if (!result.ok) {
+        setError(ERROR_LABELS[result.error] ?? '操作失败，请稍后重试');
+        return;
+      }
+      setNotice('保留策略已保存');
+      router.refresh();
+    });
+  };
+
+  const onCleanup = () => {
+    if (!confirm('按上面保存的保留天数立即清理登录记录、日志文件与已结束任务？该操作不可撤销。')) {
+      return;
+    }
+    setError(null);
+    setNotice(null);
+    startCleanup(async () => {
+      const result = await cleanupNowAction();
+      if (!result.ok) {
+        setError(ERROR_LABELS[result.error] ?? '操作失败，请稍后重试');
+        return;
+      }
+      setNotice(
+        `清理完成：登录记录 ${result.loginAttempts} 条，日志 ${result.logFiles} 个（释放 ${formatBytes(result.freedBytes)}），任务 ${result.jobs} 条`,
+      );
+      router.refresh();
+    });
+  };
+
+  return (
+    <section className="settings-card" aria-labelledby="retention-heading">
+      <div className="settings-card-head">
+        <div>
+          <h3 id="retention-heading">数据保留与清理</h3>
+          <p className="muted">
+            设置登录记录、采集日志与历史任务行的保留天数，0 表示永不自动清理。
+            开奖数据不受此策略影响。
+          </p>
+        </div>
+      </div>
+      <div className="settings-grid-3">
+        <label className="admin-filter-field">
+          <span>登录记录（天）</span>
+          <input
+            type="number"
+            min={0}
+            max={3650}
+            value={loginAttemptDays}
+            onChange={(event) => setLoginAttemptDays(event.target.value)}
+          />
+        </label>
+        <label className="admin-filter-field">
+          <span>日志文件（天）</span>
+          <input
+            type="number"
+            min={0}
+            max={3650}
+            value={logDays}
+            onChange={(event) => setLogDays(event.target.value)}
+          />
+        </label>
+        <label className="admin-filter-field">
+          <span>任务记录（天）</span>
+          <input
+            type="number"
+            min={0}
+            max={3650}
+            value={jobDays}
+            onChange={(event) => setJobDays(event.target.value)}
+          />
+        </label>
+      </div>
+      <div className="settings-actions">
+        <button type="button" className="btn" onClick={onSave} disabled={isPending}>
+          {isPending ? '保存中…' : '保存保留策略'}
+        </button>
+        <button type="button" className="btn" onClick={onCleanup} disabled={isCleaning}>
+          {isCleaning ? '清理中…' : '立即按策略清理'}
+        </button>
+      </div>
+      <Feedback error={error} notice={notice} />
+    </section>
+  );
+}
+
+function BackupSchedulePanel({ defaults }: { defaults: BackupScheduleConfig }) {
+  const router = useRouter();
+  const [enabled, setEnabled] = useState(defaults.enabled);
+  const [fireAt, setFireAt] = useState(defaults.fireAt);
+  const [keep, setKeep] = useState(String(defaults.keep));
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [isPending, startTransition] = useTransition();
+  const [isBackingUp, startBackup] = useTransition();
+
+  const onSave = () => {
+    setError(null);
+    setNotice(null);
+    const keepValue = Number(keep);
+    if (!/^\d{2}:\d{2}$/.test(fireAt) || !Number.isInteger(keepValue) || keepValue < 1 || keepValue > 60) {
+      setError(ERROR_LABELS.invalid_schedule ?? '备份时间或保留份数不合法');
+      return;
+    }
+    startTransition(async () => {
+      const result = await saveBackupScheduleAction({ enabled, fireAt, keep: keepValue });
+      if (!result.ok) {
+        setError(ERROR_LABELS[result.error] ?? '操作失败，请稍后重试');
+        return;
+      }
+      setNotice(enabled ? `已启用：每日 ${fireAt} 自动备份，保留 ${keepValue} 份` : '已关闭定时备份');
+      router.refresh();
+    });
+  };
+
+  const onBackupNow = () => {
+    if (!confirm('立即生成一份服务端备份归档？可在「备份与迁移」页下载。')) return;
+    setError(null);
+    setNotice(null);
+    startBackup(async () => {
+      const result = await backupNowAction();
+      if (!result.ok) {
+        setError(ERROR_LABELS[result.error] ?? '操作失败，请稍后重试');
+        return;
+      }
+      setNotice(`备份已生成：${result.name}（${formatBytes(result.bytes)}）`);
+      router.refresh();
+    });
+  };
+
+  return (
+    <section className="settings-card" aria-labelledby="backup-schedule-heading">
+      <div className="settings-card-head">
+        <div>
+          <h3 id="backup-schedule-heading">定时备份</h3>
+          <p className="muted">
+            每天到点后生成一份 ZIP 归档，保存在服务器 <code>data/backups</code>，
+            超出份数的旧归档会自动删除。备份失败会触发告警。
+          </p>
+        </div>
+      </div>
+      <div className="settings-grid-3">
+        <label className="settings-checkbox-field">
+          <span>启用定时备份</span>
+          <span className="settings-checkbox">
+            <input
+              type="checkbox"
+              checked={enabled}
+              onChange={(event) => setEnabled(event.target.checked)}
+            />
+            <em>{enabled ? '已启用' : '未启用'}</em>
+          </span>
+        </label>
+        <label className="admin-filter-field">
+          <span>每日备份时间</span>
+          <input
+            type="text"
+            value={fireAt}
+            onChange={(event) => setFireAt(event.target.value)}
+            placeholder="03:30"
+            pattern="\d{2}:\d{2}"
+          />
+        </label>
+        <label className="admin-filter-field">
+          <span>保留份数</span>
+          <input
+            type="number"
+            min={1}
+            max={60}
+            value={keep}
+            onChange={(event) => setKeep(event.target.value)}
+          />
+        </label>
+      </div>
+      <div className="settings-actions">
+        <button type="button" className="btn" onClick={onSave} disabled={isPending}>
+          {isPending ? '保存中…' : '保存备份计划'}
+        </button>
+        <button type="button" className="btn" onClick={onBackupNow} disabled={isBackingUp}>
+          {isBackingUp ? '生成中…' : '立即生成备份'}
+        </button>
+      </div>
+      <Feedback error={error} notice={notice} />
+    </section>
+  );
+}

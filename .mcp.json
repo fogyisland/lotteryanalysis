@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "lottery": {
+      "type": "http",
+      "url": "http://localhost:6660/api/mcp",
+      "headers": {
+        "Authorization": "Bearer ${MCP_TOKEN}"
+      }
+    },
+    "lottery-stdio": {
+      "command": "npx",
+      "args": ["tsx", "src/scripts/mcp-server.ts"]
+    }
+  }
+}

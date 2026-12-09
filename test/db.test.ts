@@ -10,7 +10,7 @@ beforeEach(async () => {
 });
 
 describe('schema 与外键', () => {
-  it('test schema 含全部 7 张表', async () => {
+  it('test schema 含全部基础表（含登录记录与审计）', async () => {
     const pool = getTestPool();
     const [tables] = await pool.query(
       `SELECT TABLE_NAME AS name FROM information_schema.tables
@@ -24,6 +24,8 @@ describe('schema 与外键', () => {
     expect(names).toContain('jobs');
     expect(names).toContain('settings');
     expect(names).toContain('users');
+    expect(names).toContain('login_attempts');
+    expect(names).toContain('audit_log');
   });
 
   it('prize_tiers 主键约束生效：同 (game,issue,tier) 重复插入抛错', async () => {

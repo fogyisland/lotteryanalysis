@@ -1,0 +1,206 @@
+import type { PoolConnection } from 'mysql2/promise';
+import type { Db } from '../db/client';
+import { readZip } from './zip';
+import { parseBackupJson, BackupParseError, type BackupDraw, type BackupFile } from './types';
+
+const DRAW_CHUNK = 200;
+const CHILD_CHUNK = 400;
+
+export interface ImportSummary {
+  totalDraws: number;
+  importedDraws: number;
+  skippedExisting: number;
+  skippedDuplicate: number;
+  importedPrizeTiers: number;
+  importedWinnerRegions: number;
+  games: string[];
+  exportedAt: string;
+}
+
+export class BackupImportError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'BackupImportError';
+  }
+}
+
+function keyOf(gameCode: string, issue: string): string {
+  return `${gameCode}\u0000${issue}`;
+}
+
+/** 从 ZIP 或纯 JSON 中提取备份对象。 */
+export function extractBackup(buffer: Buffer, fileName = ''): BackupFile {
+  const isZip =
+    buffer.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04])) ||
+    fileName.toLowerCase().endsWith('.zip');
+
+  if (isZip) {
+    const entries = readZip(buffer);
+    const preferred = entries.find((entry) => entry.name === 'lottery-backup.json');
+    const jsonEntry = preferred ?? entries.find((entry) => entry.name.toLowerCase().endsWith('.json'));
+    if (!jsonEntry) throw new BackupImportError('ZIP 中没有找到 .json 备份文件');
+    return parseBackupJson(jsonEntry.data.toString('utf8'));
+  }
+
+  const text = buffer.toString('utf8').trim();
+  if (!text.startsWith('{')) {
+    throw new BackupImportError('无法识别的文件格式，请上传 ZIP 或 JSON 备份');
+  }
+  return parseBackupJson(text);
+}
+
+async function withTransaction<T>(db: Db, fn: (conn: PoolConnection) => Promise<T>): Promise<T> {
+  const conn = await db.getConnection();
+  try {
+    await conn.beginTransaction();
+    try {
+      const result = await fn(conn);
+      await conn.commit();
+      return result;
+    } catch (err) {
+      await conn.rollback();
+      throw err;
+    }
+  } finally {
+    conn.release();
+  }
+}
+
+/**
+ * 只导入库中不存在的新期号：
+ *  - 同一 ZIP 内重复的期号取最后一条；
+ *  - 库中已存在的期号整条跳过（不覆盖本地已采集/已校验的数据）；
+ *  - 仅对真正新导入的期号写入奖级与中奖地区。
+ */
+export async function importBackup(db: Db, backup: BackupFile): Promise<ImportSummary> {
+  const uniqueDraws = new Map<string, BackupDraw>();
+  let skippedDuplicate = 0;
+  for (const draw of backup.draws) {
+    const key = keyOf(draw.gameCode, draw.issue);
+    if (uniqueDraws.has(key)) skippedDuplicate += 1;
+    uniqueDraws.set(key, draw);
+  }
+
+  const gameCodes = [...new Set([...uniqueDraws.values()].map((draw) => draw.gameCode))];
+
+  const existing = new Set<string>();
+  for (const code of gameCodes) {
+    const [rows] = await db.query('SELECT issue FROM draws WHERE game_code = ?', [code]);
+    for (const row of rows as Array<{ issue: string }>) {
+      existing.add(keyOf(code, row.issue));
+    }
+  }
+
+  const missing: BackupDraw[] = [];
+  let skippedExisting = 0;
+  for (const [key, draw] of uniqueDraws) {
+    if (existing.has(key)) {
+      skippedExisting += 1;
+    } else {
+      missing.push(draw);
+    }
+  }
+
+  const missingKeys = new Set(missing.map((draw) => keyOf(draw.gameCode, draw.issue)));
+  const tiers = backup.prizeTiers.filter((tier) => missingKeys.has(keyOf(tier.gameCode, tier.issue)));
+  const regions = backup.winnerRegions.filter((region) => missingKeys.has(keyOf(region.gameCode, region.issue)));
+
+  // 先补 games 表（外键依赖）。备份里没有对应 games 记录的彩种用占位名称兜底。
+  const gameRecords = new Map(backup.games.map((game) => [game.code, game]));
+  for (const code of gameCodes) {
+    const game = gameRecords.get(code);
+    await db.query(
+      `INSERT INTO games (code, name, source, first_issue_date) VALUES (?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE
+         name = VALUES(name),
+         source = CASE
+           WHEN games.source = VALUES(source) THEN games.source
+           ELSE CONCAT(games.source, ',', VALUES(source))
+         END`,
+      [code, game?.name ?? code, game?.source ?? 'import', game?.firstIssueDate ?? null],
+    );
+  }
+
+  if (missing.length > 0) {
+    await withTransaction(db, async (conn) => {
+      for (let i = 0; i < missing.length; i += DRAW_CHUNK) {
+        const chunk = missing.slice(i, i + DRAW_CHUNK);
+        const values = chunk.map((draw) => [
+          draw.gameCode,
+          draw.issue,
+          draw.drawDate,
+          JSON.stringify(draw.numbersMain),
+          JSON.stringify(draw.numbersSpecial),
+          draw.salesAmount,
+          draw.poolAmount,
+          draw.sourceRef,
+          draw.fetchedAt,
+          null,
+        ]);
+        await conn.query(
+          `INSERT INTO draws (
+             game_code, issue, draw_date, numbers_main, numbers_special,
+             sales_amount, pool_amount, source_ref, fetched_at, batch_id
+           ) VALUES ?`,
+          [values],
+        );
+      }
+
+      for (let i = 0; i < tiers.length; i += CHILD_CHUNK) {
+        const values = tiers.slice(i, i + CHILD_CHUNK).map((tier) => [
+          tier.gameCode,
+          tier.issue,
+          tier.tierKey,
+          tier.tierLabel,
+          tier.tierOrder,
+          tier.winnerCount,
+          tier.prizePerBet,
+          tier.totalPrize,
+        ]);
+        await conn.query(
+          `INSERT INTO prize_tiers (
+             game_code, issue, tier_key, tier_label, \`tier_order\`,
+             winner_count, prize_per_bet, total_prize
+           ) VALUES ?`,
+          [values],
+        );
+      }
+
+      for (let i = 0; i < regions.length; i += CHILD_CHUNK) {
+        const values = regions.slice(i, i + CHILD_CHUNK).map((region) => [
+          region.gameCode,
+          region.issue,
+          region.region,
+          region.betCount,
+        ]);
+        await conn.query(
+          `INSERT INTO winner_regions (game_code, issue, region, bet_count) VALUES ?`,
+          [values],
+        );
+      }
+    });
+  }
+
+  // 回填每个彩种的最早开奖日期（含原有数据，保证 games 表一致）
+  for (const code of gameCodes) {
+    await db.query(
+      `UPDATE games SET first_issue_date = (
+         SELECT min(draw_date) FROM draws WHERE game_code = ?
+       ) WHERE code = ?`,
+      [code, code],
+    );
+  }
+
+  return {
+    totalDraws: uniqueDraws.size,
+    importedDraws: missing.length,
+    skippedExisting,
+    skippedDuplicate,
+    importedPrizeTiers: tiers.length,
+    importedWinnerRegions: regions.length,
+    games: gameCodes,
+    exportedAt: backup.exportedAt,
+  };
+}
+
+export { BackupParseError };

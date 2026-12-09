@@ -36,22 +36,28 @@ function statusBadge(fetchedAt: string | null): { className: string; label: stri
 
 export async function AdminTable({ rows }: { rows: GameAdminRow[] }) {
   if (rows.length === 0) {
-    return <p className="empty">数据库无彩种记录</p>;
+    return (
+      <div className="empty">
+        <strong className="empty-title">数据库还没有彩种记录</strong>
+        <span className="empty-text">执行一次数据库种子（npm run seed）后会写入 8 个默认彩种。</span>
+      </div>
+    );
   }
   const fetchesByCode = Object.fromEntries(
     await Promise.all(rows.map(async (r) => [r.code, await recentFetchTimes(r.code, 5)] as const)),
   );
   return (
+    <div className="admin-table-wrap">
     <table className="draws">
       <thead>
         <tr>
           <th>彩种</th>
-          <th style={{ width: 80 }}>来源</th>
-          <th style={{ width: 100 }}>期数</th>
-          <th style={{ width: 110 }}>首次开奖</th>
-          <th style={{ width: 140 }}>最近采集</th>
-          <th style={{ width: 90 }}>状态</th>
-          <th style={{ width: 80 }}>操作</th>
+          <th>来源</th>
+          <th className="num">期数</th>
+          <th>首次开奖</th>
+          <th>最近采集</th>
+          <th>状态</th>
+          <th>操作</th>
         </tr>
       </thead>
       <tbody>
@@ -64,22 +70,22 @@ export async function AdminTable({ rows }: { rows: GameAdminRow[] }) {
               <tr>
                 <td>
                   <strong>{r.name}</strong>{' '}
-                  <span className="code" style={{ fontSize: 11, color: 'var(--muted)' }}>{r.code}</span>
+                  <span className="game-code">{r.code}</span>
                 </td>
                 <td><code>{r.source}</code></td>
-                <td>{fmtCount(r.count)}</td>
+                <td className="num">{fmtCount(r.count)}</td>
                 <td>{fmtDate(r.first_issue_date)}</td>
                 <td>{fmtFetchedAt(r.last_fetched_at)}</td>
                 <td><span className={badge.className}>{badge.label}</span></td>
                 <td><CollectRowButton gameCode={r.code} /></td>
               </tr>
-              <tr>
-                <td colSpan={7} style={{ background: 'var(--bg)', padding: '12px 16px' }}>
+              <tr className="detail-row">
+                <td colSpan={7} className="detail-cell">
                   <details>
-                    <summary style={{ cursor: 'pointer', fontSize: 13 }}>
-                      查看存档与采集记录
+                    <summary className="detail-summary">
+                      查看采集记录与原始存档
                     </summary>
-                    <div style={{ marginTop: 8 }}>
+                    <div className="detail-body">
                       <ArchiveList files={archives} limit={5} />
                       <FetchHistory entries={fetches} />
                     </div>
@@ -91,5 +97,6 @@ export async function AdminTable({ rows }: { rows: GameAdminRow[] }) {
         })}
       </tbody>
     </table>
+    </div>
   );
 }

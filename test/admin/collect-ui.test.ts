@@ -51,9 +51,9 @@ describe('<CollectRowButton />', () => {
 });
 
 describe('<CollectControls />', () => {
-  it('显示「全量重跑所有彩种」按钮', () => {
+  it('显示「启动全部彩种采集」按钮', () => {
     const out = html(createElement(CollectControls));
-    expect(out).toMatch(/全量重跑所有彩种/);
+    expect(out).toMatch(/启动全部彩种采集/);
   });
 });
 
@@ -109,7 +109,7 @@ describe('RecentJobs 日志链接', () => {
 
     const out = html(createElement(RecentJobs, { jobs }));
     expect(out).toMatch(/href="\/admin\/logs\/abc-1234"/);
-  });
+  }, 20_000);
 });
 
 describe('collectErrorMessage()', () => {

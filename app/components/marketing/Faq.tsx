@@ -1,13 +1,9 @@
-'use client';
-
-import { useState } from 'react';
 import Container from './Container';
 import styles from './Faq.module.css';
 
 interface FaqItem { q: string; a: string; }
 
 export default function Faq({ items }: { items: FaqItem[] }) {
-  const [openIdx, setOpenIdx] = useState<number | null>(0);
   return (
     <section className={styles.section}>
       <Container>
@@ -16,11 +12,7 @@ export default function Faq({ items }: { items: FaqItem[] }) {
           {items.map((item, i) => (
             <details
               key={i}
-              open={openIdx === i}
-              onClick={(e) => {
-                e.preventDefault();
-                setOpenIdx(openIdx === i ? null : i);
-              }}
+              open={i === 0}
               className={styles.item}
             >
               <summary className={styles.q}>{item.q}</summary>

@@ -10,6 +10,7 @@ export function TestAlertButton() {
     <>
       <button
         type="button"
+        className="btn"
         disabled={isPending}
         onClick={() => {
           startTransition(async () => {
@@ -20,7 +21,7 @@ export function TestAlertButton() {
       >
         {isPending ? '发送中…' : '发送测试消息'}
       </button>
-      {msg && <span style={{ marginLeft: 8 }}>{msg}</span>}
+      {msg && <span className={msg.startsWith('失败') ? 'collect-error' : 'save-success'} role="status">{msg}</span>}
     </>
   );
 }

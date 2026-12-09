@@ -45,6 +45,12 @@ export interface FetchOptions {
   delayMs?: number;
   /** 来自 server action 的 --batch-id；registry 据此把 raw 写入 {game}/{batchId}/ */
   batchId?: string;
+  /**
+   * 本次最多抓取的期数（按源返回顺序，通常是最新在前）。
+   * 历史数据由 ZIP 备份导入，日常采集只需补齐最近几期；
+   * replay 模式忽略该限制，用于从存档完整重建。
+   */
+  maxDraws?: number;
 }
 
 export interface LotterySource extends GameMeta {

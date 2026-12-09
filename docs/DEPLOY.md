@@ -126,9 +126,26 @@ location /admin/logs/ {
 浏览器打开 `https://your.domain.example.com/admin`：
 
 - 未登录 → 跳 `/admin/login`
-- DB 无 user → 显示「注册管理员」表单
+- DB 无 user → 显示「注册」表单，首个账号自动成为管理员
 - 提交 email + password（≥8 字符）→ 写 users 表 + 写 session cookie → 进 /admin
-- 后续注册入口关闭
+- 注册保持开放：后续账号均为普通成员，可在「用户管理」中调整角色
+
+### 后台左侧导航
+
+后台采用左侧固定导航（移动端为抽屉），分为「运营」与「系统」两组：
+
+| 页面 | 地址 | 用途 |
+| --- | --- | --- |
+| 总览 | `/admin/overview` | 开奖/任务/用户指标、采集成功率、快捷入口、最近任务 |
+| 采集控制 | `/admin` | 彩种覆盖、批量/单彩种采集、最近任务 |
+| 任务中心 | `/admin/jobs` | 按彩种/状态/日期筛选与分页、日志入口、失败任务重跑/回滚、清理历史任务 |
+| 数据管理 | `/admin/data` | 数据概况、按日期/期号筛选与分页、行内编辑补录、批量删除、CSV 导出 |
+| 用户管理 | `/admin/users` | 新建账号、角色切换、重置密码、强制下线、删除账号、最近登录记录 |
+| 审计日志 | `/admin/audit` | 按动作/操作人筛选与分页 |
+| 采集日志 | `/admin/logs` | 浏览 `data/raw/<彩种>/.log`，在线预览 ≤2 MB 或下载 |
+| 备份与迁移 | `/admin/backup` | ZIP 导出/导入（只补缺失期号）、服务端备份归档下载 |
+| 通知与调度 | `/admin/settings` | 调度时间、告警、企业微信、SMTP、采集范围、保留策略、定时备份 |
+| 系统状态 | `/admin/system` | 数据库连通性、运行环境、调度配置、运行中任务 |
 
 ## 回滚
 
@@ -158,6 +175,16 @@ sudo -u lottery cp -r .next/static .next/standalone/.next/
 sudo systemctl start lottery.service
 ```
 
+升级后如果新增了表/列（例如用户会话版本、登录记录、审计日志），
+`npm run build` 不会改数据库结构。正常重启时应用会自动执行幂等建表/迁移
+（`instrumentation.ts` 启动自检）；也可以手动提前执行一次：
+
+```bash
+sudo -u lottery npm run migrate:schema
+```
+
+该命令只做 `CREATE TABLE IF NOT EXISTS` / 补列 / 补索引，幂等且不清空数据。
+
 #### settings 修改生效时机
 
 - **调度时间** (`schedule.fireAt`)：下一次 60s tick 即生效，无需重启
@@ -180,6 +207,44 @@ sudo mysqldump --single-transaction --routines --triggers \
 
 # 同时备份 raw/（采集源原始 HTML，重放需要）
 sudo tar czf lottery-raw-$(date +%F).tar.gz /var/lib/lottery/raw
+```
+
+### 应用内 ZIP 备份（跨部署迁移）
+
+管理员登录后打开 `/admin/backup`：
+
+- **下载 ZIP 备份**：打包 `games` / `draws` / `prize_tiers` / `winner_regions`
+  四张表为 `lottery-backup.json`，下载过程不改库。
+- **导入 ZIP**：上传其他部署导出的 ZIP（也接受裸 JSON），只补齐本地缺失的
+  `(彩种, 期号)`，已有记录不覆盖；包内同期号重复时取最后一条。导入完成后
+  会自动回填各彩种的最早开奖日期。
+- **定时备份归档**：在「通知与调度」中开启每日定时备份（默认 03:30，保留 7 份），
+  归档写入 `data/backups`；本页可列出并下载这些归档，也可立即生成一份。
+
+迁移新服务器时推荐流程：旧站导出 ZIP → 新站建库并初始化管理员 →
+新站 `/admin/backup` 导入 ZIP（或直接下载旧站定时备份归档）→ 再启用每日采集。
+
+### 保留策略与清理
+
+`/admin/settings` 的「数据保留与清理」分别配置登录记录、采集日志与历史任务行的
+保留天数（0 表示永不清理）；开奖数据不受影响。保存后点「立即按策略清理」执行一次，
+清理结果会显示删除数量并写入审计日志。
+
+### 采集范围
+
+每日采集（调度、后台「批量采集」与失败重跑）默认抓每个彩种最近 3 期，用于补齐新开奖。
+可在 `/admin/settings` 的「采集范围」中改为 1–100 期，保存后任务执行器立即生效。
+历史数据请走 ZIP 导入，避免每次全量爬取。
+
+```bash
+# 命令行同样默认最近 3 期
+npx tsx --env-file=.env src/scripts/collect.ts
+
+# 需要全量历史时显式指定
+npx tsx --env-file=.env src/scripts/collect.ts --full
+
+# 从 raw/ 存档完整重建（不受期数限制）
+npx tsx --env-file=.env src/scripts/collect.ts --replay
 ```
 
 `/var/lib/lottery/data/lottery.db` 保留为归档（应用不再读，但留个底）。

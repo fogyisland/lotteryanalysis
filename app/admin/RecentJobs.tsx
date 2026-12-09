@@ -43,59 +43,65 @@ export function RecentJobs({ jobs }: { jobs: Job[] }) {
   if (jobs.length === 0) {
     return (
       <section className="recent-jobs">
-        <h3>Recent jobs</h3>
-        <p className="muted">暂无任务</p>
+        <div className="section-heading"><h3>最近任务</h3></div>
+        <p className="empty">暂无任务。启动采集后，任务进度会显示在这里。</p>
       </section>
     );
   }
 
   return (
     <section className="recent-jobs">
-      <h3>Recent jobs</h3>
+      <div className="section-heading">
+        <div><h3>最近任务</h3><p>运行中的任务每 5 秒自动刷新一次</p></div>
+      </div>
       {err && <p className="collect-error">{collectErrorMessage(err)}</p>}
-      <table className="draws">
-        <thead>
-          <tr>
-            <th>UUID</th>
-            <th>彩种</th>
-            <th>状态</th>
-            <th>耗时</th>
-            <th>batch</th>
-            <th style={{ width: 180 }}>操作</th>
-          </tr>
-        </thead>
-        <tbody>
-          {jobs.map((j) => {
-            const badge = jobStatusBadge(j.status);
-            return (
-              <tr key={j.jobUuid}>
-                <td><code style={{ fontSize: 11 }}>{j.jobUuid.slice(0, 8)}</code></td>
-                <td>{j.gameCode}</td>
-                <td><span className={badge.className}>{badge.label}</span></td>
-                <td>{jobDuration(j.startedAt, j.finishedAt)}</td>
-                <td><code style={{ fontSize: 11 }}>{j.batchId.slice(0, 8)}</code></td>
-                <td>
-                  <a
-                    href={`/admin/logs/${encodeURIComponent(j.jobUuid)}`}
-                    className="btn btn-collect"
-                    title="查看日志"
-                  >日志</a>
-                  {j.status === 'running' && (
-                    <button type="button" className="btn btn-collect" onClick={() => onCancel(j.jobUuid)}>取消</button>
-                  )}
-                  {j.status === 'failed' && (
-                    <button
-                      type="button"
-                      className="btn btn-collect btn-danger"
-                      onClick={() => onRollback(j.jobUuid)}
-                    >回滚</button>
-                  )}
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
+      <div className="table-wrap">
+        <table className="draws">
+          <thead>
+            <tr>
+              <th>任务编号</th>
+              <th>彩种</th>
+              <th>状态</th>
+              <th className="num">运行时长</th>
+              <th>批次</th>
+              <th style={{ width: 180 }}>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            {jobs.map((j) => {
+              const badge = jobStatusBadge(j.status);
+              return (
+                <tr key={j.jobUuid}>
+                  <td><code>{j.jobUuid.slice(0, 8)}</code></td>
+                  <td>{j.gameCode}</td>
+                  <td><span className={badge.className}>{badge.label}</span></td>
+                  <td className="num">{jobDuration(j.startedAt, j.finishedAt)}</td>
+                  <td><code>{j.batchId.slice(0, 8)}</code></td>
+                  <td>
+                    <span className="row-actions">
+                      <a
+                        href={`/admin/logs/${encodeURIComponent(j.jobUuid)}`}
+                        className="btn btn-collect"
+                        title="查看日志"
+                      >日志</a>
+                      {j.status === 'running' && (
+                        <button type="button" className="btn btn-collect" onClick={() => onCancel(j.jobUuid)}>取消</button>
+                      )}
+                      {j.status === 'failed' && (
+                        <button
+                          type="button"
+                          className="btn btn-collect btn-danger"
+                          onClick={() => onRollback(j.jobUuid)}
+                        >回滚</button>
+                      )}
+                    </span>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
     </section>
   );
 }

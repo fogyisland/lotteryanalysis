@@ -8,14 +8,14 @@ export default function PricingBlock() {
     <section className={styles.section}>
       <Container>
         <div className={styles.card}>
-          <h2 className={styles.heading}>完全免费</h2>
+          <h2 className={styles.heading}>开源、透明、可自托管</h2>
           <ul className={styles.list}>
-            <li>✓ 不限 API key</li>
-            <li>✓ 不限调用量</li>
-            <li>✓ 可保存偏好</li>
-            <li>✓ 完全开源透明</li>
+            <li>✓ 历史开奖数据可浏览</li>
+            <li>✓ 多维统计与模型实验</li>
+            <li>✓ MCP 工具可接入 AI 客户端</li>
+            <li>✓ Apache 2.0 开源协议</li>
           </ul>
-          <Link href="/game"><Button variant="primary" size="lg">免费开始 →</Button></Link>
+          <Link href="/app"><Button variant="primary" size="lg">进入个人空间</Button></Link>
         </div>
       </Container>
     </section>

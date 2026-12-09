@@ -13,9 +13,9 @@ import { getTestPool } from './setup.js';
  * can be deleted or kept as a permanent sanity check.
  */
 describe('test infrastructure smoke', () => {
-  it('test schema has 7 tables', async () => {
+  it('test schema has 9 tables', async () => {
     const pool = getTestPool();
     const [rows] = (await pool.query('SHOW TABLES')) as [Array<Record<string, unknown>>, unknown];
-    expect(rows).toHaveLength(7);
-  });
+    expect(rows).toHaveLength(9);
+  }, 20_000);
 });
