@@ -142,6 +142,24 @@ CREATE TABLE IF NOT EXISTS jobs (
     FOREIGN KEY (trigger_user_id) REFERENCES users(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS model_train_jobs (
+  id                BIGINT       NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  job_uuid          VARCHAR(64)  NOT NULL UNIQUE,
+  game_code         VARCHAR(32)  NOT NULL,
+  scope             VARCHAR(32)  NOT NULL,
+  status            VARCHAR(32)  NOT NULL,
+  trigger_user_id   BIGINT,
+  started_at        DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  finished_at       DATETIME     NULL,
+  pid               INT,
+  log_path          TEXT         NOT NULL,
+  exit_code         INT,
+  error             TEXT,
+  options           TEXT         NOT NULL,
+  CONSTRAINT fk_train_jobs_user
+    FOREIGN KEY (trigger_user_id) REFERENCES users(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS settings (
   \`key\`       VARCHAR(64) NOT NULL PRIMARY KEY,
   value        TEXT        NOT NULL,
@@ -194,6 +212,8 @@ export const INDEXES: IndexSpec[] = [
   { name: 'idx_jobs_status',  table: 'jobs',  columnSql: '(status)' },
   { name: 'idx_jobs_started', table: 'jobs',  columnSql: '(started_at DESC)' },
   { name: 'idx_jobs_game',    table: 'jobs',  columnSql: '(game_code, started_at DESC)' },
+  { name: 'idx_train_status', table: 'model_train_jobs', columnSql: '(status)' },
+  { name: 'idx_train_game',   table: 'model_train_jobs', columnSql: '(game_code, started_at DESC)' },
   { name: 'idx_login_created', table: 'login_attempts', columnSql: '(created_at DESC)' },
   { name: 'idx_login_email',  table: 'login_attempts', columnSql: '(email, created_at DESC)' },
   { name: 'idx_audit_created', table: 'audit_log', columnSql: '(created_at DESC)' },

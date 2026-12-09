@@ -44,7 +44,16 @@ score(j) = 平均_k T_k[最近一期第 k 位][j]
 - 最近 20 期，每期编码为 `N+1` 维多热向量（index 0 占位，1..N 表示号码）。
 - LSTM 输出每个号码的 logits，下游用温度 `T` 做 softmax：
   `softmax(logits / T)`。
-- 模型文件：`data/models/<gameCode>-model.json` + `.weights.bin`。
+- 模型文件：`data/models/<gameCode>-model.json` + `data/models/<gameCode>-weights.bin`
+  （`model.json` 的 `weightsManifest` 指向同名权重文件，两者必须成对）。
+- 训练入口：管理员 `/admin/train` 点击「开始训练」，或命令行
+  `npm run train:lstm -- <gameCode>`。训练在独立进程执行，同一彩种单飞；
+  完成后下一次预测自动加载新模型，无需重启。
+- 运行时优先 `@tensorflow/tfjs-node` 原生后端；平台没有可用 binding 时
+  （如 Windows + Node 25）自动退回纯 JS `@tensorflow/tfjs`，功能一致但更慢。
+- 模型迁移：`npm run model:bundle -- <gameCode>` 把本地产物打包成 ZIP，
+  在 `/admin/train` 上传导入；导入会校验 manifest 与权重大小，
+  同一彩种训练中拒绝导入。
 - **模型缺失时使用均匀分布**（不再随机采样），保证同一份数据、同一套参数的结果可复现。此时该分支等价于“无信息”，建议降低权重。
 
 ## 4. 权重与融合（`weight.ts` / `fuse.ts`）

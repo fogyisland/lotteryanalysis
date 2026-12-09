@@ -1,0 +1,101 @@
+// 训练脚本的参数解析（独立成模块以便单元测试）。
+//
+// 支持：
+//   npx tsx scripts/train-lstm.ts ssq
+//   npx tsx scripts/train-lstm.ts --game=ssq
+//   npx tsx scripts/train-lstm.ts --all
+//   npx tsx scripts/train-lstm.ts --game=ssq --epochs=50 --batch-size=32
+//   npx tsx scripts/train-lstm.ts --game=ssq --job-id=<uuid> --log-file=<path>
+//
+// 注意：--job-id 由后台任务 runner 传入，用于把训练进度写回 model_train_jobs；
+// --log-file 只用于命令行手动训练时把 stdout 镜像到文件，后台任务直接
+// 通过 spawn 的文件描述符重定向日志，不需要该参数。
+
+import type { GameCode } from '../../../app/lib/games';
+
+export const DEFAULT_EPOCHS = 100;
+export const DEFAULT_BATCH_SIZE = 32;
+export const MIN_EPOCHS = 1;
+export const MAX_EPOCHS = 500;
+export const MIN_BATCH_SIZE = 1;
+export const MAX_BATCH_SIZE = 512;
+
+export interface TrainArgs {
+  /** 单彩种训练；与 all 互斥，缺失时由调用方报错。 */
+  gameCode: GameCode | null;
+  all: boolean;
+  epochs: number | null;
+  batchSize: number | null;
+  jobId: string | null;
+  logFile: string | null;
+}
+
+export class TrainArgsError extends Error {}
+
+function readIntArg(flag: string, raw: string, min: number, max: number): number {
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < min || value > max) {
+    throw new TrainArgsError(`${flag} 需要 ${min}–${max} 之间的整数，收到：${raw}`);
+  }
+  return value;
+}
+
+export function parseTrainArgs(argv: string[]): TrainArgs {
+  const parsed: TrainArgs = {
+    gameCode: null,
+    all: false,
+    epochs: null,
+    batchSize: null,
+    jobId: null,
+    logFile: null,
+  };
+
+  for (const arg of argv) {
+    if (arg === '--all') {
+      parsed.all = true;
+      continue;
+    }
+    if (arg.startsWith('--game=')) {
+      parsed.gameCode = arg.slice('--game='.length) as GameCode;
+      continue;
+    }
+    if (arg.startsWith('--epochs=')) {
+      parsed.epochs = readIntArg('--epochs', arg.slice('--epochs='.length), MIN_EPOCHS, MAX_EPOCHS);
+      continue;
+    }
+    if (arg.startsWith('--batch-size=')) {
+      parsed.batchSize = readIntArg(
+        '--batch-size',
+        arg.slice('--batch-size='.length),
+        MIN_BATCH_SIZE,
+        MAX_BATCH_SIZE,
+      );
+      continue;
+    }
+    if (arg.startsWith('--job-id=')) {
+      const value = arg.slice('--job-id='.length).trim();
+      parsed.jobId = value.length > 0 ? value : null;
+      continue;
+    }
+    if (arg.startsWith('--log-file=')) {
+      const value = arg.slice('--log-file='.length).trim();
+      parsed.logFile = value.length > 0 ? value : null;
+      continue;
+    }
+    if (arg.startsWith('--')) {
+      throw new TrainArgsError(`未知参数：${arg}`);
+    }
+    // 位置参数：第一个视为彩种；多余的参数直接报错，避免静默忽略。
+    if (parsed.gameCode === null) {
+      parsed.gameCode = arg as GameCode;
+      continue;
+    }
+    throw new TrainArgsError(`多余的参数：${arg}`);
+  }
+
+  if (parsed.all && parsed.gameCode !== null) {
+    throw new TrainArgsError('--all 与单彩种参数不能同时使用');
+  }
+
+  return parsed;
+}

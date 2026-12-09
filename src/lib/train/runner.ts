@@ -1,0 +1,143 @@
+// 后台 LSTM 训练任务的启动器。
+//
+// 与采集任务（jobs/runner.ts）同一套模式：Server Action 只负责「启动」，
+// 训练进程独立运行，日志落文件，页面轮询状态。绝不把训练放进请求内同步执行。
+
+import { spawn, spawnSync, type ChildProcess, type SpawnOptions as NodeSpawnOptions } from 'node:child_process';
+import { closeSync, mkdirSync, openSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import {
+  findRunningTrainJobForGame, finishTrainJob, insertTrainJob, updateTrainJobStatus, randomUUID,
+} from './db';
+
+const TRAIN_TS = join(process.cwd(), 'scripts', 'train-lstm.ts');
+
+export interface SpawnTrainOptions {
+  gameCode: string;
+  triggerUserId: number | null;
+  epochs?: number;
+  batchSize?: number;
+  trigger?: string;
+}
+
+export interface SpawnTrainResult {
+  jobUuid: string;
+  pid: number | null;
+  logPath: string;
+}
+
+export class TrainRunningError extends Error {
+  constructor(public readonly existingJobUuid: string) {
+    super(`train job #${existingJobUuid} 正在跑`);
+  }
+}
+
+/** 训练日志固定在 data/raw 下（该目录已被 .gitignore 整体忽略）。 */
+export function trainLogPath(jobUuid: string): string {
+  return join('data', 'raw', 'train', '.log', `${jobUuid}.log`);
+}
+
+export async function spawnTrain(opts: SpawnTrainOptions): Promise<SpawnTrainResult> {
+  const existing = await findRunningTrainJobForGame(opts.gameCode);
+  if (existing) throw new TrainRunningError(existing.jobUuid);
+
+  const jobUuid = randomUUID();
+  const logPath = trainLogPath(jobUuid);
+
+  await insertTrainJob({
+    jobUuid,
+    gameCode: opts.gameCode,
+    scope: 'single',
+    status: 'pending',
+    triggerUserId: opts.triggerUserId,
+    pid: null,
+    logPath,
+    options: {
+      epochs: opts.epochs,
+      batchSize: opts.batchSize,
+      trigger: opts.trigger ?? 'manual',
+    },
+  });
+
+  // 上面的 findRunning 只能挡住「已有任务」的常规场景；两次点击几乎同时到达时
+  // 两者都可能通过检查并插入。插入后再确认自己是该彩种最早的活动任务：
+  // 依赖 id 自增 + 自动提交，后插入的一方必然看到先插入的记录，从而让出。
+  const owner = await findRunningTrainJobForGame(opts.gameCode);
+  if (!owner || owner.jobUuid !== jobUuid) {
+    await finishTrainJob(jobUuid, 'failed', '与并发训练任务冲突，已让出', 1);
+    throw new TrainRunningError(owner?.jobUuid ?? jobUuid);
+  }
+
+  let logFd: number | null = null;
+  try {
+    mkdirSync(dirname(logPath), { recursive: true });
+    // stdout/stderr 直接写文件：不经过父进程管道，避免长时间训练把管道缓冲写满。
+    logFd = openSync(logPath, 'a');
+
+    const args = [
+      'tsx', TRAIN_TS,
+      `--game=${opts.gameCode}`,
+      `--job-id=${jobUuid}`,
+    ];
+    if (opts.epochs !== undefined) args.push(`--epochs=${opts.epochs}`);
+    if (opts.batchSize !== undefined) args.push(`--batch-size=${opts.batchSize}`);
+
+    const spawnOpts: NodeSpawnOptions = {
+      detached: true,
+      stdio: ['ignore', logFd, logFd],
+      cwd: process.cwd(),
+      env: process.env,
+      windowsHide: true,
+    };
+    // Windows 上 npx 是 .cmd 包装脚本，必须经 shell 启动。
+    const isWindows = process.platform === 'win32';
+    const child: ChildProcess = spawn(
+      isWindows ? 'npx.cmd' : 'npx',
+      args,
+      { ...spawnOpts, shell: isWindows },
+    );
+
+    await updateTrainJobStatus(jobUuid, { status: 'running', pid: child.pid ?? null });
+    child.unref();
+
+    return { jobUuid, pid: child.pid ?? null, logPath };
+  } catch (error) {
+    await updateTrainJobStatus(jobUuid, {
+      status: 'failed',
+      error: `spawn failed: ${(error as Error).message ?? String(error)}`,
+      exitCode: 1,
+    });
+    throw error;
+  } finally {
+    if (logFd !== null) {
+      try {
+        closeSync(logFd);
+      } catch (error) {
+        console.error('[train-runner] 关闭日志文件描述符失败：', error);
+      }
+    }
+  }
+}
+
+/**
+ * 取消训练进程。
+ *
+ * Windows 下进程树是 cmd.exe → node/tsx，只 kill 顶层 pid 会留下真正的训练进程，
+ * 因此用 taskkill /T /F 整棵树一起结束；POSIX 下 SIGTERM 足够。
+ */
+export function cancelTrainByPid(pid: number): boolean {
+  if (process.platform === 'win32') {
+    const result = spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
+      windowsHide: true,
+    });
+    // 128 = 进程不存在（已经被 watchdog 或自己退出），视为取消成功。
+    return result.status === 0 || result.status === 128;
+  }
+  try {
+    process.kill(pid, 'SIGTERM');
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ESRCH') return true;
+    return false;
+  }
+}

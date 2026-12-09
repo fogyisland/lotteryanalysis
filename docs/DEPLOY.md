@@ -384,42 +384,91 @@ trained offline and committed as JSON artifacts.
 ### First-time deployment
 
 ```bash
-# 1. Install dependencies (includes tfjs-node)
+# 1. Install dependencies（tfjs-node 是 optionalDependencies：
+#    平台没有可用预编译包时安装不会失败，训练自动退回纯 JS 后端）
 npm install
 
-# 2. Train models (one game or all in parallel)
-npm run train:lstm -- ssq        # ~5-10 min per game
-npm run train:lstm -- --all      # all 8 games in parallel
+# 2. Train models — either from the admin UI or the CLI
+#    Admin UI: /admin/train → pick a game → 开始训练
+#    CLI (sequential for --all; native backend ~5-10 min per game):
+npm run train:lstm -- ssq
+npm run train:lstm -- --all
 
 # 3. Verify artifacts
 ls data/models/
-# Expected: ssq-model.json, dlt-model.json, ..., qlc-model.json
-#          + corresponding .weights.bin files
+# Expected: ssq-model.json, ssq-weights.bin, ..., qlc-weights.bin
 
-# 4. Restart Next.js to load models
-npm run dev     # or pm2 restart lottery
+# 4. No restart required
+#    The next prediction request loads the new model files lazily.
 ```
+
+The training script loads `.env.local` automatically, so the CLI no longer
+needs manually exported MYSQL_* variables. Web-triggered training inherits
+the Next.js process environment.
+
+### TensorFlow backend
+
+训练与推理优先使用 `@tensorflow/tfjs-node`（原生 C++ 后端）。它是
+optionalDependency：没有对应平台预编译 binding 时（例如 Windows + Node 25）
+`npm ci` 仍会成功，运行时自动退回纯 JS 的 `@tensorflow/tfjs`。
+纯 JS 后端功能一致，但训练慢一个数量级以上——100 epochs 约需数小时，
+适合低频离线训练，不适合频繁重训。训练日志首行会打印实际使用的后端。
+
 
 ### Without trained models
 
-If models are missing, the DlProvider falls back to a Dirichlet heuristic and
-displays "LSTM 模型未加载，使用启发式替补" in the UI. The engine still works
-with Bayes + Markov only.
+If models are missing, the DlProvider falls back to a **deterministic uniform
+distribution** and displays "LSTM 模型未加载，使用启发式替补" in the UI. The
+engine still works with Bayes + Markov only. Uniform output carries no
+information, so the adaptive weight mode will usually down-weight it; in
+manual mode set the DL weight to 0.
 
 ### Retraining
 
-Re-run `npm run train:lstm -- <gameCode>` any time. The script is idempotent
-and produces deterministic artifacts from MySQL data.
+Use `/admin/train` (background process, log page, per-game single-flight lock)
+or re-run `npm run train:lstm -- <gameCode>`. The script builds deterministic
+artifacts from MySQL data and rewrites `weightsManifest` so the saved weights
+match the inference-side filename.
+
+### Export / import models
+
+Train locally, deploy only the artifacts:
+
+```bash
+# On the machine with the historical data:
+npm run train:lstm -- ssq
+npm run model:bundle -- ssq
+# -> data/models/lottery-model-ssq-<timestamp>.zip
+
+# On the server: /admin/train → 模型迁移 → 导入本地训练的模型
+# (admin only, ZIP ≤ 32MB, rejected while the same game is training)
+```
+
+Import validates the ZIP layout, the game code, and the weight byte count
+against `weightsManifest` before replacing `data/models/<code>-model.json`
+and `<code>-weights.bin`. No restart is needed. The same panel exposes a
+「下载模型」 button per trained game for backups or moving models between
+servers.
 
 ### Storage
 
-- model.json: ~50KB per game, committed (topology only)
+- model.json: ~50KB per game, committed (topology + manifest)
 - weights.bin: ~1MB per game, gitignored (parameters)
+
+Logs for web-triggered training live under `data/raw/train/.log/<uuid>.log`
+(gitignored with the rest of `data/raw/`).
+
 
 ### Production deployment
 
-- tfjs-node requires native bindings matching the server platform (linux-x64,
-  darwin-arm64, etc.). Use `npm ci --platform=linux --arch=x64` for production.
-- If deployment fails to load native bindings, the fallback (Bayes + Markov)
-  still works.
+- `@tensorflow/tfjs-node` is declared in `optionalDependencies`: `npm ci` keeps
+  working on platforms without prebuilt bindings, but training then uses the
+  pure-JS backend (much slower). Install with native bindings where possible
+  (linux-x64, darwin-arm64, etc.) — do **not** use `npm ci --omit=optional`
+  if you want native training.
+- The admin training button spawns `npx tsx scripts/train-lstm.ts` from the
+  Next.js process, so `tsx` (currently in `devDependencies`) must remain
+  installed in the runtime environment. Keep the full `npm ci` output.
+- If the native binding is missing, inference still works: `DlProvider` loads
+  models through the pure-JS backend instead of falling back to Bayes + Markov only.
 

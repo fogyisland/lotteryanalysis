@@ -1,6 +1,8 @@
 import * as fs from 'node:fs';
 import * as crypto from 'node:crypto';
 import type { Tensor } from '@tensorflow/tfjs';
+import { loadLayersModelFromFile, loadTf } from '../tf';
+import { weightsPathForModel } from '../model-paths';
 import type { ScoringInput, ScoringProvider } from '../types';
 
 export interface DlProviderOptions {
@@ -16,7 +18,6 @@ export class DlProvider implements ScoringProvider {
   readonly name = 'dl' as const;
   private model: LoadedModel | null = null;
   private modelVersion: string = 'fallback';
-  private importTfjs: (() => Promise<typeof import('@tensorflow/tfjs')>) | null = null;
 
   constructor(
     private readonly gameCode: string,
@@ -82,17 +83,9 @@ export class DlProvider implements ScoringProvider {
       throw new Error(`model file not found: ${this.opts.modelPath}`);
     }
 
-    // Dynamic import to avoid loading tfjs unless needed
-    if (!this.importTfjs) {
-      this.importTfjs = async () => {
-        // Important: import tfjs-node FIRST to select native backend
-        await import('@tensorflow/tfjs-node');
-        return await import('@tensorflow/tfjs');
-      };
-    }
-    const tf = await this.importTfjs();
-
-    const model = await tf.loadLayersModel(`file://${this.opts.modelPath}`);
+    // 动态加载 tfjs，避免没用到模型时也把整个运行时读进内存。
+    const { tf } = await loadTf();
+    const model = await loadLayersModelFromFile(this.opts.modelPath);
     const wrapped: LoadedModel = {
       predict: async (input: number[][]) => {
         const x = tf.tensor3d([input]);
@@ -114,7 +107,7 @@ export class DlProvider implements ScoringProvider {
 
   private computeVersionHash(): string {
     const modelJson = fs.readFileSync(this.opts.modelPath, 'utf-8');
-    const weightsPath = this.opts.modelPath.replace('.json', '.weights.bin');
+    const weightsPath = weightsPathForModel(this.opts.modelPath);
     const weights = fs.existsSync(weightsPath) ? fs.readFileSync(weightsPath) : Buffer.alloc(0);
     const h = crypto.createHash('sha256');
     h.update(modelJson);

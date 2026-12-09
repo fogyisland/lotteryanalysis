@@ -3,3 +3,6 @@
 # weights.bin gitignored (large binary, regenerable via `npm run train:lstm`)
 *.bin
 !model.json
+# 训练/导出产生的临时文件与 ZIP（正常结束会删除；进程被杀时可能残留）
+.tmp-*
+*.zip

@@ -5,9 +5,9 @@
 // SQL 先取最近 N 期（倒序 + LIMIT），再在外层按 draw_date 正序返回，避免
 // 把最老一期当成当前状态（旧实现的马尔可夫/DL 分支就踩过这个坑）。
 
-import * as path from 'node:path';
 import type { Db } from '../db/client';
 import { GAME_META } from './game-meta';
+import { modelPath } from './model-paths';
 import { BayesProvider } from './providers/BayesProvider';
 import { MarkovProvider } from './providers/MarkovProvider';
 import { DlProvider } from './providers/DlProvider';
@@ -25,7 +25,6 @@ import type {
   SpecialResult,
 } from './types';
 
-const MODEL_DIR = path.join(process.cwd(), 'data', 'models');
 const MAX_HISTORY_DRAWS = 1000;
 
 /** 采集完成 / MCP / 定时推送使用的默认权重配置（与 PredictForm 默认值一致）。 */
@@ -39,11 +38,10 @@ export const DEFAULT_WEIGHT_CONFIG: WeightConfig = {
 };
 
 function getProviders(gameCode: string) {
-  const modelPath = path.join(MODEL_DIR, `${gameCode}-model.json`);
   return {
     bayes: new BayesProvider(),
     markov: new MarkovProvider(),
-    dl: new DlProvider(gameCode, { modelPath }),
+    dl: new DlProvider(gameCode, { modelPath: modelPath(gameCode) }),
   };
 }
 

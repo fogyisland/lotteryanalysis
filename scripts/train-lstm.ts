@@ -1,47 +1,138 @@
-// Offline training script for LSTM models per game.
-// Run: npm run train:lstm -- <gameCode>     (one game)
-//      npm run train:lstm -- --all          (all 8 games in parallel)
-//      npm run train:lstm -- --epochs 50    (override epochs)
+// LSTM 模型训练脚本。
 //
-// Output: data/models/<gameCode>-model.json (committed)
-//         data/models/<gameCode>-weights.bin (gitignored)
+// 手动训练：
+//   npm run train:lstm -- ssq
+//   npm run train:lstm -- --all
+//   npm run train:lstm -- ssq --epochs=50 --log-file=data/raw/train/manual.log
+//
+// 后台触发（由 /admin/train 的「开始训练」按钮启动）：
+//   npx tsx scripts/train-lstm.ts --game=ssq --job-id=<uuid>
+//   日志由 runner 通过文件描述符重定向，训练进度写回 model_train_jobs。
+//
+// 产物：
+//   data/models/<gameCode>-model.json   （拓扑 + weightsManifest）
+//   data/models/<gameCode>-weights.bin  （权重，gitignored）
+//
+// 关键点：tfjs 保存模型时默认把权重命名为 weights.bin，而推理端读取的是
+// <gameCode>-weights.bin。保存完成后必须改写 model.json 里的 weightsManifest，
+// 否则 tfjs 会按相对路径去找 weights.bin 而加载失败。
 
-import { pool } from '../src/lib/db/client';
-import { GAME_META } from '../src/lib/predict/game-meta';
-import type { GameCode } from '../app/lib/games';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { createWriteStream, type WriteStream } from 'node:fs';
+import { loadEnvFiles } from '../src/lib/mcp/load-env';
+import { GAME_META } from '../src/lib/predict/game-meta';
+import { MODELS_DIR, modelPath, weightsPath } from '../src/lib/predict/model-paths';
+import { loadTf, saveModelToDir } from '../src/lib/predict/tf';
+import {
+  DEFAULT_BATCH_SIZE, DEFAULT_EPOCHS, TrainArgsError, parseTrainArgs, type TrainArgs,
+} from '../src/lib/train/args';
+import type { GameCode } from '../app/lib/games';
 
-const MODELS_DIR = path.join(process.cwd(), 'data', 'models');
+// 保持既有导出（test/predict/train-lstm.test.ts 直接引用）。
+export { modelPath, weightsPath };
+
 const SEQUENCE_LENGTH = 20;
-const DEFAULT_EPOCHS = 100;
-const DEFAULT_BATCH_SIZE = 32;
 
-export function modelPath(gameCode: string): string {
-  return path.join(MODELS_DIR, `${gameCode}-model.json`);
+/** 训练的彩种白名单：GAME_META 的键即受支持彩种。 */
+function isKnownGame(code: string): code is GameCode {
+  return Object.prototype.hasOwnProperty.call(GAME_META, code);
 }
 
-export function weightsPath(gameCode: string): string {
-  return path.join(MODELS_DIR, `${gameCode}-weights.bin`);
+class TrainCancelledError extends Error {
+  constructor() {
+    super('训练已被取消');
+    this.name = 'TrainCancelledError';
+  }
+}
+
+let cancelled = false;
+let logStream: WriteStream | null = null;
+
+/**
+ * 把 stdout/stderr 同时镜像到日志文件（仅命令行手动训练用）。
+ * 后台任务由 runner 直接把 fd 重定向到日志文件，不会传 --log-file，
+ * 因此两条路径不会重复写同一行。
+ */
+function teeOutput(logPath: string): void {
+  fs.mkdirSync(path.dirname(logPath), { recursive: true });
+  logStream = createWriteStream(logPath, { flags: 'a' });
+  for (const stream of [process.stdout, process.stderr]) {
+    const original = stream.write.bind(stream) as (chunk: unknown) => boolean;
+    (stream.write as unknown) = (chunk: string | Buffer | Uint8Array): boolean => {
+      logStream?.write(typeof chunk === 'string' ? chunk : Buffer.from(chunk));
+      return original(chunk);
+    };
+  }
+}
+
+async function shutdown(): Promise<void> {
+  if (logStream) {
+    const stream = logStream;
+    logStream = null;
+    await new Promise<void>((resolve) => stream.end(() => resolve()));
+  }
+  try {
+    const { pool } = await import('../src/lib/db/client');
+    await pool.end();
+  } catch (error) {
+    console.error('[train-lstm] 释放数据库连接失败：', error);
+  }
+}
+
+function formatError(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  return String(error);
+}
+
+/** 把任务终态写回 model_train_jobs；cancelled 优先，不会覆盖已取消状态。 */
+async function finishJob(
+  jobId: string | null,
+  status: 'done' | 'failed' | 'cancelled',
+  error: string | null,
+  exitCode: number,
+): Promise<void> {
+  if (!jobId) return;
+  try {
+    const { finishTrainJob } = await import('../src/lib/train/db');
+    const updated = await finishTrainJob(jobId, status, error, exitCode);
+    if (!updated) {
+      console.log(`[train-lstm] job ${jobId} 已是终态，跳过状态覆盖（${status}）`);
+    }
+  } catch (dbError) {
+    console.error(`[train-lstm] 更新 model_train_jobs 失败：${formatError(dbError)}`);
+  }
+}
+
+interface TrainOneOptions {
+  epochs?: number;
+  batchSize?: number;
+  jobId?: string;
 }
 
 export async function trainOne(
   gameCode: GameCode,
-  options: { epochs?: number; batchSize?: number } = {}
+  options: TrainOneOptions = {},
 ): Promise<{ artifactPath: string }> {
+  if (cancelled) throw new TrainCancelledError();
+
   const epochs = options.epochs ?? DEFAULT_EPOCHS;
   const batchSize = options.batchSize ?? DEFAULT_BATCH_SIZE;
   const meta = GAME_META[gameCode];
-  // 与推理端保持同一套索引空间：真实号码先映射到 1..N，
+  if (!meta) throw new Error(`未知彩种：${gameCode}`);
+
+  // 与推理端保持同一套索引空间：真实号码先映射到 1..N；
   // 数字型彩种（3D/排列3/排列5/七星彩）的 0 也必须保留。
   const maxNum = meta.mainMax - meta.mainMin + 1;
 
-  // Import tfjs-node FIRST to select native backend
-  await import('@tensorflow/tfjs-node');
-  const tf = await import('@tensorflow/tfjs');
+  // 优先 tfjs-node 原生后端；平台没有可用 binding 时自动退回纯 JS。
+  const { tf, native } = await loadTf();
+  console.log(
+    `[train-lstm] TensorFlow 后端：${native ? 'tfjs-node（原生）' : 'tfjs（纯 JS，明显较慢）'}`,
+  );
+  const { pool } = await import('../src/lib/db/client');
 
-  // Load draws from MySQL：先倒序取最近 5000 期，再按时间正序喂给 LSTM，
-  // 否则序列方向是反的（最新一期会被当成序列起点）。
+  // 取最近 5000 期，外层按时间正序：LSTM 的序列方向必须是「旧 → 新」。
   const [rows] = await pool.query(
     `SELECT numbers_main FROM (
        SELECT numbers_main, draw_date
@@ -51,31 +142,44 @@ export async function trainOne(
        LIMIT 5000
      ) recent
      ORDER BY draw_date ASC`,
-    [gameCode]
+    [gameCode],
   );
-  const draws = (rows as Array<{ numbers_main: string }>).map((r) =>
-    (JSON.parse(r.numbers_main) as unknown[])
-      .map(Number)
-      .filter((n) => Number.isFinite(n))
-      .map((n) => n - meta.mainMin + 1)
-      .filter((n) => n >= 1 && n <= maxNum)
-  );
+  const draws = (rows as Array<{ numbers_main: string }>).map((row) => {
+    try {
+      const parsed: unknown = JSON.parse(row.numbers_main);
+      if (!Array.isArray(parsed)) return [];
+      return parsed
+        .map((item) => Number(item))
+        .filter((num) => Number.isFinite(num))
+        .map((num) => num - meta.mainMin + 1)
+        .filter((num) => num >= 1 && num <= maxNum);
+    } catch {
+      console.warn(`[train-lstm] ${gameCode} 存在无法解析的 numbers_main，已跳过该期`);
+      return [];
+    }
+  });
 
   if (draws.length < SEQUENCE_LENGTH + 1) {
-    throw new Error(`Not enough draws for ${gameCode}: ${draws.length} < ${SEQUENCE_LENGTH + 1}`);
+    throw new Error(
+      `Not enough draws for ${gameCode}: ${draws.length} < ${SEQUENCE_LENGTH + 1}`,
+    );
   }
 
-  // Build sequences: each input is (SEQUENCE_LENGTH, maxNum+1) multi-hot; label is the next draw
+  console.log(
+    `[train-lstm] ${gameCode}: ${draws.length} 期，序列长度 ${SEQUENCE_LENGTH}，`
+    + `maxNum=${maxNum}，epochs=${epochs}，batch=${batchSize}`,
+  );
+
+  // 输入是 (SEQUENCE_LENGTH, maxNum+1) 多热向量，标签是下一期。
   const xs: number[][][] = [];
   const ys: number[][] = [];
   for (let i = 0; i < draws.length - SEQUENCE_LENGTH; i++) {
-    const seq = draws.slice(i, i + SEQUENCE_LENGTH);
-    const matrix: number[][] = seq.map((draw) => {
+    const sequence = draws.slice(i, i + SEQUENCE_LENGTH);
+    const matrix: number[][] = sequence.map((draw) => {
       const row = new Array(maxNum + 1).fill(0);
       for (const num of draw) if (num >= 1 && num <= maxNum) row[num] = 1;
       return row;
     });
-    // 循环上界保证 i + SEQUENCE_LENGTH 一定在数组内。
     const next = draws[i + SEQUENCE_LENGTH]!;
     const label = new Array(maxNum + 1).fill(0);
     for (const num of next) if (num >= 1 && num <= maxNum) label[num] = 1;
@@ -86,7 +190,7 @@ export async function trainOne(
   const xTensor = tf.tensor3d(xs);
   const yTensor = tf.tensor2d(ys);
 
-  // Model: LSTM(64) on input (SEQUENCE_LENGTH, maxNum+1) → Dense(maxNum+1, sigmoid)
+  // 模型：LSTM(64) → Dense(maxNum+1, sigmoid)。
   const model = tf.sequential();
   model.add(tf.layers.lstm({
     units: 64,
@@ -99,48 +203,186 @@ export async function trainOne(
     loss: 'binaryCrossentropy',
   });
 
-  await model.fit(xTensor, yTensor, { epochs, batchSize });
+  try {
+    await model.fit(xTensor, yTensor, {
+      epochs,
+      batchSize,
+      callbacks: {
+        onEpochEnd: (epoch: number, logs?: { loss?: number }) => {
+          const loss = logs?.loss;
+          const step = epoch + 1;
+          if (step === 1 || step % 10 === 0 || step === epochs) {
+            console.log(
+              `[train-lstm] ${gameCode}: epoch ${step}/${epochs}`
+              + (typeof loss === 'number' && Number.isFinite(loss) ? ` loss=${loss.toFixed(4)}` : ''),
+            );
+          }
+        },
+      },
+    });
 
-  // Save model
-  if (!fs.existsSync(MODELS_DIR)) fs.mkdirSync(MODELS_DIR, { recursive: true });
-  const targetPath = `file://${MODELS_DIR}/${gameCode}`;
-  await model.save(targetPath);
+    if (cancelled) throw new TrainCancelledError();
 
-  // Cleanup
-  xTensor.dispose();
-  yTensor.dispose();
-  model.dispose();
+    fs.mkdirSync(MODELS_DIR, { recursive: true });
+    const tmpDir = path.join(MODELS_DIR, `.tmp-${gameCode}-${Date.now()}`);
+    fs.mkdirSync(tmpDir, { recursive: true });
 
-  const finalPath = modelPath(gameCode);
-  console.log(`[train-lstm] ${gameCode}: saved model to ${finalPath}`);
-  return { artifactPath: finalPath };
-}
+    try {
+      await saveModelToDir(model, tmpDir);
 
-export async function trainAll(options: { epochs?: number; batchSize?: number } = {}): Promise<void> {
-  const codes = Object.keys(GAME_META) as GameCode[];
-  await Promise.all(codes.map((c) => trainOne(c, options).catch((e) => {
-    console.error(`[train-lstm] ${c} failed:`, e);
-  })));
-}
+      const tmpModelJsonPath = path.join(tmpDir, 'model.json');
+      const tmpWeightsPath = path.join(tmpDir, 'weights.bin');
+      if (!fs.existsSync(tmpModelJsonPath) || !fs.existsSync(tmpWeightsPath)) {
+        throw new Error(`tfjs 保存产物不完整：${tmpDir}`);
+      }
 
-async function main() {
-  const args = process.argv.slice(2);
-  if (args.includes('--all')) {
-    await trainAll();
-  } else {
-    const gameCode = args[0] as GameCode;
-    if (!gameCode || !GAME_META[gameCode]) {
-      console.error('Usage: npm run train:lstm -- <gameCode>  OR  --all');
-      process.exit(1);
+      // 把 weightsManifest 的相对路径改成推理端约定的 <gameCode>-weights.bin。
+      const weightFileName = `${gameCode}-weights.bin`;
+      const raw: unknown = JSON.parse(fs.readFileSync(tmpModelJsonPath, 'utf8'));
+      const manifest = (raw as { weightsManifest?: Array<{ paths?: string[] }> }).weightsManifest;
+      if (Array.isArray(manifest)) {
+        for (const group of manifest) {
+          if (Array.isArray(group.paths) && group.paths.length > 0) {
+            group.paths = [weightFileName];
+          }
+        }
+      }
+      fs.writeFileSync(tmpModelJsonPath, JSON.stringify(raw), 'utf8');
+
+      // Windows 下目标文件可能被正在推理的进程短暂占用；先删后改名。
+      fs.rmSync(modelPath(gameCode), { force: true });
+      fs.rmSync(weightsPath(gameCode), { force: true });
+      fs.renameSync(tmpWeightsPath, weightsPath(gameCode));
+      fs.renameSync(tmpModelJsonPath, modelPath(gameCode));
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
     }
-    await trainOne(gameCode);
+
+    console.log(`[train-lstm] ${gameCode}: 模型已保存到 ${modelPath(gameCode)}`);
+    return { artifactPath: modelPath(gameCode) };
+  } finally {
+    xTensor.dispose();
+    yTensor.dispose();
+    model.dispose();
   }
-  await pool.end();
+}
+
+export async function trainAll(options: TrainOneOptions = {}): Promise<{ failed: string[] }> {
+  const codes = Object.keys(GAME_META) as GameCode[];
+  const failed: string[] = [];
+  // 串行训练：8 个 LSTM 同时 fit 会把内存和 CPU 打满，训练页也不支持并发。
+  for (const code of codes) {
+    if (cancelled) break;
+    try {
+      await trainOne(code, options);
+    } catch (error) {
+      if (error instanceof TrainCancelledError) break;
+      failed.push(code);
+      console.error(`[train-lstm] ${code} 训练失败：`, error);
+    }
+  }
+  return { failed };
+}
+
+async function main(): Promise<void> {
+  // 命令行训练不经过 Next.js，需要显式加载 .env.local（后台任务继承进程 env）。
+  loadEnvFiles();
+
+  let args: TrainArgs;
+  try {
+    args = parseTrainArgs(process.argv.slice(2));
+  } catch (error) {
+    if (error instanceof TrainArgsError) {
+      console.error(`[train-lstm] ${error.message}`);
+      console.error('Usage: npm run train:lstm -- <gameCode> | --all [--epochs=N] [--batch-size=N]');
+      process.exitCode = 1;
+      return;
+    }
+    throw error;
+  }
+
+  if (args.logFile) teeOutput(args.logFile);
+
+  const options: TrainOneOptions = {
+    epochs: args.epochs ?? undefined,
+    batchSize: args.batchSize ?? undefined,
+    jobId: args.jobId ?? undefined,
+  };
+
+  let status: 'done' | 'failed' | 'cancelled' = 'done';
+  let errorMessage: string | null = null;
+  let exitCode = 0;
+
+  if (args.all) {
+    try {
+      const { failed } = await trainAll(options);
+      if (cancelled) {
+        status = 'cancelled';
+        exitCode = 1;
+        errorMessage = null;
+      } else if (failed.length > 0) {
+        status = 'failed';
+        exitCode = 1;
+        errorMessage = `failed games: ${failed.join(',')}`;
+      }
+    } catch (error) {
+      status = 'failed';
+      exitCode = 1;
+      errorMessage = formatError(error);
+      console.error('[train-lstm] 批量训练失败：', error);
+    }
+  } else {
+    const gameCode = args.gameCode;
+    if (!gameCode || !isKnownGame(gameCode)) {
+      status = 'failed';
+      exitCode = 1;
+      errorMessage = `unknown game: ${gameCode ?? '(missing)'}`;
+      console.error(
+        `[train-lstm] 未知彩种：${gameCode ?? '(未提供)'}。可选：${Object.keys(GAME_META).join(', ')}`,
+      );
+    } else {
+      try {
+        await trainOne(gameCode, options);
+      } catch (error) {
+        if (error instanceof TrainCancelledError) {
+          status = 'cancelled';
+        } else {
+          status = 'failed';
+          errorMessage = formatError(error);
+          console.error(`[train-lstm] ${gameCode} 训练失败：`, error);
+        }
+        exitCode = 1;
+      }
+    }
+  }
+
+  process.exitCode = exitCode;
+  await finishJob(args.jobId, status, errorMessage, exitCode);
 }
 
 if (process.argv[1]?.endsWith('train-lstm.ts')) {
-  main().catch((e) => {
-    console.error(e);
-    process.exit(1);
+  process.on('SIGTERM', () => {
+    cancelled = true;
+    console.log('\n[!] 收到 SIGTERM，正在停止训练...');
   });
+  process.on('SIGINT', () => {
+    cancelled = true;
+    console.log('\n[!] 收到 SIGINT，正在停止训练...');
+  });
+
+  main()
+    .catch(async (error) => {
+      console.error(error);
+      process.exitCode = 1;
+      let jobId: string | null = null;
+      try {
+        jobId = parseTrainArgs(process.argv.slice(2)).jobId;
+      } catch {
+        jobId = null;
+      }
+      await finishJob(jobId, 'failed', formatError(error), 1);
+    })
+    .finally(async () => {
+      await shutdown();
+    });
 }

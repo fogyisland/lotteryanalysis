@@ -15,6 +15,10 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'backup.export': '导出备份',
   'settings.save': '保存设置',
   'logs.cleanup': '清理日志',
+  'model.train': '启动模型训练',
+  'model.train.cancel': '取消模型训练',
+  'model.export': '导出模型',
+  'model.import': '导入模型',
 };
 
 export function auditActionLabel(action: string): string {

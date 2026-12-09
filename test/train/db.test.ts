@@ -1,0 +1,132 @@
+import '../_lib/mock-client.js';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { getTestPool } from '../setup.js';
+import { truncateAllTables } from '../_lib/truncate.js';
+import {
+  cancelTrainJobRow,
+  countTrainJobsByStatus,
+  findRunningTrainJobForGame,
+  finishTrainJob,
+  getTrainJob,
+  insertTrainJob,
+  listRecentTrainJobs,
+  listRunningTrainJobs,
+  reapDeadTrainJobs,
+} from '../../src/lib/train/db.js';
+
+describe('model_train_jobs CRUD', () => {
+  function expectDate(value: Date | string | null): void {
+    if (value === null) {
+      expect(value).toBeNull();
+      return;
+    }
+    if (value instanceof Date) {
+      expect(value.toISOString()).toMatch(/^\d{4}-\d{2}-\d{2}/);
+      return;
+    }
+    expect(value).toMatch(/^\d{4}-\d{2}-\d{2}/);
+  }
+
+  beforeEach(async () => {
+    await truncateAllTables(getTestPool());
+  });
+
+  function baseJob(overrides: Partial<Parameters<typeof insertTrainJob>[0]> = {}) {
+    return {
+      jobUuid: 'train-1',
+      gameCode: 'ssq',
+      scope: 'single' as const,
+      status: 'pending' as const,
+      triggerUserId: null,
+      pid: null,
+      logPath: 'data/raw/train/.log/train-1.log',
+      options: { epochs: 50, batchSize: 32, trigger: 'manual' },
+      ...overrides,
+    };
+  }
+
+  it('insertTrainJob + getTrainJob 往返字段一致', async () => {
+    const inserted = await insertTrainJob(baseJob());
+    expect(inserted.id).toBeGreaterThan(0);
+    expectDate(inserted.startedAt);
+    expect(inserted.options).toEqual({ epochs: 50, batchSize: 32, trigger: 'manual' });
+
+    const fetched = (await getTrainJob('train-1'))!;
+    expect(fetched).not.toBeNull();
+    expect(fetched.gameCode).toBe('ssq');
+    expect(fetched.scope).toBe('single');
+    expect(fetched.status).toBe('pending');
+    expect(fetched.exitCode).toBeNull();
+    expect(fetched.error).toBeNull();
+  });
+
+  it('重复 job_uuid 抛错', async () => {
+    await insertTrainJob(baseJob());
+    await expect(insertTrainJob(baseJob())).rejects.toThrow();
+  });
+
+  it('findRunningTrainJobForGame 只返回 pending/running 中最早的一条', async () => {
+    await insertTrainJob(baseJob({ jobUuid: 'done-1', status: 'done' }));
+    expect(await findRunningTrainJobForGame('ssq')).toBeNull();
+
+    await insertTrainJob(baseJob({ jobUuid: 'running-1', status: 'running', pid: 1 }));
+    await insertTrainJob(baseJob({ jobUuid: 'pending-1', status: 'pending' }));
+    const owner = await findRunningTrainJobForGame('ssq');
+    expect(owner?.jobUuid).toBe('running-1');
+
+    // 其他彩种互不干扰。
+    expect(await findRunningTrainJobForGame('dlt')).toBeNull();
+  });
+
+  it('finishTrainJob 只允许活动任务进入终态', async () => {
+    await insertTrainJob(baseJob());
+    expect(await finishTrainJob('train-1', 'failed', 'boom', 1)).toBe(true);
+
+    const fetched = (await getTrainJob('train-1'))!;
+    expect(fetched.status).toBe('failed');
+    expect(fetched.error).toBe('boom');
+    expect(fetched.exitCode).toBe(1);
+    expectDate(fetched.finishedAt);
+
+    // 已经是终态，后到的写入必须影响 0 行（避免覆盖取消状态）。
+    expect(await finishTrainJob('train-1', 'done', null, 0)).toBe(false);
+  });
+
+  it('取消后训练进程回写 done 不会覆盖 cancelled', async () => {
+    await insertTrainJob(baseJob({ status: 'running', pid: 123 }));
+    expect(await cancelTrainJobRow('train-1', 'cancelled by admin')).toBe(true);
+    expect(await finishTrainJob('train-1', 'done', null, 0)).toBe(false);
+
+    const fetched = (await getTrainJob('train-1'))!;
+    expect(fetched.status).toBe('cancelled');
+    expect(fetched.error).toBe('cancelled by admin');
+    // 已取消的任务再次取消应返回 false（调用方按 not_running 处理）。
+    expect(await cancelTrainJobRow('train-1')).toBe(false);
+  });
+
+  it('listRunningTrainJobs / listRecentTrainJobs / countTrainJobsByStatus', async () => {
+    await insertTrainJob(baseJob({ jobUuid: 'a', status: 'done' }));
+    await insertTrainJob(baseJob({ jobUuid: 'b', status: 'running', pid: 1 }));
+    await insertTrainJob(baseJob({ jobUuid: 'c', status: 'pending' }));
+
+    expect((await listRunningTrainJobs()).map((job) => job.jobUuid)).toEqual(['b', 'c']);
+    expect((await listRecentTrainJobs(2)).map((job) => job.jobUuid)).toHaveLength(2);
+
+    const stats = await countTrainJobsByStatus();
+    expect(stats.total).toBe(3);
+    expect(stats.running).toBe(2);
+    expect(stats.done).toBe(1);
+    expect(stats.failed).toBe(0);
+  });
+
+  it('reapDeadTrainJobs 只清理 pid 已死的 running 任务', async () => {
+    await insertTrainJob(baseJob({ jobUuid: 'dead', status: 'running', pid: null }));
+    await insertTrainJob(baseJob({ jobUuid: 'alive', status: 'running', pid: process.pid }));
+    await insertTrainJob(baseJob({ jobUuid: 'pending', status: 'pending' }));
+
+    expect(await reapDeadTrainJobs()).toBe(1);
+    expect((await getTrainJob('dead'))!.status).toBe('failed');
+    expect((await getTrainJob('alive'))!.status).toBe('running');
+    expect((await getTrainJob('pending'))!.status).toBe('pending');
+  });
+});

@@ -11,6 +11,7 @@ const TABLES = [
   'winner_regions',
   'prize_tiers',
   'draws',
+  'model_train_jobs',
   'jobs',
   'settings',
   'users',
@@ -18,7 +19,7 @@ const TABLES = [
 ];
 
 /**
- * Empty all 7 tables between tests so `getTestPool()` (which is per-worker)
+ * Empty all tables between tests so `getTestPool()` (which is per-worker)
  * doesn't leak rows from one test into the next within the same file.
  *
  * Why `GET_LOCK('lottery_test_truncate')`: vitest runs test files in parallel

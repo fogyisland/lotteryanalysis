@@ -36,9 +36,16 @@ export default function BaguaPanel({ gameCode }: { gameCode: string }) {
   }, [gameCode, applicable, meta?.mainMax]);
 
   if (!applicable) {
+    // 只有主区是 0–9 的数字型彩种才能把号码映射到洛书九宫，选号型玩法（双色球 1–33、
+    // 大乐透 1–35 等）硬套会得到没有意义的推荐，所以这里明确说明原因，避免被当成故障。
     return (
       <div className="predict-disabled">
-        <p>本彩种非数字游戏（主区 {meta?.mainMax ?? '?'}），Bagua 推荐不适用。</p>
+        <p>
+          八卦推荐仅支持 0–9 的数字型彩种（3D、排列3、排列5、七星彩）。
+          本彩种主区为 {meta?.mainMin ?? '?'}–{meta?.mainMax ?? '?'}，属于选号玩法，
+          号码与九宫数字没有对应关系，因此该分支不参与本次预测。
+        </p>
+        <p className="muted">贝叶斯、马尔可夫、LSTM 等分支照常参与权重融合，不影响预测结果。</p>
       </div>
     );
   }

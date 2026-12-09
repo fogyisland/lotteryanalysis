@@ -15,7 +15,8 @@
     "typecheck": "tsc --noEmit",
     "migrate:mysql": "tsx scripts/migrate-sqlite-to-mysql.ts",
     "migrate:schema": "tsx --env-file=.env.local scripts/migrate-schema.ts",
-    "train:lstm": "tsx scripts/train-lstm.ts"
+    "train:lstm": "tsx scripts/train-lstm.ts",
+    "model:bundle": "tsx scripts/bundle-model.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
@@ -33,7 +34,6 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@tensorflow/tfjs-node": "^4.22.0",
     "@types/bcrypt": "^6.0.0",
     "@types/better-sqlite3": "^7.6.12",
     "@types/node": "^22.10.2",
@@ -43,5 +43,8 @@
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",
     "vitest": "^2.1.8"
+  },
+  "optionalDependencies": {
+    "@tensorflow/tfjs-node": "^4.22.0"
   }
 }
