@@ -77,10 +77,35 @@ export function listUsableModels(gameCode: string): ModelVersionRef[] {
 }
 
 /**
+ * 删除指定的历史版本（文件 + 可能的空目录）。
+ */
+export function deleteModelVersion(gameCode: string, version: string): void {
+  for (const file of [
+    historyModelPath(gameCode, version),
+    historyWeightsPath(gameCode, version),
+  ]) {
+    try {
+      fs.rmSync(file, { force: true });
+    } catch (error) {
+      console.error(`[model-versions] 删除 ${file} 失败：`, error);
+    }
+  }
+  try {
+    const dir = path.join(MODELS_HISTORY_DIR, gameCode);
+    if (fs.existsSync(dir) && fs.readdirSync(dir).length === 0) fs.rmdirSync(dir);
+  } catch {
+    // 目录清理失败不影响主流程
+  }
+}
+
+/**
  * 清理超出保留数量的历史版本（保留最近 keep 个）。
  *
  * 返回被删除的版本号。**当前生效的模型永远不动**（它在 data/models/ 根目录，
  * 不在 history/ 里）。
+ *
+ * 注意：按时间保留只是兜底，真正的保留策略见 version-eval.ts 的
+ * selectVersionsToKeep —— 那里按**评分**择优保留。
  */
 export function pruneModelVersions(gameCode: string, keep: number = MAX_MODEL_VERSIONS): string[] {
   const versions = listModelVersions(gameCode);
@@ -88,23 +113,7 @@ export function pruneModelVersions(gameCode: string, keep: number = MAX_MODEL_VE
 
   const removed = versions.slice(keep).sort(); // 按时间从旧到新返回
   for (const version of removed) {
-    for (const file of [
-      historyModelPath(gameCode, version),
-      historyWeightsPath(gameCode, version),
-    ]) {
-      try {
-        fs.rmSync(file, { force: true });
-      } catch (error) {
-        console.error(`[model-versions] 删除 ${file} 失败：`, error);
-      }
-    }
-  }
-  // 目录空了也一并删掉，避免留下空壳目录
-  try {
-    const dir = path.join(MODELS_HISTORY_DIR, gameCode);
-    if (fs.existsSync(dir) && fs.readdirSync(dir).length === 0) fs.rmdirSync(dir);
-  } catch {
-    // 目录清理失败不影响主流程
+    deleteModelVersion(gameCode, version);
   }
   return removed;
 }

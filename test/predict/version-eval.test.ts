@@ -110,3 +110,48 @@ describe('模型版本评测', () => {
     expect(recorded).toBeGreaterThanOrEqual(0);
   });
 });
+
+describe('保留策略：按评分择优', () => {
+  it('评分最好的留下，评分最差的被清理；最近的几个无条件保留', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const { selectVersionsToKeep } = await import('../../src/lib/predict/version-eval');
+    const { listModelVersions } = await import('../../src/lib/predict/model-paths');
+    const { MODELS_HISTORY_DIR } = await import('../../src/lib/predict/model-paths');
+
+    const game = 'zz-score-test';
+    const dir = path.join(MODELS_HISTORY_DIR, game);
+    fs.rmSync(dir, { recursive: true, force: true });
+
+    // 6 个版本：v1 最老 … v6 最新
+    const versions = Array.from({ length: 6 }, (_, i) => `2026120${i + 1}-000000-s${i}`);
+    for (const v of versions) {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, `${v}-model.json`), '{}', 'utf8');
+      fs.writeFileSync(path.join(dir, `${v}-weights.bin`), 'x', 'utf8');
+    }
+
+    const pool = getTestPool();
+    // v1 评分最好（3 中），v2/v3 中等，v4 最差（0 中）
+    for (const [version, hits] of [['20261201-000000-s0', 3], ['20261202-000000-s1', 2], ['20261203-000000-s2', 1], ['20261204-000000-s3', 0]] as const) {
+      await pool.query(
+        `INSERT INTO model_predictions
+           (game_code, version, predicted_at, top_combos, hits, scored_at)
+         VALUES(?, ?, '2026-01-01 00:00:00', ?, ?, NOW())`,
+        [game, version, JSON.stringify([[1, 2, 3, 4, 5, 6]]), hits],
+      );
+    }
+
+    // 保留 4 个：最近 2 个（v6、v5）+ 评分最好的 2 个（v1、v2）
+    const { keep, remove } = await selectVersionsToKeep(pool, game as never, 4, 2);
+    expect(keep).toContain('20261206-000000-s5'); // 最近
+    expect(keep).toContain('20261205-000000-s4'); // 最近
+    expect(keep).toContain('20261201-000000-s0'); // 评分最好
+    expect(keep).toContain('20261202-000000-s1'); // 评分次好
+    expect(remove).toContain('20261204-000000-s3'); // 评分最差
+    expect(remove).toContain('20261203-000000-s2');
+
+    fs.rmSync(dir, { recursive: true, force: true });
+    expect(listModelVersions(game)).toEqual([]);
+  });
+});

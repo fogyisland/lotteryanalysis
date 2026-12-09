@@ -23,7 +23,7 @@ import { createWriteStream, type WriteStream } from 'node:fs';
 import { loadEnvFiles } from '../src/lib/mcp/load-env';
 import { GAME_META } from '../src/lib/predict/game-meta';
 import { MODELS_DIR, MODELS_HISTORY_DIR, modelPath, weightsPath } from '../src/lib/predict/model-paths';
-import { makeVersion, pruneModelVersions, MAX_MODEL_VERSIONS } from '../src/lib/predict/model-versions';
+import { makeVersion, deleteModelVersion, MAX_MODEL_VERSIONS } from '../src/lib/predict/model-versions';
 import { loadTf, saveModelToDir } from '../src/lib/predict/tf';
 import { deriveSeed, withSeededRandom } from '../src/lib/train/reproducible';
 import type { Db } from '../src/lib/db/client';
@@ -320,10 +320,22 @@ export async function trainOne(
       );
       fs.copyFileSync(weightsPath(gameCode), path.join(historyDir, `${version}-weights.bin`));
 
-      // 只保留最近 10 个历史版本（当前生效的模型不算在内）。
-      const removed = pruneModelVersions(gameCode);
-      if (removed.length > 0) {
-        console.log(`[train-lstm] ${gameCode}: 清理旧版本 ${removed.length} 个（保留 ${MAX_MODEL_VERSIONS} 个）`);
+      // 保留策略：最近的几个 + **评分最好**的几个（评分 = 历史平均命中个数）。
+      // 刚训出来的版本还没被评测过，所以不能只按评分删。
+      try {
+        const { selectVersionsToKeep } = await import('../src/lib/predict/version-eval');
+        const { remove } = await selectVersionsToKeep(pool, gameCode, MAX_MODEL_VERSIONS);
+        for (const old of remove) {
+          deleteModelVersion(gameCode, old);
+        }
+        if (remove.length > 0) {
+          console.log(
+            `[train-lstm] ${gameCode}: 清理 ${remove.length} 个旧版本`
+            + `（保留 ${MAX_MODEL_VERSIONS} 个：最近的 3 个 + 评分最好的）`,
+          );
+        }
+      } catch (error) {
+        console.error(`[train-lstm] 清理旧版本失败（不影响本次训练）：${(error as Error).message}`);
       }
 
       // 记录训练指标：最终损失 + 模型版本 + 数据快照。

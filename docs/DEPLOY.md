@@ -579,9 +579,13 @@ servers.
 ### 模型版本与评测
 
 每次训练除了更新当前生效的模型，还会把产物再存一份到
-`data/models/history/<彩种>/<版本>-model.json|weights.bin`（**每个彩种保留最近
-10 个版本**），并在 `model_train_jobs` 记录 `final_loss` / `artifact_version` /
-`data_snapshot`（训练时数据里的最后一期）。
+`data/models/history/<彩种>/<版本>-model.json|weights.bin`，并在
+`model_train_jobs` 记录 `final_loss` / `artifact_version` / `data_snapshot`
+（训练时数据里的最后一期）。
+
+保留策略是「**最近的 3 个 + 评分最好的若干个**」，共 10 个：
+刚训出来的版本还没被评测过（没有评分），按评分删会把它立刻删掉，所以最近的
+几个无条件保留，剩下的名额按历史平均命中个数择优。评分不出来的版本排在后面。
 
 训练**固定了随机源**（`src/lib/train/reproducible.ts`）：种子由「彩种 + 轮数 +
 批大小 + 数据快照」派生，因此

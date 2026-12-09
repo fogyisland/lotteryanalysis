@@ -14,7 +14,8 @@
 
 import type { Db } from '../db/client';
 import { DlProvider } from './providers/DlProvider';
-import { listUsableModels } from './model-versions';
+import { listUsableModels, MAX_MODEL_VERSIONS } from './model-versions';
+import { listModelVersions } from './model-paths';
 import type { GameCode } from '../../../app/lib/games';
 
 /** 一次预测里记录每个版本的前几组推荐。 */
@@ -191,6 +192,64 @@ export async function evaluatePendingPredictions(db: Db, gameCode: GameCode): Pr
     scored++;
   }
   return scored;
+}
+
+/**
+ * 决定保留哪些历史版本。
+ *
+ * 保留策略是「**最近的几个 + 评分最好的几个**」：
+ *   · 最近 `recentToKeep` 个无条件保留 —— 它们才刚训出来，还没被评测过，
+ *     按评分排会被立刻删掉；
+ *   · 剩下的名额按**评分**（历史平均命中个数）从高到低填。
+ *
+ * 没有评分的版本排在有评分的后面（按时间，新的在前）。
+ * 评分相同时样本多的优先。
+ */
+export async function selectVersionsToKeep(
+  db: Db,
+  gameCode: GameCode,
+  keep: number = MAX_MODEL_VERSIONS,
+  recentToKeep: number = 3,
+): Promise<{ keep: string[]; remove: string[] }> {
+  const versions = listModelVersions(gameCode); // 新的在前
+  if (versions.length <= keep) return { keep: versions, remove: [] };
+
+  const [rows] = await db.query(
+    `SELECT version, AVG(hits) AS avg_hits, COUNT(*) AS samples
+       FROM model_predictions
+      WHERE game_code = ? AND hits IS NOT NULL AND version <> 'current'
+      GROUP BY version`,
+    [gameCode],
+  );
+  const scores = new Map<string, { avg: number; samples: number }>();
+  for (const row of rows as Array<Record<string, number | string>>) {
+    scores.set(String(row.version), {
+      avg: Number(row.avg_hits ?? 0),
+      samples: Number(row.samples ?? 0),
+    });
+  }
+
+  const protectedCount = Math.min(recentToKeep, keep);
+  const protectedVersions = versions.slice(0, protectedCount);
+  const rest = versions.slice(protectedCount);
+
+  const ranked = [...rest].sort((a, b) => {
+    const sa = scores.get(a);
+    const sb = scores.get(b);
+    if (!sa && !sb) return 0; // 都没评分 → 保持原顺序（新的在前）
+    if (!sa) return 1; // 没评分的排后面
+    if (!sb) return -1;
+    if (sb.avg !== sa.avg) return sb.avg - sa.avg; // 评分高的在前
+    if (sb.samples !== sa.samples) return sb.samples - sa.samples;
+    return 0;
+  });
+
+  const kept = [
+    ...protectedVersions,
+    ...ranked.slice(0, Math.max(0, keep - protectedCount)),
+  ];
+  const keptSet = new Set(kept);
+  return { keep: kept, remove: versions.filter((v) => !keptSet.has(v)) };
 }
 
 /**
