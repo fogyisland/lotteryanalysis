@@ -8,6 +8,7 @@ import { writeAudit } from '../../../../src/lib/audit';
 import {
   bumpSessionEpoch, countAdmins, createUser, deleteUser, listUsers, resetUserPassword, updateUserRole,
 } from '../../../../src/lib/auth/users';
+import { revokeUserTokens } from '../../../../src/lib/mcp/tokens';
 import {
   EmailTakenError, InvalidEmailError, PasswordTooShortError,
 } from '../../../../src/lib/auth/errors';
@@ -146,7 +147,12 @@ export async function createUserAction(input: CreateUserInput): Promise<UserActi
   }
 }
 
-/** 重置密码：同时让该用户所有旧会话立即失效。 */
+/**
+ * 重置密码：同时让该用户所有旧会话立即失效，**并吊销他的 MCP 令牌**。
+ *
+ * 为什么要连带吊销令牌：重置密码是「账号凭据可能泄露」的应急处置。如果只断网页
+ * 会话、留着 MCP 令牌，那等于没改 —— 泄露者照样能用令牌调接口。
+ */
 export async function resetPasswordAction(userId: number, password: string): Promise<UserActionResult> {
   const guard = await requireAdminAction();
   if (!guard.ok) return fail(guard.error);
@@ -159,13 +165,14 @@ export async function resetPasswordAction(userId: number, password: string): Pro
     if (!target) return fail('not_found');
 
     await resetUserPassword(pool, id, password);
+    const revokedTokens = await revokeUserTokens(pool, id);
     await writeAudit(pool, {
       actorId: guard.session.userId,
       actorEmail: guard.session.email,
       action: 'user.reset_password',
       targetType: 'user',
       targetId: String(id),
-      detail: target.email,
+      detail: `${target.email}（同时吊销 ${revokedTokens} 个 MCP 令牌）`,
       ip: guard.ip,
     });
     revalidatePath('/admin/users');

@@ -178,6 +178,24 @@ export async function revokeToken(
   return ((info as { affectedRows?: number }).affectedRows ?? 0) > 0;
 }
 
+/**
+ * 吊销某个用户的**全部**生效令牌，返回吊销了几条。
+ *
+ * 什么时候用：账号凭据疑似泄露时的应急处置 —— 重置密码的同时把他的 MCP 令牌
+ * 也断掉（否则「改了密码但令牌还能用」等于没改）。
+ *
+ * 与「强制下线」的区别：强制下线只踢网页会话（epoch+1），不动 MCP 令牌 ——
+ * 那通常是管理员临时把人踢出后台，不是账号被盗。
+ */
+export async function revokeUserTokens(db: Db, userId: number): Promise<number> {
+  const [info] = await db.query(
+    `UPDATE mcp_tokens SET status = 'revoked', revoked_at = NOW()
+      WHERE user_id = ? AND status = 'active'`,
+    [userId],
+  );
+  return (info as { affectedRows?: number }).affectedRows ?? 0;
+}
+
 /** 令牌是否已过期（按当前时间判断，不用数据库时钟）。 */
 export function isExpired(record: { expires_at: DbDate }, now = new Date()): boolean {
   const expires = toTimestamp(record.expires_at);

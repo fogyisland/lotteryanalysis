@@ -118,3 +118,28 @@ describe('revokeMcpTokenAction', () => {
     expect(await revokeMcpTokenAction(1)).toEqual({ ok: false, error: 'no_session' });
   });
 });
+
+describe('管理员重置密码 → 连带吊销 MCP 令牌', () => {
+  it('令牌立刻失效（凭据泄露的应急处置要断掉所有凭据）', async () => {
+    const pool = getTestPool();
+    const adminId = await makeUser('admin@test.local', 'admin');
+    const victimId = await makeUser('victim@test.local', 'member');
+    const { createToken, resolveToken } = await import('../../src/lib/mcp/tokens');
+    const { token } = await createToken(pool, { userId: victimId, label: 'x', scope: 'query' });
+    expect(await resolveToken(pool, token)).not.toBeNull();
+
+    vi.spyOn(session, 'getSession').mockResolvedValue({
+      userId: adminId,
+      email: 'admin@test.local',
+      role: 'admin',
+    } as Awaited<ReturnType<typeof session.getSession>>);
+
+    const { resetPasswordAction } = await import('../../app/admin/(authed)/users/actions');
+    const r = await resetPasswordAction(victimId, 'NewPassword123');
+    expect(r.ok).toBe(true);
+
+    const tokens = await listUserTokens(pool, victimId);
+    expect(tokens[0]!.status).toBe('revoked');
+    expect(await resolveToken(pool, token)).toBeNull();
+  });
+});

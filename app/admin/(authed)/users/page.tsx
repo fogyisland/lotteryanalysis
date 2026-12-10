@@ -95,7 +95,8 @@ export default async function UsersPage() {
 
       <p className="admin-hint-note">
         <span aria-hidden="true">ⓘ</span>
-        角色调整立即生效；重置密码或强制下线会让该用户所有旧会话立即失效。
+        角色调整立即生效；重置密码或强制下线会让该用户所有旧会话立即失效
+        —— 重置密码还会一并吊销他的 MCP 令牌（强制下线只影响网页会话）。
       </p>
 
       <CreateUserForm />
