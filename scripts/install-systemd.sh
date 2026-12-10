@@ -50,6 +50,20 @@ QUOTA=$(( CORES * 90 ))
 cp "$SERVICE_FILE" /etc/systemd/system/lottery.service
 sed -i "s|^CPUQuota=.*|CPUQuota=${QUOTA}%|" /etc/systemd/system/lottery.service
 
+# node 路径：单元里默认写死 /usr/bin/node（apt 装 node 就是这个路径），
+# 但用 nvm 装的机器上没有它 → 服务会报 "Command /usr/bin/node is not executable"。
+# 这里按当前 shell 里实际的 node 绝对路径改写。
+NODE_BIN="$(command -v node || true)"
+if [[ -n "$NODE_BIN" && "$NODE_BIN" != "/usr/bin/node" ]]; then
+  if [[ ! -x "$NODE_BIN" ]]; then
+    echo "警告：$NODE_BIN 对服务用户不可执行，ExecStart 保持 /usr/bin/node" >&2
+  else
+    sed -i "s|^ExecStart=.*|ExecStart=${NODE_BIN} /opt/lottery/.next/standalone/server.js|" \
+      /etc/systemd/system/lottery.service
+    echo "ExecStart 里的 node 路径已改成 $NODE_BIN"
+  fi
+fi
+
 systemctl daemon-reload
 systemctl enable lottery.service
 echo "installed. CPUQuota=${QUOTA}%（${CORES} 核，留 10% 余量）"

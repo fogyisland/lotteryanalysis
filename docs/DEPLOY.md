@@ -190,6 +190,12 @@ sudo -u lottery cp -r .next/static .next/standalone/.next/
 > （`scripts/copy-to-up.py`）检测到 dev server 在跑会直接拒绝打包，
 > 就是为了避免这个坑。
 
+> **node 路径**：单元里的 `ExecStart=/usr/bin/node …` 是 apt 装 node 时的路径。
+> 如果 node 是用 **nvm** 装的（`/home/<用户>/.nvm/versions/node/…`），这个路径
+> 不存在，服务会报 `Command /usr/bin/node is not executable`。
+> `scripts/install-systemd.sh` 会按当前 shell 里实际的 `node` 绝对路径自动改写
+> 这一行；手动装单元的话，把 `ExecStart` 里的路径改成 `command -v node` 的输出。
+
 构建产物的体积：`.next/standalone/` 里 `node_modules` 占大头（约 280 MB，
 standalone 会把运行时依赖复制进去）。`data/`（采集存档、模型、备份）、
 `test/`（测试夹具）、`Up/`（交付包目录）**不**进产物 —— 这是
