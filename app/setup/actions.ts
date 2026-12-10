@@ -3,7 +3,8 @@
 import { redirect } from 'next/navigation';
 import { createPool } from 'mysql2/promise';
 import { pool, resetPool } from '../../src/lib/db/client';
-import { writeDbConfigFile } from '../../src/lib/db/setup-config';
+import { updateEnvFile, dbEnvValues } from '../../src/lib/db/setup-config';
+import { setDbConnectionOverride } from '../../src/lib/db/config';
 import { countUsers, registerUser } from '../../src/lib/auth/users';
 import { createSession } from '../../src/lib/auth/session';
 import { writeSetting, getSiteConfig } from '../../src/lib/settings';
@@ -45,8 +46,10 @@ export async function setupDatabaseAction(
   if (!user) return { ok: false, error: 'invalid_user' };
   if (!database) return { ok: false, error: 'invalid_database' };
 
-  // 用**填写的**配置单独试连 —— 不能走全局 pool：环境变量里的 MYSQL_* 优先级更高，
-  // 走 pool 的话测的其实是环境变量那份，用户填错了也照样「连接成功」。
+  const config = { host, port, user, password, database, poolSize: poolSize || 10 };
+
+  // 用**填写的**配置单独试连 —— 不能走全局 pool：进程环境变量里的 MYSQL_* 优先级
+  // 更高，走 pool 的话测的其实是环境变量那份，用户填错了也照样「连接成功」。
   const probe = createPool({
     host,
     port,
@@ -60,9 +63,12 @@ export async function setupDatabaseAction(
     const [rows] = await probe.query('SELECT DATABASE() AS db, VERSION() AS ver');
     const info = (rows as Array<{ db: string; ver: string }>)[0];
 
-    // 连上了才落盘：连不上就别留下一个坏配置。
-    writeDbConfigFile({ host, port, user, password, database, poolSize: poolSize || 10 });
-    // 丢掉旧池，让下一次查询按新配置重建（不需要重启服务）。
+    // 连上了才落盘：连不上就别在 .env 里留下一个坏配置。
+    // 只改 MYSQL_* 这几个键，.env 里其它内容（SECRET / MCP_TOKEN…）原样保留。
+    updateEnvFile(dbEnvValues(config));
+    // 当前进程立刻生效（环境变量是启动时读的，改 .env 不会自动刷新），
+    // 下次重启则由 systemd 的 EnvironmentFile 读同一份 .env。
+    setDbConnectionOverride(config);
     resetPool();
 
     return {

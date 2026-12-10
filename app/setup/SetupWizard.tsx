@@ -77,9 +77,10 @@ export function SetupWizard({ defaultSiteName, defaultTagline }: { defaultSiteNa
         <form action={dbAction} className="setup-form">
           <h2>连接数据库</h2>
           <p className="muted">
-            填写 MySQL 连接信息。保存后会写入 <code>data/db.json</code>（仅属主可读），
-            并立即重连生效 —— 不需要重启服务。若部署时已在 <code>.env</code> 里配过
-            MYSQL_*，这里填的内容只作为兜底，不会覆盖环境变量。
+            填写 MySQL 连接信息。保存后会写入部署目录下的 <code>.env</code>
+            （只改 MYSQL_* 这几行，SECRET / MCP_TOKEN 等原样保留），并立即重连生效
+            —— 不需要重启服务。若部署时已在 <code>.env</code> 里配过 MYSQL_*，
+            这里填的内容会覆盖同一份文件里的同名键。
           </p>
 
           <div className="setup-field-grid">

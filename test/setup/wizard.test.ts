@@ -3,11 +3,18 @@
 // 初始化向导四页：数据库连接 → 管理员 → 网站名称 → 初始化与 seeds。
 import '../_lib/mock-client.js';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { getTestPool } from '../setup.js';
 import { truncateAllTables } from '../_lib/truncate.js';
 import { countUsers } from '../../src/lib/auth/users';
-import { readDbConfigFile, writeDbConfigFile, deleteDbConfigFile } from '../../src/lib/db/setup-config';
-import { describeDbConfig, getPoolConfig, readEnvDbConfig } from '../../src/lib/db/config';
+import {
+  parseEnvFile, readEnvFile, updateEnvFile, dbEnvValues, envFilePath,
+} from '../../src/lib/db/setup-config';
+import {
+  describeDbConfig, getPoolConfig, readEnvDbConfig, clearDbConnectionOverride,
+} from '../../src/lib/db/config';
 import { getSiteConfig, getSiteName } from '../../src/lib/settings';
 
 vi.mock('next/headers', () => ({ headers: vi.fn(async () => new Headers()) }));
@@ -23,13 +30,20 @@ function fd(fields: Record<string, string>): FormData {
   return f;
 }
 
+let tmpEnv: string;
+
 beforeEach(async () => {
   await truncateAllTables(getTestPool());
-  deleteDbConfigFile();
+  // 指向临时 .env：向导写的是部署目录下的 .env，不能写到仓库真的 .env 上。
+  tmpEnv = join(mkdtempSync(join(tmpdir(), 'lottery-env-')), '.env');
+  process.env.LOTTERY_ENV_FILE = tmpEnv;
+  clearDbConnectionOverride();
 });
 
 afterEach(async () => {
-  deleteDbConfigFile();
+  delete process.env.LOTTERY_ENV_FILE;
+  clearDbConnectionOverride();
+  rmSync(tmpEnv, { force: true });
   vi.restoreAllMocks();
 });
 
@@ -46,18 +60,20 @@ describe('第 ① 页：数据库连接', () => {
       .toEqual({ ok: false, error: 'invalid_database' });
   });
 
-  it('连不上 → connect_failed（不写配置文件）', async () => {
+  it('连不上 → connect_failed（不写 .env）', async () => {
     const { setupDatabaseAction } = await import('../../app/setup/actions');
     const r = await setupDatabaseAction(null, fd({
       host: '127.0.0.1', port: '1', user: 'nobody', password: 'x', database: 'nope',
     }));
     expect(r).toEqual({ ok: false, error: 'connect_failed' });
-    expect(readDbConfigFile()).toBeNull();
+    expect(readEnvFile()).toEqual({});
   });
 
-  it('连接成功 → 写入配置文件并能读回', async () => {
+  it('连接成功 → 写进 .env 并保留文件里其它键', async () => {
     const { setupDatabaseAction } = await import('../../app/setup/actions');
-    // 用测试库自身的连接信息（环境变量里就有）
+    // 先放一个别的键，验证不会被冲掉
+    updateEnvFile({ SESSION_SECRET: 'keep-me' });
+
     const env = readEnvDbConfig()!;
     const r = await setupDatabaseAction(null, fd({
       host: env.host, port: String(env.port), user: env.user,
@@ -65,23 +81,65 @@ describe('第 ① 页：数据库连接', () => {
     }));
     expect(r.ok).toBe(true);
 
-    const written = readDbConfigFile();
-    expect(written).not.toBeNull();
-    expect(written!.host).toBe(env.host);
-    expect(written!.user).toBe(env.user);
-    expect(written!.database).toBe(env.database);
+    const written = readEnvFile();
+    expect(written.SESSION_SECRET).toBe('keep-me');
+    expect(written.MYSQL_HOST).toBe(env.host);
+    expect(written.MYSQL_USER).toBe(env.user);
+    expect(written.MYSQL_DATABASE).toBe(env.database);
+    // 写进 .env 后，进程内立刻生效（环境变量是启动时读的）
+    expect(describeDbConfig().source).toBe('override');
+  });
+});
+
+describe('.env 解析与更新', () => {
+  it('解析：注释、空行、export、引号、行尾注释', () => {
+    const parsed = parseEnvFile([
+      '# 注释',
+      '',
+      'MYSQL_HOST=db.local',
+      'export MYSQL_PORT=3307',
+      'SESSION_SECRET="abc#123"',
+      "OTHER='x y'",
+      'PLAIN=value # 行尾注释',
+      'BAD_LINE',
+    ].join('\n'));
+    expect(parsed.MYSQL_HOST).toBe('db.local');
+    expect(parsed.MYSQL_PORT).toBe('3307');
+    expect(parsed.SESSION_SECRET).toBe('abc#123');
+    expect(parsed.OTHER).toBe('x y');
+    expect(parsed.PLAIN).toBe('value');
+    expect(parsed.BAD_LINE).toBeUndefined();
+  });
+
+  it('更新同名键：只保留第一处，值被替换，其它键不动', () => {
+    updateEnvFile({ MYSQL_HOST: 'new-host', NEW_KEY: 'v' });
+    updateEnvFile({ MYSQL_HOST: 'newer-host' });
+    const values = readEnvFile();
+    expect(values.MYSQL_HOST).toBe('newer-host');
+    expect(values.NEW_KEY).toBe('v');
+    // 文件里 MYSQL_HOST 只出现一次
+    const content = readFileSync(envFilePath(), 'utf8');
+    expect(content.match(/^MYSQL_HOST=/gm)?.length).toBe(1);
+  });
+
+  it('dbEnvValues 覆盖连接所需的六个键', () => {
+    const values = dbEnvValues({
+      host: 'h', port: 3306, user: 'u', password: 'p', database: 'd', poolSize: 10,
+    });
+    expect(Object.keys(values).sort()).toEqual([
+      'MYSQL_DATABASE', 'MYSQL_HOST', 'MYSQL_PASSWORD', 'MYSQL_POOL_SIZE', 'MYSQL_PORT', 'MYSQL_USER',
+    ]);
   });
 });
 
 describe('数据库配置的优先级', () => {
-  it('环境变量 > 配置文件 > 都没配', async () => {
+  it('进程内覆盖 > 环境变量 > .env 文件 > 都没配', async () => {
+    const env = readEnvDbConfig()!;
     // 环境变量在测试里是有的 → source = env
     expect(describeDbConfig().source).toBe('env');
-    expect(readEnvDbConfig()).not.toBeNull();
 
-    // 只写文件、且清掉环境变量 → source = file
-    const env = readEnvDbConfig()!;
-    writeDbConfigFile({ ...env });
+    // 只写 .env、且清掉环境变量 → source = file
+    updateEnvFile(dbEnvValues(env));
     const saved = { ...process.env };
     delete process.env.MYSQL_HOST;
     delete process.env.MYSQL_USER;
@@ -94,8 +152,8 @@ describe('数据库配置的优先级', () => {
       Object.assign(process.env, saved);
     }
 
-    // 两者都没有 → missing（此时 getPoolConfig 给出占位值，不抛错）
-    deleteDbConfigFile();
+    // 都没有 → missing（此时 getPoolConfig 给出占位值，不抛错）
+    rmSync(envFilePath(), { force: true });
     delete process.env.MYSQL_HOST;
     delete process.env.MYSQL_USER;
     delete process.env.MYSQL_PASSWORD;

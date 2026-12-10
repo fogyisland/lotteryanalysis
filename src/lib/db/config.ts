@@ -1,23 +1,39 @@
 import type { PoolOptions } from 'mysql2/promise';
-import { readDbConfigFile, type DbConnectionConfig } from './setup-config';
+import { readDbConfigFromEnvFile, type DbConnectionConfig } from './setup-config';
 
 const DEFAULT_MYSQL_PORT = 3306;
 const DEFAULT_POOL_SIZE = 10;
 
-/** 配置来源：环境变量 > 向导写入的配置文件 > 都没配。 */
-export type DbConfigSource = 'env' | 'file' | 'missing';
+/** 配置来源：进程内覆盖（向导刚写的）> 进程环境变量 > .env 文件 > 都没配。 */
+export type DbConfigSource = 'override' | 'env' | 'file' | 'missing';
+
+/**
+ * 进程内的连接覆盖。
+ *
+ * 初始化向导第 ① 页写完 .env 后，当前进程的环境变量还是旧的（systemd /
+ * Next 只在启动时读一次 .env），所以需要一个进程内的覆盖值让新配置立刻生效。
+ * 它是**临时**的：重启后由 .env / EnvironmentFile 提供权威值。
+ */
+let connectionOverride: DbConnectionConfig | null = null;
+
+/** 设置进程内覆盖（向导写完 .env 后调用）。 */
+export function setDbConnectionOverride(config: DbConnectionConfig): void {
+  connectionOverride = config;
+}
+
+/** 清除进程内覆盖（测试用）。 */
+export function clearDbConnectionOverride(): void {
+  connectionOverride = null;
+}
 
 /**
  * 从 process.env 读 MySQL 连接配置。
  *
  * 缺关键值（HOST / USER / PASSWORD / DATABASE）时返回 null —— 不抛错。
  *
- * 为什么不��旧版那样直接抛：初始化向导第 ① 页就是「填数据库连接」，
- * 那时还没有任何 MYSQL_* 环境变量。如果这里抛错，应用在 import 阶段就崩了，
- * /setup 根本打不开。改成「缺了也不抛」，由
- * `describeDbConfig()` 报告「未配置」，真正的查询会在那时失败并给出明确错误。
- *
- * 端口和连接池大小有默认值 (3306 / 10)。
+ * 为什么不（旧版）直接抛：初始化向导第 ① 页就是「填数据库连接」，那时还没有
+ * 任何 MYSQL_* 配置。如果这里抛错，应用在 import 阶段就崩了，/setup 根本
+ * 打不开。改成「缺了也不抛」，真正的查询会在那时失败并给出明确错误。
  */
 export function readEnvDbConfig(): DbConnectionConfig | null {
   const host = process.env.MYSQL_HOST;
@@ -39,21 +55,26 @@ export function readEnvDbConfig(): DbConnectionConfig | null {
 /**
  * 连接池配置。
  *
- * 优先级：环境变量 > 向导写入的 data/db.json > 占位值。
+ * 优先级：进程内覆盖（向导刚写的）> 进程环境变量 > .env 文件 > 占位值。
  *
  * 占位值只在「完全没配置」时出现（第一次访问 /setup）：此时任何查询都会失败，
  * 但页面本身能正常渲染 —— 这正是向导第 ① 页需要的。
  */
 export function getPoolConfig(): PoolOptions {
-  const config = readEnvDbConfig() ?? readDbConfigFile() ?? placeholderConfig();
+  const config =
+    connectionOverride ??
+    readEnvDbConfig() ??
+    readDbConfigFromEnvFile() ??
+    placeholderConfig();
   return toPoolOptions(config);
 }
 
 /** 当前配置来源（用于提示与日志）。 */
 export function describeDbConfig(): { source: DbConfigSource; config: DbConnectionConfig | null } {
+  if (connectionOverride) return { source: 'override', config: connectionOverride };
   const env = readEnvDbConfig();
   if (env) return { source: 'env', config: env };
-  const file = readDbConfigFile();
+  const file = readDbConfigFromEnvFile();
   if (file) return { source: 'file', config: file };
   return { source: 'missing', config: null };
 }
