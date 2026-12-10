@@ -1,6 +1,25 @@
-import { ensureSchema, pool } from './lib/db/client';
-import { seedDatabase } from './lib/db/seed';
-import { runTickSafely } from './lib/scheduler/tick';
+// src/instrumentation.ts
+//
+// 进程启动钩子：建表补列 → 播种补齐 → 起调度器。
+//
+// ⚠ 这里**只能**用动态 import，不能用静态 import。
+//
+// Next.js 会把 instrumentation 同时编译成 Node 与 Edge 两份（见 next/dist/build/
+// entries.js：instrumentation hook 会同时 onServer() 和 onEdgeServer()）。静态
+// import 会把整棵 Node-only 依赖树拖进 Edge 分包：
+//
+//   src/lib/scheduler/tick.ts → jobs/runner.ts、train/runner.ts、backup/scheduled.ts
+//                             → node:child_process / node:fs / node:zlib
+//                             → process.kill / process.cwd / process.platform
+//
+// 于是 Turbopack 每次编译都刷几十条 “not supported in the Edge Runtime” 警告，
+// 且 dev 下每次热更新重复刷屏，把真正的错误日志淹掉。
+//
+// 动态 import 配合开头的 NEXT_RUNTIME 守卫可以解决这个问题：Edge 编译时
+// `process.env.NEXT_RUNTIME` 被静态替换成 'edge'，守卫后面的代码整体是死代码，
+// 动态 import 随之被摇掉，Edge 分包里只剩 Next 运行时本身。
+//
+// 这也是 Next.js 官方文档给的标准写法（runtime 分支 + 动态 import）。
 
 declare global {
   // eslint-disable-next-line no-var
@@ -11,6 +30,26 @@ export async function register(): Promise<void> {
   if (process.env.NEXT_RUNTIME !== 'nodejs') return;
   if (globalThis.__lotterySchedulerStarted) return;
   globalThis.__lotterySchedulerStarted = true;
+
+  // 动态加载：模块顶层会 createPool（依赖 MYSQL_* 环境变量），配置缺失时这里
+  // 抛错。要让进程继续起来（页面提示连不上数据库，而不是整个服务起不来），
+  // 所以单独 try/catch，不让 register() reject。
+  let ensureSchema: () => Promise<void>;
+  let seedDatabase: (db: import('./lib/db/client').Db) => Promise<{
+    gamesInserted: number;
+    settingsInserted: number;
+    sourcesNormalized: number;
+  }>;
+  let runTickSafely: () => Promise<unknown>;
+  let pool: import('./lib/db/client').Db;
+  try {
+    ({ ensureSchema, pool } = await import('./lib/db/client'));
+    ({ seedDatabase } = await import('./lib/db/seed'));
+    ({ runTickSafely } = await import('./lib/scheduler/tick'));
+  } catch (error) {
+    console.error('[boot] 启动依赖加载失败（检查 MYSQL_HOST / MYSQL_USER / MYSQL_PASSWORD / MYSQL_DATABASE）：', error);
+    return;
+  }
 
   // 升级自检：建表、补列、补索引全部幂等。数据库暂时不可用时只记录日志，
   // 不阻止进程启动（页面会显示连不上数据库，而不是服务直接起不来）。
