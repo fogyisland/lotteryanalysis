@@ -65,6 +65,7 @@ DOCS = [
 SCRIPTS = [
     'train-lstm.ts',             # 后台训练入口（runner.spawnTrain 会 spawn 它）
     'bundle-model.ts',           # 模型打包（model:bundle）
+    'compare-models.ts',         # 两个模型版本的逐号差异对比（诊断用）
     'export-backup.ts',          # 开奖数据 ZIP 导出（backup:export）
     'seed.ts',                   # 手动补种
     'migrate-schema.ts',         # 手动建表 + 补列 + 补索引
