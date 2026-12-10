@@ -237,13 +237,13 @@ sudo systemctl status lottery.service
 | ① 数据库连接 | 主机 / 端口 / 用户名 / 密码 / 库名 / 连接池大小 | 配置文件（只改 `MYSQL_*` 这几行） |
 | ② 管理员账号 | 邮箱 + 密码（≥8 位），建立会话 | `users` |
 | ③ 网站名称 | 网站名 + 一句话介绍 | `settings.site` |
-| ④ 初始化与 seeds | 建表 + 播种，并给出结果摘要 | 全部 14 张表 |
+| ④ 初始化与 seeds | 建表 + 播种，并给出结果摘要 | 全部 15 张表 |
 
 三件事需要知道：
 
 - **配置只有一份**。第 ① 页写的是 `/var/lib/lottery/lottery.env`
   （systemd 单元里是 `EnvironmentFile=/var/lib/lottery/lottery.env`，同一份文件）：
-  只替换 `MYSQL_*` 这几个键，`SESSION_SECRET` / `MCP_TOKEN` 等原样保留；权限 600。
+  只替换 `MYSQL_*` 这几个键，`SESSION_SECRET` 等原样保留；权限 600。
   **当前进程立刻生效**（连接池懒创建 + 可重置，不用重启服务），下次重启由
   systemd 读同一份文件。
 - **优先级**：进程内覆盖（向导刚写的）> 进程环境变量 > 配置文件。

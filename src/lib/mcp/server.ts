@@ -3,8 +3,8 @@
 // 命名遵循 MCP 惯例：服务前缀 + 动词，snake_case。
 // 所有工具返回 text content（JSON 文本），agent 端可直接解析。
 //
-// 令牌分级（见 scopes.ts）：个人令牌只拿到 5 个只读工具，管理级工具
-// （触发采集 / 查任务 / 发企微）只有管理令牌的客户端能看见。
+// 令牌分级（见 scopes.ts / tokens.ts）：查询级令牌只拿到 5 个只读工具，
+// 管理级工具（触发采集 / 查任务 / 发企微）只有管理令牌的客户端能看见。
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
@@ -32,18 +32,18 @@ function fail(e: unknown) {
  * 建一个 MCP Server。
  *
  * scope 决定注册哪些工具：
- *   · 'personal' —— 5 个只读工具（查询、追踪号码、频次、预测）
- *   · 'admin'    —— 全部 8 个（含触发采集 / 查任务 / 发企微）
+ *   · 'query'  —— 5 个只读工具（查询、追踪号码、频次、预测）
+ *   · 'manage' —— 全部 8 个（含触发采集 / 查任务 / 发企微）
  *
- * 默认 'admin'：stdio 传输是本机进程（权限等同当前用户），HTTP 端点则由
+ * 默认 'manage'：stdio 传输是本机进程（权限等同当前用户），HTTP 端点则由
  * 路由层按令牌级别显式传入。
  */
-export function createMcpServer(scope: McpScope = 'admin'): McpServer {
+export function createMcpServer(scope: McpScope = 'manage'): McpServer {
   const server = new McpServer({
     name: 'lottery-mcp-server',
     version: '0.1.0',
   });
-  const isAdmin = scope === 'admin';
+  const isManage = scope === 'manage';
 
   server.registerTool(
     'lottery_list_games',
@@ -160,7 +160,7 @@ export function createMcpServer(scope: McpScope = 'admin'): McpServer {
     },
   );
 
-  if (isAdmin) {
+  if (isManage) {
     server.registerTool(
       'lottery_trigger_collection',
       {
@@ -186,7 +186,7 @@ export function createMcpServer(scope: McpScope = 'admin'): McpServer {
     );
   }
 
-  if (isAdmin) {
+  if (isManage) {
     server.registerTool(
       'lottery_get_jobs',
       {
@@ -210,7 +210,7 @@ export function createMcpServer(scope: McpScope = 'admin'): McpServer {
     );
   }
 
-  if (isAdmin) {
+  if (isManage) {
     server.registerTool(
       'lottery_send_wecom_notification',
       {

@@ -1,6 +1,15 @@
 import { defineConfig } from 'vitest/config';
+import { fileURLToPath } from 'node:url';
 
 export default defineConfig({
+  resolve: {
+    // tsconfig.json 里的 "@/*" → "./*" 别名。Vite 不会自动继承 tsconfig 的
+    // paths，页面里用 '@/src/...' 导入的模块在测试里会解析失败
+    // （"Failed to load url @/src/lib/auth/session"）。这里补上。
+    alias: {
+      '@': fileURLToPath(new URL('.', import.meta.url)),
+    },
+  },
   test: {
     // globalSetup runs once per `vitest` invocation in a separate Node process —
     // it creates an isolated MySQL schema (`lottery_test_<timestamp>_<rand6>`),

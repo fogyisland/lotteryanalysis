@@ -7,6 +7,8 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'user.delete': '删除用户',
   'user.reset_password': '重置密码',
   'user.force_logout': '强制下线',
+  'mcp.token.create': '生成 MCP 令牌',
+  'mcp.token.revoke': '吊销 MCP 令牌',
   'draw.update': '编辑开奖',
   'draw.delete': '删除开奖',
   'draw.batch_delete': '批量删除开奖',

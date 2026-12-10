@@ -14,6 +14,7 @@ const LINKS = [
   { href: '/app', label: '概览' },
   { href: '/app/games', label: '数据中心' },
   { href: '/app/predictions', label: '预测历史' },
+  { href: '/app/mcp', label: 'MCP 令牌' },
 ];
 
 export function PersonalNav({ email, isAdmin, siteName }: PersonalNavProps) {

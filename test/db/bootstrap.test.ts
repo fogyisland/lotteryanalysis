@@ -101,7 +101,7 @@ describe('全新部署启动路径', () => {
       await bootstrapSchema(pool);
 
       const [tables] = await pool.query('SHOW TABLES');
-      expect(tables).toHaveLength(14);
+      expect(tables).toHaveLength(15);
 
       const seed = await seedDatabase(pool);
       expect(seed.gamesInserted).toBe(8);

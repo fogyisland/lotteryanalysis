@@ -1,22 +1,23 @@
-// app/api/mcp/route.ts —— MCP Streamable HTTP 端点（无状态 JSON 模式）+ 令牌分级。
+// app/api/mcp/route.ts —— MCP Streamable HTTP 端点（无状态 JSON 模式）+ 按人发放的令牌。
 import '../_lib/mock-client.js';
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { getTestPool } from '../setup.js';
+import { truncateAllTables } from '../_lib/truncate.js';
+import { createToken } from '../../src/lib/mcp/tokens';
 
 // after() 需要 Next 请求上下文；测试里替换为立即执行/丢弃均可
 vi.mock('next/server', () => ({
   after: (fn: () => void) => { void fn; },
 }));
 
-const TOKEN = 'test-token-123';
-const ADMIN_TOKEN = 'test-admin-token-456';
-const savedToken = process.env.MCP_TOKEN;
-const savedAdminToken = process.env.MCP_ADMIN_TOKEN;
+let queryToken = '';
+let manageToken = '';
 
 function rpc(
   id: number,
   method: string,
   params: Record<string, unknown> = {},
-  token: string | null = TOKEN,
+  token: string | null = queryToken,
 ): Request {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -31,61 +32,45 @@ function rpc(
   });
 }
 
-beforeEach(() => {
-  process.env.MCP_TOKEN = TOKEN;
-  delete process.env.MCP_ADMIN_TOKEN;
-});
+async function makeUser(email: string, role: 'admin' | 'member'): Promise<number> {
+  const pool = getTestPool();
+  const [info] = await pool.query(
+    "INSERT INTO users (email, password_hash, role) VALUES (?, 'x', ?)",
+    [email, role],
+  );
+  return Number((info as { insertId: number }).insertId);
+}
 
-afterEach(() => {
-  if (savedToken === undefined) delete process.env.MCP_TOKEN;
-  else process.env.MCP_TOKEN = savedToken;
-  if (savedAdminToken === undefined) delete process.env.MCP_ADMIN_TOKEN;
-  else process.env.MCP_ADMIN_TOKEN = savedAdminToken;
+beforeEach(async () => {
+  await truncateAllTables(getTestPool());
+  const pool = getTestPool();
+  const memberId = await makeUser('member@test.local', 'member');
+  const adminId = await makeUser('admin@test.local', 'admin');
+  queryToken = (await createToken(pool, { userId: memberId, label: 'q', scope: 'query' })).token;
+  manageToken = (await createToken(pool, { userId: adminId, label: 'm', scope: 'manage' })).token;
 });
 
 describe('POST /api/mcp 鉴权', () => {
-  it('两个令牌都没配 → 503（fail-closed）', async () => {
-    delete process.env.MCP_TOKEN;
-    const { POST } = await import('../../app/api/mcp/route');
-    const res = await POST(rpc(1, 'initialize', {
-      protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '0' },
-    }));
-    expect(res.status).toBe(503);
-  });
-
-  it('只配了管理令牌 → 个人令牌请求 401（不因为少配一个就放开）', async () => {
-    delete process.env.MCP_TOKEN;
-    process.env.MCP_ADMIN_TOKEN = ADMIN_TOKEN;
-    const { POST } = await import('../../app/api/mcp/route');
-    expect((await POST(rpc(1, 'ping', {}, TOKEN))).status).toBe(401);
-    expect((await POST(rpc(2, 'ping', {}, ADMIN_TOKEN))).status).toBe(200);
-  });
-
   it('无 Authorization → 401', async () => {
     const { POST } = await import('../../app/api/mcp/route');
-    const req = new Request('http://localhost:6660/api/mcp', {
-      method: 'POST',
-      headers: { Accept: 'application/json, text/event-stream' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
-    });
-    expect((await POST(req)).status).toBe(401);
+    expect((await POST(rpc(1, 'ping', {}, null))).status).toBe(401);
   });
 
-  it('token 错误 → 401', async () => {
+  it('令牌不存在 → 401', async () => {
     const { POST } = await import('../../app/api/mcp/route');
-    const req = new Request('http://localhost:6660/api/mcp', {
-      method: 'POST',
-      headers: { Accept: 'application/json, text/event-stream', Authorization: 'Bearer wrong' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
-    });
-    expect((await POST(req)).status).toBe(401);
+    expect((await POST(rpc(2, 'ping', {}, 'never-issued'))).status).toBe(401);
+  });
+
+  it('有效令牌 → 放行', async () => {
+    const { POST } = await import('../../app/api/mcp/route');
+    expect((await POST(rpc(3, 'ping', {}, queryToken))).status).toBe(200);
   });
 });
 
 describe('POST /api/mcp JSON-RPC', () => {
   it('initialize 握手返回 serverInfo', async () => {
     const { POST } = await import('../../app/api/mcp/route');
-    const res = await POST(rpc(1, 'initialize', {
+    const res = await POST(rpc(4, 'initialize', {
       protocolVersion: '2025-06-18',
       capabilities: {},
       clientInfo: { name: 'smoke', version: '0.0.1' },
@@ -97,25 +82,24 @@ describe('POST /api/mcp JSON-RPC', () => {
 
   it('tools/call lottery_list_games 可用', async () => {
     const { POST } = await import('../../app/api/mcp/route');
-    const res = await POST(rpc(3, 'tools/call', { name: 'lottery_list_games', arguments: {} }));
+    const res = await POST(rpc(5, 'tools/call', { name: 'lottery_list_games', arguments: {} }));
     const body = await res.json() as { result: { content: Array<{ text: string }> } };
     expect(Array.isArray(JSON.parse(body.result.content[0]!.text))).toBe(true);
   });
 
   it('未知工具返回 isError 而非 500', async () => {
     const { POST } = await import('../../app/api/mcp/route');
-    const res = await POST(rpc(4, 'tools/call', { name: 'nope', arguments: {} }));
+    const res = await POST(rpc(6, 'tools/call', { name: 'nope', arguments: {} }));
     expect(res.status).toBe(200);
     const body = await res.json() as { result?: { isError?: boolean }; error?: { message: string } };
     expect(body.result?.isError === true || body.error !== undefined).toBe(true);
   });
 });
 
-describe('令牌分级：个人令牌 vs 管理令牌', () => {
+describe('令牌级别：查询级 vs 管理级', () => {
   it('管理令牌 → 8 个工具全在', async () => {
-    process.env.MCP_ADMIN_TOKEN = ADMIN_TOKEN;
     const { POST } = await import('../../app/api/mcp/route');
-    const res = await POST(rpc(10, 'tools/list', {}, ADMIN_TOKEN));
+    const res = await POST(rpc(10, 'tools/list', {}, manageToken));
     const body = await res.json() as { result: { tools: Array<{ name: string }> } };
     expect(body.result.tools).toHaveLength(8);
     expect(body.result.tools.map((t) => t.name)).toEqual(
@@ -128,12 +112,11 @@ describe('令牌分级：个人令牌 vs 管理令牌', () => {
     );
   });
 
-  it('个人令牌 → 只拿到 5 个只读工具（管理工具不可见）', async () => {
+  it('查询令牌 → 只拿到 5 个只读工具（管理工具不可见）', async () => {
     const { POST } = await import('../../app/api/mcp/route');
     const res = await POST(rpc(11, 'tools/list'));
     const body = await res.json() as { result: { tools: Array<{ name: string }> } };
-    const names = body.result.tools.map((t) => t.name).sort();
-    expect(names).toEqual([
+    expect(body.result.tools.map((t) => t.name).sort()).toEqual([
       'lottery_analyze_frequency',
       'lottery_get_draw',
       'lottery_get_latest_draws',
@@ -142,7 +125,7 @@ describe('令牌分级：个人令牌 vs 管理令牌', () => {
     ]);
   });
 
-  it('个人令牌调管理工具 → 403 并说明原因', async () => {
+  it('查询令牌调管理工具 → 403 并说明原因', async () => {
     const { POST } = await import('../../app/api/mcp/route');
     const res = await POST(rpc(12, 'tools/call', {
       name: 'lottery_trigger_collection',
@@ -151,10 +134,10 @@ describe('令牌分级：个人令牌 vs 管理令牌', () => {
     expect(res.status).toBe(403);
     const body = await res.json() as { error: string };
     expect(body.error).toContain('lottery_trigger_collection');
-    expect(body.error).toContain('MCP_ADMIN_TOKEN');
+    expect(body.error).toContain('管理');
   });
 
-  it('个人令牌调只读工具 → 正常放行', async () => {
+  it('查询令牌调只读工具 → 正常放行', async () => {
     const { POST } = await import('../../app/api/mcp/route');
     const res = await POST(rpc(13, 'tools/call', {
       name: 'lottery_get_latest_draws',
@@ -165,14 +148,25 @@ describe('令牌分级：个人令牌 vs 管理令牌', () => {
     expect(body.result?.isError).not.toBe(true);
   });
 
-  it('管理令牌调管理工具 → 不被 403 拦截（走到 SDK）', async () => {
-    process.env.MCP_ADMIN_TOKEN = ADMIN_TOKEN;
+  it('管理令牌调管理工具 → 不被 403 拦截', async () => {
     const { POST } = await import('../../app/api/mcp/route');
     const res = await POST(rpc(14, 'tools/call', {
       name: 'lottery_get_jobs',
       arguments: { limit: 1 },
-    }, ADMIN_TOKEN));
+    }, manageToken));
     expect(res.status).toBe(200);
+  });
+
+  it('令牌被吊销 → 立刻 401', async () => {
+    const pool = getTestPool();
+    const { revokeToken } = await import('../../src/lib/mcp/tokens');
+    const [rows] = await pool.query('SELECT id FROM mcp_tokens WHERE token_prefix = ?', [
+      queryToken.slice(0, 8),
+    ]);
+    await revokeToken(pool, Number((rows as Array<{ id: number }>)[0]!.id));
+
+    const { POST } = await import('../../app/api/mcp/route');
+    expect((await POST(rpc(15, 'tools/list', {}, queryToken))).status).toBe(401);
   });
 });
 

@@ -229,7 +229,7 @@ describe('第 ④ 页：初始化与 seeds', () => {
     const r = await setupInitAction(null, fd({}));
     expect(r.ok).toBe(true);
     if (!r.ok) return;
-    expect(r.tables).toBeGreaterThanOrEqual(14);
+    expect(r.tables).toBeGreaterThanOrEqual(15);
     expect(r.games).toBe(8);
     expect(r.settings).toBeGreaterThan(0);
     expect(r.collectPlans).toBeGreaterThan(0);

@@ -2751,6 +2751,36 @@ details[open] .detail-summary::before { transform: rotate(90deg); }
   line-height: 1.65;
 }
 .settings-inline-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
+
+/* MCP 令牌面板：生成 + 列表两张卡 */
+.mcp-token-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+/* 明文只显示一次的令牌：需要醒目、且可整段复制 */
+.mcp-token-issued {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  background: rgba(212, 175, 55, .10);
+  border: 1px solid rgba(212, 175, 55, .38);
+  border-radius: 6px;
+  color: var(--gold);
+  font-size: .84rem;
+}
+.mcp-token-issued code {
+  display: block;
+  padding: 10px 12px;
+  background: var(--surface-raised);
+  border-radius: 5px;
+  color: var(--text);
+  font-size: .8rem;
+  word-break: break-all;
+  user-select: all;
+}
+
 .settings-grid-3 {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

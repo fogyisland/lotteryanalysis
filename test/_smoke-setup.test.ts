@@ -13,12 +13,12 @@ import { getTestPool } from './setup.js';
  * can be deleted or kept as a permanent sanity check.
  */
 describe('test infrastructure smoke', () => {
-  it('test schema has 14 tables', async () => {
+  it('test schema has 15 tables', async () => {
     const pool = getTestPool();
     const [rows] = (await pool.query('SHOW TABLES')) as [Array<Record<string, unknown>>, unknown];
     // games / draws / prize_tiers / winner_regions / users / jobs / model_train_jobs /
     // settings / login_attempts / audit_log / predict_runs / collect_plans /
-    // train_plans / model_predictions
-    expect(rows).toHaveLength(14);
+    // train_plans / model_predictions / mcp_tokens
+    expect(rows).toHaveLength(15);
   }, 20_000);
 });

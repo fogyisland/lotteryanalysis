@@ -38,6 +38,7 @@ const SECTIONS: NavSection[] = [
     label: '系统',
     links: [
       { href: '/admin/users', label: '用户管理', glyph: '◍' },
+      { href: '/admin/mcp', label: 'MCP 令牌', glyph: '⌘' },
       { href: '/admin/audit', label: '审计日志', glyph: '✎' },
       { href: '/admin/backup', label: '备份与迁移', glyph: '⇅' },
       { href: '/admin/train', label: '模型训练', glyph: '◐' },

@@ -4,7 +4,7 @@
       "type": "http",
       "url": "http://localhost:6660/api/mcp",
       "headers": {
-        "Authorization": "Bearer ${MCP_TOKEN}"
+        "Authorization": "Bearer ${LOTTERY_MCP_TOKEN}"
       }
     },
     "lottery-stdio": {

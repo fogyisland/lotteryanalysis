@@ -14,6 +14,8 @@ const TABLES = [
   'model_train_jobs',
   'jobs',
   'settings',
+  // mcp_tokens 外键指向 users → 必须排在 users 之前清
+  'mcp_tokens',
   'users',
   'games',
   'collect_plans',

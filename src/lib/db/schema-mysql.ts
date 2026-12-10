@@ -270,6 +270,32 @@ CREATE TABLE IF NOT EXISTS predict_runs (
     FOREIGN KEY (user_id) REFERENCES users(id)
     ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- MCP 访问令牌：按人发放，不是机器级环境变量。
+--
+--   · scope='query'  —— 普通用户自助生成：只能查数据（查开奖、频次、预测）
+--   · scope='manage' —— 只有 admin 角色能生成：额外含触发采集、查任务、发企微
+--
+-- 明文只在创建时返回一次，库里只存 sha256 摘要（token_hash）与便于辨认的
+-- 前缀（token_prefix）。到期时间默认 90 天，可随时吊销（status='revoked'）。
+-- user_id 外键级联：账号被删，它的令牌一起消失。
+CREATE TABLE IF NOT EXISTS mcp_tokens (
+  id           BIGINT       NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  user_id      BIGINT       NOT NULL,
+  label        VARCHAR(64)  NOT NULL,
+  scope        VARCHAR(16)  NOT NULL DEFAULT 'query',
+  token_hash   CHAR(64)     NOT NULL,
+  token_prefix VARCHAR(16)  NOT NULL,
+  status       VARCHAR(16)  NOT NULL DEFAULT 'active',
+  created_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  expires_at   DATETIME     NOT NULL,
+  last_used_at DATETIME     NULL,
+  revoked_at   DATETIME     NULL,
+  UNIQUE KEY uk_mcp_tokens_hash (token_hash),
+  CONSTRAINT fk_mcp_tokens_user
+    FOREIGN KEY (user_id) REFERENCES users(id)
+    ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 `;
 
 /**
@@ -307,6 +333,7 @@ export const INDEXES: IndexSpec[] = [
   { name: 'idx_predict_game', table: 'predict_runs', columnSql: '(user_id, game_code, created_at DESC)' },
   { name: 'idx_plan_enabled', table: 'collect_plans', columnSql: '(enabled, fire_at)' },
   { name: 'idx_train_plan_enabled', table: 'train_plans', columnSql: '(enabled, epochs)' },
+  { name: 'idx_mcp_token_user', table: 'mcp_tokens', columnSql: '(user_id, created_at DESC)' },
 ];
 
 /**
