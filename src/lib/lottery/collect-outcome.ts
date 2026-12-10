@@ -54,7 +54,11 @@ export function judgeEmptyResponse(
   }
 
   const waitedMinutes = Math.floor((now.getTime() - drawAt.getTime()) / 60_000);
-  if (waitedMinutes < DRAW_GRACE_MINUTES) {
+  // 边界取闭区间：正好开奖后 30 分钟仍算「等数据源入库」。
+  //
+  // 为什么不能是开区间：定时采集安排在开奖后 30 分钟（快乐8 21:30 开奖 → 22:00 采集），
+  // 开区间会把「开奖那一刻数据源还没入库」判成失败，每天误报一次。
+  if (waitedMinutes <= DRAW_GRACE_MINUTES) {
     return {
       outcome: 'no_data',
       reason: `刚过开奖时间 ${drawTime}（${waitedMinutes} 分钟），等待数据源入库`,

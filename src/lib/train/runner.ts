@@ -9,6 +9,7 @@ import { dirname, join } from 'node:path';
 import {
   findRunningTrainJobForGame, finishTrainJob, insertTrainJob, updateTrainJobStatus, randomUUID,
 } from './db';
+import { rawPath } from '../paths';
 
 const TRAIN_TS = join(process.cwd(), 'scripts', 'train-lstm.ts');
 
@@ -34,9 +35,9 @@ export class TrainRunningError extends Error {
   }
 }
 
-/** 训练日志固定在 data/raw 下（该目录已被 .gitignore 整体忽略）。 */
+/** 训练日志固定在采集存档根目录下（该目录已被 .gitignore 整体忽略）。 */
 export function trainLogPath(jobUuid: string): string {
-  return join('data', 'raw', 'train', '.log', `${jobUuid}.log`);
+  return rawPath('train', '.log', `${jobUuid}.log`);
 }
 
 export async function spawnTrain(opts: SpawnTrainOptions): Promise<SpawnTrainResult> {

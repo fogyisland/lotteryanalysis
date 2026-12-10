@@ -6,7 +6,12 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { getTestPool } from '../setup.js';
 import { truncateAllTables } from '../_lib/truncate.js';
 import { writeSetting } from '../../src/lib/settings';
-import { seedCollectPlans, seedDatabase, DEFAULT_COLLECT_PLAN_CODE } from '../../src/lib/db/seed';
+import {
+  seedCollectPlans,
+  seedDatabase,
+  DEFAULT_COLLECT_PLAN_CODE,
+  VERIFY_COLLECT_PLAN_CODE,
+} from '../../src/lib/db/seed';
 import {
   listCollectPlans,
   getCollectPlan,
@@ -23,11 +28,11 @@ beforeEach(async () => {
 });
 
 describe('采集计划播种', () => {
-  it('空库 → 播种一个默认计划，沿用 settings.schedule.fireAt', async () => {
+  it('空库 → 播种两条默认计划（daily 沿用 settings.schedule.fireAt + verify 复采）', async () => {
     const pool = getTestPool();
     await writeSetting(pool, 'schedule', { fireAt: '23:15' });
     const inserted = await seedCollectPlans(pool);
-    expect(inserted).toBe(1);
+    expect(inserted).toBe(2);
 
     const plan = await getCollectPlan(pool, DEFAULT_COLLECT_PLAN_CODE);
     expect(plan).not.toBeNull();
@@ -35,6 +40,12 @@ describe('采集计划播种', () => {
     expect(plan!.enabled).toBe(true);
     expect(plan!.mode).toBe('recent');
     expect(plan!.games).toEqual([]);
+
+    // 复采校验计划：固定 23:30（所有彩种都过了宽限期，缺数据才敢告警）
+    const verify = await getCollectPlan(pool, VERIFY_COLLECT_PLAN_CODE);
+    expect(verify).not.toBeNull();
+    expect(verify!.fireAt).toBe('23:30');
+    expect(verify!.enabled).toBe(true);
   });
 
   it('重复播种不覆盖用户改过的计划', async () => {
@@ -59,7 +70,7 @@ describe('采集计划播种', () => {
   it('seedDatabase 会把计划一起播上（幂等）', async () => {
     const pool = getTestPool();
     const first = await seedDatabase(pool);
-    expect(first.plansInserted).toBe(1);
+    expect(first.plansInserted).toBe(2);
     const second = await seedDatabase(pool);
     expect(second.plansInserted).toBe(0);
   });

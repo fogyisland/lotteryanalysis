@@ -2,14 +2,18 @@ import { open, stat } from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
 import { pool } from '../db/client';
 import { getPollIntervals, type PollConfig } from '../settings';
-
-const RAW_ROOT = resolve(process.cwd(), 'data/raw') + sep;
+import { allowedRawRoots } from '../paths';
 
 export function assertLogPathSafe(path: string): void {
   // turbopackIgnore：data/raw 是运行时数据目录，不在构建产物里。
   // 不加这个注释，Turbopack 会因为这里的动态路径把整个项目 trace 进产物。
   const abs = resolve(/*turbopackIgnore: true*/ process.cwd(), path);
-  if (!(abs + sep).startsWith(RAW_ROOT) && abs !== RAW_ROOT.slice(0, -1)) {
+  // 允许的根：环境变量指向的采集根 + 历史遗留的 <cwd>/data/raw
+  // （老库 jobs.log_path 存的是相对路径，要继续能读）。
+  const ok = allowedRawRoots().some((root) =>
+    (abs + sep).startsWith(root + sep) || abs === root,
+  );
+  if (!ok) {
     throw new Error(`log path escapes data/raw/: ${path}`);
   }
 }

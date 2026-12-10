@@ -1,7 +1,8 @@
 import { readdirSync, statSync, readFileSync, existsSync, unlinkSync } from 'node:fs';
 import { join, resolve, basename } from 'node:path';
+import { rawRoot } from '../paths';
 
-const RAW_ROOT = join(process.cwd(), 'data', 'raw');
+const RAW_ROOT = rawRoot();
 const MAX_LOG_BYTES = 2 * 1024 * 1024;
 const MAX_FILES = 200;
 

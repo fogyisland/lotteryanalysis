@@ -1,8 +1,9 @@
 import 'server-only';
 import { readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { rawRoot } from '../../src/lib/paths';
 
-const RAW_ROOT = process.env.LOTTERY_RAW_ROOT ?? 'data/raw';
+const RAW_ROOT = rawRoot();
 
 export interface ArchiveFile {
   name: string;

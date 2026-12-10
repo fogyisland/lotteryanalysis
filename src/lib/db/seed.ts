@@ -147,23 +147,39 @@ export async function seedSettings(db: Db): Promise<number> {
   return inserted;
 }
 
-/** 播种用的默认采集计划代码。 */
+/** 播种用的默认采集计划代码（当天开奖后的首次抓取）。 */
 export const DEFAULT_COLLECT_PLAN_CODE = 'daily';
+/** 播种用的复采校验计划代码（当天开奖两小时后的第二次抓取）。 */
+export const VERIFY_COLLECT_PLAN_CODE = 'verify';
+/** 复采校验计划的触发时刻：所有彩种开奖（最晚 21:30）后 2 小时。 */
+export const VERIFY_COLLECT_FIRE_AT = '23:30';
 
 /**
- * 播种默认采集计划。
+ * 播种默认采集计划（两条）。
  *
- * fire_at 沿用 settings 里的 schedule.fireAt（默认 22:00 —— 各彩种 21:15–21:30
- * 开奖，抓「当天」要等开奖之后），这样老环境升级后抓取时机不变；
- * 最近期数沿用 collect.recentDraws。
+ * 1. `daily` —— 当天开奖后的首次抓取，fire_at 沿用 settings 里的
+ *    schedule.fireAt（默认 22:00 —— 各彩种 21:15–21:30 开奖，抓「当天」要等
+ *    开奖之后）。这样老环境升级后抓取时机不变；最近期数沿用 collect.recentDraws。
+ * 2. `verify` —— 当天开奖两小时后的复采校验。它有两个作用：
+ *    · 兜底：第一次抓取时数据源还没入库，第二次再抓一次（recent 模式本来就是
+ *      「抓最近 N 期」，重复抓是幂等的，顺便补上昨天漏掉的期号）；
+ *    · 告警：此时所有彩种都已过宽限期 30 分钟（快乐8 21:30 → 23:30 是 120 分钟），
+ *      还缺数据就一定是数据源真的出了问题 → failed → job_failed 告警。
+ *      否则只有第一次抓取会判失败，而它恰好落在宽限期边界上，容易误报。
+ *
  * 已经存在的同名计划不动——用户改过的时间/范围不能被默认值冲掉。
  */
 export async function seedCollectPlans(db: Db): Promise<number> {
   const [existing] = await db.query(
-    `SELECT id FROM collect_plans WHERE code = ?`,
-    [DEFAULT_COLLECT_PLAN_CODE],
+    `SELECT code FROM collect_plans WHERE code IN (?, ?)`,
+    [DEFAULT_COLLECT_PLAN_CODE, VERIFY_COLLECT_PLAN_CODE],
   );
-  if ((existing as unknown[]).length > 0) return 0;
+  const existingCodes = new Set(
+    (existing as Array<{ code: string }>).map((row) => row.code),
+  );
+  if (existingCodes.has(DEFAULT_COLLECT_PLAN_CODE) && existingCodes.has(VERIFY_COLLECT_PLAN_CODE)) {
+    return 0;
+  }
 
   let fireAt = '22:00';
   const [schedRows] = await db.query(
@@ -197,13 +213,22 @@ export async function seedCollectPlans(db: Db): Promise<number> {
     }
   }
 
-  const [info] = await db.query(
-    `INSERT IGNORE INTO collect_plans
-       (code, name, enabled, fire_at, mode, recent_draws, games)
-     VALUES (?, ?, 1, ?, 'recent', ?, ?)`,
-    [DEFAULT_COLLECT_PLAN_CODE, '每日开奖抓取', fireAt, recentDraws, JSON.stringify([])],
-  );
-  return (info as { affectedRows?: number }).affectedRows ? 1 : 0;
+  let inserted = 0;
+  const presets: Array<{ code: string; name: string; fireAt: string }> = [
+    { code: DEFAULT_COLLECT_PLAN_CODE, name: '每日开奖抓取', fireAt },
+    { code: VERIFY_COLLECT_PLAN_CODE, name: '当日复采校验', fireAt: VERIFY_COLLECT_FIRE_AT },
+  ];
+  for (const preset of presets) {
+    if (existingCodes.has(preset.code)) continue;
+    const [info] = await db.query(
+      `INSERT IGNORE INTO collect_plans
+         (code, name, enabled, fire_at, mode, recent_draws, games)
+       VALUES (?, ?, 1, ?, 'recent', ?, ?)`,
+      [preset.code, preset.name, preset.fireAt, recentDraws, JSON.stringify([])],
+    );
+    if ((info as { affectedRows?: number }).affectedRows) inserted++;
+  }
+  return inserted;
 }
 
 /**

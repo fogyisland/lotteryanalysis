@@ -2,7 +2,8 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { saveRaw, loadRaw, rawRef, RAW_ROOT } from '../src/lib/archive.js';
+import { saveRaw, loadRaw, rawRef } from '../src/lib/archive.js';
+import { rawPath } from '../src/lib/paths.js';
 
 describe('archive', () => {
   let originalCwd: string;
@@ -30,8 +31,8 @@ describe('archive', () => {
     expect(loadRaw('missing', 99)).toBeNull();
   });
 
-  it('rawRef 返回相对路径', () => {
-    expect(rawRef('ssq', 1)).toBe(join(RAW_ROOT, 'ssq', '1.json'));
+  it('rawRef 返回采集根目录下的相对路径', () => {
+    expect(rawRef('ssq', 1)).toBe(join(rawPath(), 'ssq', '1.json'));
   });
 
   it('同一 page 二次 saveRaw 覆盖', () => {

@@ -4,6 +4,7 @@ import { mkdirSync } from 'node:fs';
 import { pool } from '../db/client';
 import { getCollectConfig } from '../settings';
 import { findRunningJobForGame, insertJob, updateJobStatus, randomUUID } from './db';
+import { rawPath } from '../paths';
 
 export interface SpawnOptions {
   gameCode: string;
@@ -41,7 +42,7 @@ export async function spawnCollect(opts: SpawnOptions): Promise<SpawnResult> {
 
   const jobUuid = randomUUID();
   const batchId = randomUUID();
-  const logPath = join('data', 'raw', opts.gameCode, '.log', `${batchId}.log`);
+  const logPath = rawPath(opts.gameCode, '.log', `${batchId}.log`);
 
   await insertJob({
     jobUuid,

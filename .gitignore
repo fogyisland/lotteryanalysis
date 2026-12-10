@@ -25,6 +25,11 @@ data/raw/
 
 tsconfig.tsbuildinfo
 
+# Next.js 自动生成的类型引用文件：build 与 dev 会把它指向不同的类型目录
+# （.next/types vs .next/dev/types），提交它会让工作区在两种命令之间反复变脏。
+# Next 官方 .gitignore 模板同样忽略它；next build / next dev 会按需重新生成。
+next-env.d.ts
+
 # Python 打包脚本的字节码缓存
 __pycache__/
 *.pyc

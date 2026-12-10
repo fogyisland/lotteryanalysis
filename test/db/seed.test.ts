@@ -159,7 +159,8 @@ describe('seedDatabase', () => {
     const r = await seedDatabase(getTestPool());
     expect(r.gamesInserted).toBe(8);
     expect(r.settingsInserted).toBe(8);
-    expect(r.plansInserted).toBe(1);
+    // 两条采集计划：daily（当天首次抓取）+ verify（复采校验）
+    expect(r.plansInserted).toBe(2);
     expect(r.sourcesNormalized).toBe(0);
   }, 20_000);
 
@@ -172,14 +173,19 @@ describe('seedDatabase', () => {
     expect(second.plansInserted).toBe(0);
   }, 20_000);
 
-  it('默认采集计划排在开奖之后（22:00）', async () => {
+  it('默认采集计划排在开奖之后（daily 22:00 + verify 23:30）', async () => {
     const pool = getTestPool();
     await seedDatabase(pool);
     const [rows] = await pool.query(
-      `SELECT fire_at FROM collect_plans WHERE code = 'daily'`,
+      `SELECT code, fire_at FROM collect_plans ORDER BY code`,
+    );
+    const plans = Object.fromEntries(
+      (rows as Array<{ code: string; fire_at: string }>).map((r) => [r.code, r.fire_at]),
     );
     // 各彩种 21:15–21:30 开奖 —— 早先的 02:30 意味着「凌晨两点抓当天数据」，
     // 那时所有彩种都还没开奖，任务必然落进 no_data。
-    expect((rows as Array<{ fire_at: string }>)[0]!.fire_at).toBe('22:00');
+    expect(plans.daily).toBe('22:00');
+    // 复采校验：所有彩种都过了宽限期 30 分钟，还缺数据就是真的坏了 → 告警
+    expect(plans.verify).toBe('23:30');
   }, 20_000);
 });

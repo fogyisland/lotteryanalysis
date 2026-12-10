@@ -70,12 +70,35 @@ describe('judgeEmptyResponse', () => {
     expect(judged.reason).toContain('仍无数据');
   });
 
-  it('边界：正好在宽限期边界上仍是 no_data', () => {
+  it('边界：正好在宽限期边界上仍是 no_data（定时采集安排在开奖后 30 分钟）', () => {
     const drawAt = new Date('2026-12-08T21:15:00');
-    const now = new Date(drawAt.getTime() + DRAW_GRACE_MINUTES * 60_000 - 1000);
-    expect(judgeEmptyResponse(ssq, now, drawAt).outcome).toBe('no_data');
-    const later = new Date(drawAt.getTime() + DRAW_GRACE_MINUTES * 60_000 + 1000);
+    // 宽限期是闭区间：开奖后正好 30 分钟仍算「等数据源入库」。
+    // 快乐8 21:30 开奖、22:00 采集，正好落在边界上 —— 开区间会每天误报一次。
+    const atBoundary = new Date(drawAt.getTime() + DRAW_GRACE_MINUTES * 60_000);
+    expect(judgeEmptyResponse(ssq, atBoundary, drawAt).outcome).toBe('no_data');
+    const justBefore = new Date(atBoundary.getTime() - 1000);
+    expect(judgeEmptyResponse(ssq, justBefore, drawAt).outcome).toBe('no_data');
+    // 超过宽限期才算失败
+    const later = new Date(atBoundary.getTime() + 60_000);
     expect(judgeEmptyResponse(ssq, later, drawAt).outcome).toBe('failed');
+  });
+
+  it('快乐8 在 22:00 采集时不误报（21:30 开奖 + 30 分钟宽限）', () => {
+    const drawAt = new Date('2026-12-08T21:30:00');
+    const now = new Date('2026-12-08T22:00:00');
+    const judged = judgeEmptyResponse(kl8, now, drawAt);
+    expect(judged.outcome).toBe('no_data');
+    expect(judged.reason).toContain('等待数据源入库');
+  });
+
+  it('复采校验时刻（23:30）所有彩种都已过宽限期 → 缺数据即失败', () => {
+    // 快乐8 21:30 开奖 → 23:30 是 120 分钟，远超 30 分钟宽限 → 失败并告警
+    const drawAt = new Date('2026-12-08T21:30:00');
+    const now = new Date('2026-12-08T23:30:00');
+    expect(judgeEmptyResponse(kl8, now, drawAt).outcome).toBe('failed');
+    // 双色球 21:15 开奖 → 23:30 是 135 分钟 → 同样失败
+    const ssqDrawAt = new Date('2026-12-08T21:15:00');
+    expect(judgeEmptyResponse(ssq, now, ssqDrawAt).outcome).toBe('failed');
   });
 
   it('未知彩种按最保守处理 → failed', () => {

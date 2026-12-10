@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { rawPath } from '../paths';
 
 export interface CollectArgs {
   replay: boolean;
@@ -34,7 +35,7 @@ export function parseCollectArgs(argv: string[]): CollectArgs {
     replay,
     games: games ? games.split(',').map((s) => s.trim()).filter(Boolean) : null,
     batchId: batchId ?? randomUUID(),
-    logFile: logFile ?? `data/raw/.log/${randomUUID()}.log`,
+    logFile: logFile ?? rawPath('.log', `${randomUUID()}.log`),
     jobId: jobId ?? null,
     planCode: planCode || null,
     // --full 与 --replay 都表示「不受最近 N 期限制」：回放从存档完整重建，

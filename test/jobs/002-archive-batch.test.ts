@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { saveRaw, loadRaw, rawRef, RAW_ROOT } from '../../src/lib/archive.js';
+import { saveRaw, loadRaw, rawRef } from '../../src/lib/archive.js';
 
 describe('archive batch 支持', () => {
   let originalCwd: string;
