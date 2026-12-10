@@ -8,12 +8,12 @@ import { GAME_META } from '../../../../src/lib/predict/game-meta';
 import { MAX_EPOCHS, MIN_EPOCHS, DEFAULT_EPOCHS } from '../../../../src/lib/train/args';
 import { cancelTrainJobRow, getTrainJob } from '../../../../src/lib/train/db';
 import { cancelTrainByPid, spawnTrain, TrainRunningError } from '../../../../src/lib/train/runner';
-import { getTrainPlan, isValidTrainParams } from '../../../../src/lib/train/plans';
+import { getTrainPlan, isValidTrainParams, upsertTrainPlan, setTrainPlanEnabled } from '../../../../src/lib/train/plans';
 
 export type TrainActionError =
   | 'no_session' | 'forbidden' | 'unknown_game' | 'invalid_epochs' | 'unknown_plan'
   | 'job_running' | 'spawn_failed' | 'not_found' | 'not_running'
-  | 'kill_failed' | 'unknown';
+  | 'kill_failed' | 'invalid_params' | 'unknown';
 
 export type StartTrainResult =
   | { ok: true; jobUuid: string }
@@ -23,8 +23,36 @@ export type CancelTrainResult =
   | { ok: true }
   | { ok: false; error: TrainActionError };
 
+export type SavePlanResult =
+  | { ok: true }
+  | { ok: false; error: TrainActionError };
+
+/** 训练预设的可编辑字段。 */
+export interface TrainPlanInput {
+  code: string;
+  name: string;
+  enabled: boolean;
+  epochs: number;
+  batchSize: number;
+  /** 限定彩种；空数组 = 全部彩种。 */
+  games: string[];
+  /** 触发时刻 HH:mm；空 = 不自动触发。 */
+  fireAt: string;
+  /** 每周哪几天（0=周日）；null = 不限定。 */
+  fireDays: number[] | null;
+}
+
 function isKnownGame(code: string): boolean {
   return Object.prototype.hasOwnProperty.call(GAME_META, code);
+}
+
+/** 合法时刻：HH:mm 且小时 00–23、分钟 00–59。 */
+function isValidHhmm(value: string): boolean {
+  const match = /^(\d{2}):(\d{2})$/.exec(value);
+  if (!match) return false;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  return hours >= 0 && hours <= 23 && minutes >= 0 && minutes <= 59;
 }
 
 export async function startTrainAction(
@@ -115,8 +143,100 @@ export async function startTrainByPlanAction(
   }
 }
 
-export async function cancelTrainAction(jobUuid: string): Promise<CancelTrainResult> {
+/**
+ * 保存训练预设（轮数 / 批大小 / 覆盖彩种 / 自动执行时间 / 启用状态）。
+ *
+ * 这是「训练轮数」的总开关：预设里的轮数既用于手动按预设启动，
+ * 也用于周计划自动触发。
+ */
+export async function saveTrainPlanAction(input: TrainPlanInput): Promise<SavePlanResult> {
   const guard = await requireAdminAction();
+  if (!guard.ok) return { ok: false, error: guard.error };
+
+  const code = input.code.trim();
+  const name = input.name.trim();
+  if (!code || !name) return { ok: false, error: 'invalid_params' };
+  if (!isValidTrainParams(input.epochs, input.batchSize)) {
+    return { ok: false, error: 'invalid_epochs' };
+  }
+  // 触发时刻：空 = 不自动触发；否则必须是合法的 HH:mm（00–23 点、00–59 分）
+  const fireAt = input.fireAt.trim();
+  if (fireAt !== '' && !isValidHhmm(fireAt)) {
+    return { ok: false, error: 'invalid_params' };
+  }
+  // 每周哪几天：只能是 0..6
+  const fireDays = input.fireDays === null
+    ? null
+    : input.fireDays.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6);
+  if (fireDays !== null && fireDays.length === 0) {
+    return { ok: false, error: 'invalid_params' };
+  }
+  // 彩种必须是已知的
+  const games = input.games.filter((g) => isKnownGame(g));
+
+  try {
+    await upsertTrainPlan(pool, {
+      code,
+      name,
+      enabled: input.enabled,
+      epochs: input.epochs,
+      batchSize: input.batchSize,
+      scope: games.length > 0 ? 'single' : 'all',
+      games,
+      fireAt,
+      fireDays,
+    });
+    await writeAudit(pool, {
+      actorId: guard.session.userId,
+      actorEmail: guard.session.email,
+      action: 'model.train_plan.update',
+      targetType: 'train_plan',
+      targetId: code,
+      detail:
+        `epochs=${input.epochs} batch=${input.batchSize} games=${games.length > 0 ? games.join('|') : 'all'}`
+        + ` fireAt=${fireAt || 'none'} days=${fireDays ? fireDays.join('|') : 'any'}`
+        + ` enabled=${input.enabled ? 1 : 0}`,
+      ip: guard.ip,
+    });
+    revalidatePath('/admin/train');
+    return { ok: true };
+  } catch (error) {
+    console.error('[train] 保存训练预设失败：', error);
+    return { ok: false, error: 'unknown' };
+  }
+}
+
+/** 只切换训练预设的启用状态（不改其它字段）。 */
+export async function toggleTrainPlanAction(
+  code: string,
+  enabled: boolean,
+): Promise<SavePlanResult> {
+  const guard = await requireAdminAction();
+  if (!guard.ok) return { ok: false, error: guard.error };
+
+  const plan = await getTrainPlan(pool, code);
+  if (!plan) return { ok: false, error: 'unknown_plan' };
+
+  try {
+    await setTrainPlanEnabled(pool, code, enabled);
+    await writeAudit(pool, {
+      actorId: guard.session.userId,
+      actorEmail: guard.session.email,
+      action: 'model.train_plan.toggle',
+      targetType: 'train_plan',
+      targetId: code,
+      detail: `enabled=${enabled ? 1 : 0}`,
+      ip: guard.ip,
+    });
+    revalidatePath('/admin/train');
+    return { ok: true };
+  } catch (error) {
+    console.error('[train] 切换训练预设失败：', error);
+    return { ok: false, error: 'unknown' };
+  }
+}
+
+export async function cancelTrainAction(jobUuid: string): Promise<CancelTrainResult> {  const guard = await requireAdminAction();
   if (!guard.ok) return { ok: false, error: guard.error };
 
   if (!jobUuid) return { ok: false, error: 'not_found' };

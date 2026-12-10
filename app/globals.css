@@ -2953,7 +2953,8 @@ details[open] .detail-summary::before { transform: rotate(90deg); }
 .train-card-meta dd { margin: 0; color: var(--fg); font-variant-numeric: tabular-nums; }
 .train-card-actions { display: flex; gap: 8px; margin-top: auto; }
 .train-epochs { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: .82rem; }
-.train-epochs select {
+.train-epochs select,
+.train-epochs input {
   min-height: 34px;
   padding: 0 10px;
   color: var(--fg);
@@ -2961,8 +2962,31 @@ details[open] .detail-summary::before { transform: rotate(90deg); }
   border: 1px solid var(--border-strong);
   border-radius: 6px;
 }
+.train-epochs input[type='number'] { width: 96px; font-variant-numeric: tabular-nums; }
 .train-message { margin: -6px 0 14px; }
 .train-notice { color: var(--jade); font-size: .86rem; }
+
+/* 训练预设编辑器 */
+.train-plan-editor { display: grid; gap: 14px; margin-bottom: 22px; }
+.train-plan-editor .settings-card-head { margin-bottom: 10px; }
+.train-plan-days { display: flex; flex-wrap: wrap; gap: 10px; }
+.train-plan-day {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  color: var(--fg);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: .8rem;
+  cursor: pointer;
+}
+.train-plan-day input { accent-color: var(--jade); }
+.train-plan-editor .settings-inline-form { margin-bottom: 10px; }
+.train-plan-editor .admin-filter-field input[type='time'] { min-width: 140px; }
+.train-plan-editor .form-error { color: var(--crimson); font-size: .86rem; margin: 0 0 8px; }
+.train-plan-editor .form-notice { color: var(--jade); font-size: .86rem; margin: 0 0 8px; }
 .train-row-error {
   display: block;
   margin-top: 4px;

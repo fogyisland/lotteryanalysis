@@ -8,6 +8,7 @@ import { listTrainPlans } from '../../../../src/lib/train/plans';
 import { getModelLeaderboard, isLeaderboardSort } from '../../../../src/lib/predict/version-eval';
 import { pool } from '../../../../src/lib/db/client';
 import { TrainPanel, type TrainGameView, type TrainPlanView } from './TrainPanel';
+import { TrainPlanEditor, type TrainPlanEditView, type TrainPlanGameOption } from './TrainPlanEditor';
 import { ModelImportPanel } from './ModelImportPanel';
 
 export const dynamic = 'force-dynamic';
@@ -69,6 +70,23 @@ export default async function TrainPage({ searchParams }: TrainPageProps) {
       epochs: plan.epochs,
       batchSize: plan.batchSize,
     }));
+
+  // 预设编辑器要能改全部预设（不只是启用的），所以这里用完整列表。
+  const editablePlans: TrainPlanEditView[] = trainPlans.map((plan) => ({
+    code: plan.code,
+    name: plan.name,
+    enabled: plan.enabled,
+    epochs: plan.epochs,
+    batchSize: plan.batchSize,
+    games: plan.games,
+    fireAt: plan.fireAt,
+    fireDays: plan.fireDays,
+  }));
+
+  const planGameOptions: TrainPlanGameOption[] = GAMES.map((game) => ({
+    code: game.code,
+    name: game.name,
+  }));
 
   const runningByGame = new Map(runningJobs.map((job) => [job.gameCode, job.jobUuid]));
 
@@ -138,6 +156,18 @@ export default async function TrainPage({ searchParams }: TrainPageProps) {
       </div>
 
       <TrainPanel games={games} jobs={recentJobs} plans={plans} />
+
+      <div className="section-heading">
+        <div>
+          <h2>训练预设</h2>
+          <p>
+            预设把「轮数 / 批大小 / 覆盖彩种 / 自动执行时间」固化成可复用的配置：
+            手动按预设启动与周计划自动触发都用这一份。
+          </p>
+        </div>
+      </div>
+
+      <TrainPlanEditor plans={editablePlans} games={planGameOptions} />
 
       <div className="section-heading">
         <div>

@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { cancelTrainAction, startTrainAction, startTrainByPlanAction } from './actions';
 import type { TrainActionError } from './actions';
 import type { TrainJob } from '../../../../src/lib/train/db';
+import { MAX_EPOCHS, MIN_EPOCHS } from '../../../../src/lib/train/args';
 import { jobDuration } from '../../../../src/lib/jobs/status';
 import { trainStatusBadge } from './status';
 
@@ -40,6 +41,7 @@ const ERROR_MESSAGES: Record<TrainActionError, string> = {
   not_found: '训练任务不存在。',
   not_running: '任务已经结束，无需取消。',
   kill_failed: '取消训练进程失败，请稍后重试。',
+  invalid_params: '参数不合法，请检查输入。',
   unknown: '操作失败，请查看服务器日志。',
 };
 
@@ -170,16 +172,35 @@ export function TrainPanel({
         </label>
         <label className="train-epochs">
           <span>训练轮数</span>
-          <select
+          {/* 自由输入：后端允许 1–500 任意整数，下拉只给几个常用值是不够的
+              （想跑 7 轮看收敛、500 轮极限重训都做不到）。预设下拉仍然保留，
+              选中预设会把轮数填进来。 */}
+          <input
+            type="number"
+            min={MIN_EPOCHS}
+            max={MAX_EPOCHS}
             value={epochs}
             onChange={(event) => {
               setEpochs(Number(event.target.value));
               setPlanCode('');
             }}
             disabled={pendingGame !== null}
+          />
+        </label>
+        <label className="train-epochs">
+          <span>常用轮数</span>
+          <select
+            value=""
+            onChange={(event) => {
+              if (!event.target.value) return;
+              setEpochs(Number(event.target.value));
+              setPlanCode('');
+            }}
+            disabled={pendingGame !== null}
           >
+            <option value="">选择…</option>
             {EPOCH_OPTIONS.map((option) => (
-              <option key={option} value={option}>{option}</option>
+              <option key={option} value={option}>{option} 轮</option>
             ))}
           </select>
         </label>
