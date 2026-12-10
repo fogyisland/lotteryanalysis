@@ -22,7 +22,14 @@ export const QUERY_TOOLS = [
   'lottery_predict',
 ] as const;
 
-/** 管理级工具：服务器管理动作（写）。 */
+/**
+ * 管理级工具：服务器管理动作（写）。
+ *
+ * **加新工具前的红线**：用户创建 / 角色变更 / 删除账号 / 密码重置
+ * **不做成 MCP 工具**。账号管理只在网页后台做（会话鉴权 + 管理员角色 +
+ * 审计日志），不进 MCP 面 —— 否则「管理级令牌泄露」就等于「账号沦陷」，
+ * 一个令牌能把自己提成 admin。管理级只覆盖采集与通知这类运维动作。
+ */
 export const MANAGE_TOOLS = [
   'lottery_trigger_collection',
   'lottery_get_jobs',
