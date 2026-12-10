@@ -108,13 +108,25 @@ describe('按计划启动训练', () => {
     expect((job!.options as { planCode?: string }).planCode).toBe('quick');
   });
 
-  it('计划没指定彩种时抛错', async () => {
+  it('计划没指定彩种时训全部彩种（早先算成空列表直接抛错，周计划从未跑起来）', async () => {
     const pool = getTestPool();
     await upsertTrainPlan(pool, {
       code: 'empty', name: '空', enabled: true, epochs: 10, batchSize: 32,
       scope: 'single', games: [],
     });
     const plan = await getTrainPlan(pool, 'empty');
-    await expect(runTrainPlan(pool, plan!)).rejects.toThrow(/彩种/);
+    const outcome = await runTrainPlan(pool, plan!);
+    expect(outcome.jobUuids).toHaveLength(8);
+  });
+
+  it('计划限定了彩种时只训这些（勾选多个 = 都训）', async () => {
+    const pool = getTestPool();
+    await upsertTrainPlan(pool, {
+      code: 'some', name: '部分', enabled: true, epochs: 10, batchSize: 32,
+      scope: 'all', games: ['ssq', 'dlt'],
+    });
+    const plan = await getTrainPlan(pool, 'some');
+    const outcome = await runTrainPlan(pool, plan!);
+    expect(outcome.jobUuids).toHaveLength(2);
   });
 });

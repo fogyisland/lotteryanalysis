@@ -109,10 +109,10 @@ describe('normalizeGameSources', () => {
 });
 
 describe('seedSettings', () => {
-  it('空库 → 写入 8 个默认设置键', async () => {
+  it('空库 → 写入 9 个默认设置键', async () => {
     const pool = getTestPool();
     const count = await seedSettings(pool);
-    expect(count).toBe(8);
+    expect(count).toBe(9);
     const [rows] = await pool.query('SELECT `key` FROM settings');
     const keys = (rows as Array<{ key: string }>).map((r) => r.key);
     expect(keys).toContain('schedule');
@@ -123,6 +123,7 @@ describe('seedSettings', () => {
     expect(keys).toContain('collect');
     expect(keys).toContain('retention');
     expect(keys).toContain('backup');
+    expect(keys).toContain('cpu');
     expect(keys).not.toContain('last_triggered_date');
     expect(keys).not.toContain('last_backup_date');
   }, 20_000);
@@ -149,7 +150,7 @@ describe('seedSettings', () => {
       `INSERT INTO settings(\`key\`, value) VALUES ('collect', '{"recentDraws":99}')`,
     );
     const inserted = await seedSettings(pool);
-    expect(inserted).toBe(7); // 8 个默认键里 collect 已存在
+    expect(inserted).toBe(8); // 9 个默认键里 collect 已存在
     const [rows] = await pool.query("SELECT value FROM settings WHERE `key` = 'collect'");
     expect(JSON.parse((rows as Array<{ value: string }>)[0]!.value)).toEqual({ recentDraws: 99 });
   });
@@ -159,7 +160,7 @@ describe('seedDatabase', () => {
   it('一次补齐彩种 + 设置 + 采集计划', async () => {
     const r = await seedDatabase(getTestPool());
     expect(r.gamesInserted).toBe(8);
-    expect(r.settingsInserted).toBe(8);
+    expect(r.settingsInserted).toBe(9);
     // 两条采集计划：daily（当天首次抓取）+ verify（复采校验）
     expect(r.plansInserted).toBe(2);
     expect(r.sourcesNormalized).toBe(0);
