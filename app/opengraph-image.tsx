@@ -6,6 +6,12 @@ export const alt = '洛书数洛 · 九宫数理，洛书之美';
 export const size = { width: 1280, height: 640 };
 export const contentType = 'image/png';
 
+/**
+ * 动态渲染：分享图上的站点名来自 settings.site，静态烘焙的话会固定在构建那一刻，
+ * 初始化向导改完网站名后分享图还是旧名。按请求渲染（社交平台每次抓取才渲染一次）。
+ */
+export const dynamic = 'force-dynamic';
+
 export default async function OpengraphImage() {
   const site = await getSiteConfig(pool);
   const siteName = site.name;

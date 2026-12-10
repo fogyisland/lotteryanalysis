@@ -9,22 +9,35 @@ fi
 
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 SERVICE_FILE="$REPO_DIR/deploy/lottery.service"
-ENV_FILE="$REPO_DIR/.env"
 
-# .env 必须存在，否则服务起不来（两种原因）：
-#   · EnvironmentFile=/opt/lottery/.env 指向的文件不存在 → 加载环境变量失败
-#   · ReadWritePaths=/opt/lottery/.env 指向的文件不存在 → systemd 设挂载命名空间失败
+# 配置文件放在可写目录里，不在应用目录：
+#   · systemd 的 EnvironmentFile= 与 deploy/lottery.service 里的
+#     Environment=LOTTERY_ENV_FILE 必须指向同一个文件
+#   · /opt/lottery 在 ProtectSystem=strict 下是只读的，而初始化向导第 ① 页
+#     要把数据库连接写回这个文件（单文件 ReadWritePaths 不生效，实测 EROFS）
+ENV_DIR=/var/lib/lottery
+ENV_FILE="$ENV_DIR/lottery.env"
+
+mkdir -p "$ENV_DIR"
+
+# 配置文件必须存在，否则服务起不来：EnvironmentFile= 指向的文件不存在 → 加载失败。
 # 缺就从 .env.example 复制一份（权限 600），再让管理员填 SESSION_SECRET 与 MYSQL_*。
 if [[ ! -f "$ENV_FILE" ]]; then
   if [[ -f "$REPO_DIR/.env.example" ]]; then
     cp "$REPO_DIR/.env.example" "$ENV_FILE"
-    chmod 600 "$ENV_FILE"
-    echo "created $ENV_FILE (from .env.example, chmod 600)"
+    echo "created $ENV_FILE (from .env.example)"
     echo "  → 填 SESSION_SECRET（openssl rand -base64 48）与 MYSQL_* 之后再启动服务"
   else
-    echo "缺少 $REPO_DIR/.env.example，无法自动生成 .env" >&2
+    echo "缺少 $REPO_DIR/.env.example，无法自动生成配置文件" >&2
     exit 1
   fi
+fi
+
+# 服务的运行用户是 lottery，配置里全是密钥：
+#   · 必须由它自己可写（初始化向导第 ① 页要改 MYSQL_*）
+#   · 权限收紧到 600（属主可读写，别人一律不行）
+if id lottery >/dev/null 2>&1; then
+  chown -R lottery:lottery "$ENV_DIR" 2>/dev/null || true
 fi
 chmod 600 "$ENV_FILE" 2>/dev/null || true
 

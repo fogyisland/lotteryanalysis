@@ -61,9 +61,9 @@ sudo systemctl restart lottery
 2. **`next build` 不需要数据库。** 读实时开奖数据的页面（`/game` 等）都标了
    `export const dynamic = 'force-dynamic'`，构建期不会查库。数据库连接只在
    **运行期**需要——也就是说部署顺序可以是「先构建、后初始化」：
-   `npm ci` → `npm run build` → 配 `.env` → 建库 → 启动 → 首次访问 `/setup`。
-   （`.env` 里仍然要有 MYSQL_* 六个变量：路由模块在加载时就会读它们，缺一个直接
-   fail-fast 报 `MYSQL_HOST is required`。）
+   `npm ci` → `npm run build` → 配配置文件 → 建库 → 启动 → 首次访问 `/setup`。
+   （配置里**不必**先有 MYSQL_*：连接参数是懒加载的，缺了不会让应用起不来 ——
+   第 ① 页正是用来填它们的；只有真正发起查询时才会因缺参数失败。）
 
 > 打包前请确保本机**没有**跑着本项目的 `next dev`：Next 16 不允许同一目录
 > 并存两个 dev server，会让 `test/auth/e2e.test.ts` 起不来并让门禁失败。
@@ -89,13 +89,21 @@ sudo -u lottery npm ci
 
 ### 2. 配置环境变量
 
+> **配置文件在 `/var/lib/lottery/lottery.env`，不在 `/opt/lottery`。**
+> 因为 `ProtectSystem=strict` 会把应用目录整个挂成只读，而初始化向导第 ① 页
+> 需要把数据库连接**写回**配置文件；systemd 的 `ReadWritePaths=` 对单个文件
+> 不生效（只 bind mount、不重挂 rw，实测写 `.env` 报 EROFS），只有目录才行。
+> `/var/lib/lottery` 已经是可写目录（原始数据也在那），所以配置放那儿。
+
 ```bash
-sudo -u lottery cp .env.example /opt/lottery/.env
-sudo -u lottery nano /opt/lottery/.env
-sudo chmod 600 /opt/lottery/.env
+sudo mkdir -p /var/lib/lottery
+sudo cp .env.example /var/lib/lottery/lottery.env
+sudo chown lottery:lottery /var/lib/lottery/lottery.env
+sudo nano /var/lib/lottery/lottery.env
+sudo chmod 600 /var/lib/lottery/lottery.env
 ```
 
-`.env` 必须包含：
+配置文件必须包含：
 
 ```bash
 NODE_ENV=production
@@ -123,9 +131,11 @@ openssl rand -base64 48
 > 结果是数据库地址变成 `1.2.3.4 # 生产库`，连接报「unknown host」。
 > 注释必须单独占一行（`.env.example` 已经按这个规则写）。
 >
-> 同一份 `.env` 会被两套解析器读：systemd（启动时读）与应用自己
+> 同一份配置会被两套解析器读：systemd（启动时读）与应用自己
 > （`src/lib/db/setup-config.ts`，会剥行尾注释）。所以只有 systemd 那条路
 > 对格式挑剔，注释一律另起一行最省事。
+
+> 💡 本地开发时配置仍在项目根目录的 `.env`（`LOTTERY_ENV_FILE` 没设时的默认值）。
 
 ### 3. 初始化数据目录
 
@@ -154,11 +164,19 @@ sudo chown -R lottery:lottery /var/lib/lottery
 ### 5. 构建
 
 ```bash
+# 把配置读进构建环境（配置文件不在项目根目录，Next 不会自动加载它）
+set -a && . /var/lib/lottery/lottery.env && set +a
 sudo -u lottery npm run build
 sudo -u lottery cp -r .next/static .next/standalone/.next/
 ```
 
 产物在 `.next/standalone/`，自带 `server.js`。
+
+> 第一行是 `set -a && . 文件 && set +a`：把配置文件里的变量导出到当前 shell，
+> 构建期的 `next build` 才能看到 `SESSION_SECRET` 等。配置文件不在项目根目录
+> （Next 只会自动加载项目根的 `.env`），所以得手动导一次。**这一步是可选的** ——
+> 构建本身不查库、不需要数据库连接；但缺了它，构建期渲染的静态页如果碰会话
+> 会报 `SESSION_SECRET must be ≥ 32 bytes`。
 
 > **必须执行第二条 `cp`。** Next.js standalone 默认*不*把 `.next/static/`
 > 复制进 `.next/standalone/`（官方设计是让 CDN 托管这些静态资源）。
@@ -210,61 +228,65 @@ sudo systemctl status lottery.service
 
 | 步 | 内容 | 落在哪 |
 | --- | --- | --- |
-| ① 数据库连接 | 主机 / 端口 / 用户名 / 密码 / 库名 / 连接池大小 | `.env`（只改 `MYSQL_*` 这几行） |
+| ① 数据库连接 | 主机 / 端口 / 用户名 / 密码 / 库名 / 连接池大小 | 配置文件（只改 `MYSQL_*` 这几行） |
 | ② 管理员账号 | 邮箱 + 密码（≥8 位），建立会话 | `users` |
 | ③ 网站名称 | 网站名 + 一句话介绍 | `settings.site` |
 | ④ 初始化与 seeds | 建表 + 播种，并给出结果摘要 | 全部 14 张表 |
 
 三件事需要知道：
 
-- **配置只有一份，就是 `.env`**。第 ① 页写的是 `/opt/lottery/.env`
-  （systemd 单元里是 `EnvironmentFile=/opt/lottery/.env`，同一份文件）：只替换
-  `MYSQL_*` 这几个键，`SESSION_SECRET` / `MCP_TOKEN` 等原样保留；权限 600。
+- **配置只有一份**。第 ① 页写的是 `/var/lib/lottery/lottery.env`
+  （systemd 单元里是 `EnvironmentFile=/var/lib/lottery/lottery.env`，同一份文件）：
+  只替换 `MYSQL_*` 这几个键，`SESSION_SECRET` / `MCP_TOKEN` 等原样保留；权限 600。
   **当前进程立刻生效**（连接池懒创建 + 可重置，不用重启服务），下次重启由
-  systemd 读同一份 `.env`。
-- **优先级**：进程内覆盖（向导刚写的）> 进程环境变量 > `.env` 文件。
+  systemd 读同一份文件。
+- **优先级**：进程内覆盖（向导刚写的）> 进程环境变量 > 配置文件。
   进程环境变量优先，是因为 systemd 的 `EnvironmentFile` 已经在启动时读了
-  `.env`；直接 `node .next/standalone/server.js` 启动（standalone 不会自动读
-  `.env`）时，才由运行时去读文件。第 ① 页顶部会显示**当前生效的来源**，
+  那个文件；直接 `node .next/standalone/server.js` 启动（standalone 不会自动读
+  文件）时，才由运行时去读。第 ① 页顶部会显示**当前生效的来源**，
   免得改了文件却不生效。
 - **第 ④ 页是幂等的**：建表（缺表补表 / 缺列补列 / 缺索引补索引）与播种（彩种
   元数据、默认设置、采集与训练计划）重复执行都不会破坏已有数据。
 
-第 ① 页要写 `.env`，所以 systemd 单元里有两处配套设置（`deploy/lottery.service`）：
+第 ① 页要写配置文件，所以 systemd 单元里有两处配套设置（`deploy/lottery.service`）：
 
 ```ini
-Environment=LOTTERY_ENV_FILE=/opt/lottery/.env
-ReadWritePaths=/var/lib/lottery /opt/lottery/data /opt/lottery/.env
+EnvironmentFile=/var/lib/lottery/lottery.env
+Environment=LOTTERY_ENV_FILE=/var/lib/lottery/lottery.env
+ReadWritePaths=/var/lib/lottery /opt/lottery/data
 ```
 
-- `ProtectSystem=strict` 让 `/opt/lottery` 整个目录只读，第 ① 页会写失败 ——
-  `ReadWritePaths` 里加上 `/opt/lottery/.env` 才放开**这一个文件**（父目录仍只读，
-  代码依然不可篡改）。
-- standalone 的 `server.js` 会 `process.chdir(__dirname)`，于是 `process.cwd()`
-  是 `.next/standalone/` 而不是项目根。不设 `LOTTERY_ENV_FILE` 的话，向导会把
-  配置写进 `.next/standalone/.env` —— systemd 读不到，**重启就丢**。
-- 只放开单个文件意味着不能靠 rename 做原子替换，应用会自动退化为「就地覆写」
-  （文件本身可写就行），并在日志里记一笔。
+- 配置文件必须在**可写目录**里。`ProtectSystem=strict` 让 `/opt/lottery` 只读；
+  `ReadWritePaths=` 对**单个文件**不生效（systemd 只 bind mount、不重挂 rw ——
+  实测 systemd 255，写 `.env` 报 `Read-only file system`），只有目录才会被重挂
+  成可写。所以配置放 `/var/lib/lottery`（本来就在可写列表里）。
+- `LOTTERY_ENV_FILE` 把「向导写哪」和「systemd 读哪」钉成同一个文件。standalone
+  的 `server.js` 会 `process.chdir(__dirname)`，不指过去的话向导会把配置写进
+  `.next/standalone/.env` —— systemd 读不到，**重启就丢**。
+- 父目录可写 → 写入走「临时文件 + rename」的原子替换；万一父目录不可写，
+  应用会自动退化为「就地覆写」并在日志里记一笔。
 
 > 三个坑，按出现顺序：
 >
-> 1. **`.env` 必须存在**，否则 systemd 起不来：`EnvironmentFile=` 指向的文件
->    缺失会加载失败，`ReadWritePaths=` 指向的文件缺失会设挂载命名空间失败。
->    `scripts/install-systemd.sh` 会在缺文件时从 `.env.example` 复制一份（600）。
+> 1. **配置文件必须存在**，否则 systemd 起不来：`EnvironmentFile=` 指向的文件
+>    缺失会加载失败。`scripts/install-systemd.sh` 会在缺文件时从 `.env.example`
+>    复制一份（600，属主 lottery）。
 > 2. **`.env.local` 优先级高于 `.env`**（Next 的规则）。如果服务器上同时存在
->    `.env.local` 且里面有 `MYSQL_*`，第 ① 页写进 `.env` 的值会被它盖住 ——
+>    `.env.local` 且里面有 `MYSQL_*`，第 ① 页写进配置文件的值会被它盖住 ——
 >    遇到这种部署，两处一起改。
-> 3. **构建产物里有一份 `.env` 副本**：Next 16 会把 `.env` 拷进
+> 3. **构建产物里有一份 `.env` 副本**：Next 16 会把项目根目录的 `.env` 拷进
 >    `.next/standalone/`（`next/dist/build/index.js` 里的固定行为）。它**不会**
 >    被 standalone 运行时读取（运行时只认 systemd 的 `EnvironmentFile`），但确实
 >    是第二份密钥副本 —— 权限随源文件（`copyFile` 保留 mode），别把 `.next/`
->    打进 tar 包到处传。
+>    打进 tar 包到处传。生产上项目根目录**没有** `.env`（配置在
+>    `/var/lib/lottery/`），所以产物里也不会有这份副本。
 
 > **种子不含开奖历史**。第 ④ 页完成后，到「后台 → 备份与迁移」导入开奖数据 ZIP，
 > 否则所有分析页都是空的。导入只补缺失期号，不覆盖已有数据。
 
 > 网站名称会用于页面标题、后台侧栏、登录页、社交分享图与备份包说明。营销文案
-> （「为什么选洛书数洛」那类）与配色**不随它变**。
+> （「为什么选洛书数洛」那类）与配色**不随它变**。改完立刻生效 —— 首页与分享图
+> 都是按请求渲染的（不烘焙在构建产物里）。
 
 ### 8. 配置 nginx（可选）
 
@@ -457,14 +479,14 @@ npm run backup:export -- /tmp/history.zip      # 指定路径
 全量任务在任务中心会记录 `options.full = true`，便于区分日常采集与历史回补。
 
 ```bash
-# 命令行同样默认最近 3 期
-npx tsx --env-file=.env src/scripts/collect.ts
+# 命令行同样默认最近 3 期（服务器上的配置文件在 /var/lib/lottery/）
+npx tsx --env-file=/var/lib/lottery/lottery.env src/scripts/collect.ts
 
 # 需要全量历史时显式指定
-npx tsx --env-file=.env src/scripts/collect.ts --full
+npx tsx --env-file=/var/lib/lottery/lottery.env src/scripts/collect.ts --full
 
 # 从 raw/ 存档完整重建（不受期数限制）
-npx tsx --env-file=.env src/scripts/collect.ts --replay
+npx tsx --env-file=/var/lib/lottery/lottery.env src/scripts/collect.ts --replay
 ```
 
 `/var/lib/lottery/data/lottery.db` 保留为归档（应用不再读，但留个底）。
@@ -475,16 +497,16 @@ npx tsx --env-file=.env src/scripts/collect.ts --replay
 | 症状 | 检查 |
 |---|---|
 | 启动失败 exit 1 | `journalctl -u lottery.service -n 50` |
-| SESSION_SECRET 报错 | `.env` 里 `SESSION_SECRET` ≥32 字节 |
+| SESSION_SECRET 报错 | 配置文件里 `SESSION_SECRET` ≥32 字节 |
 | 502 Bad Gateway | `systemctl status lottery`；6660 端口是否监听 |
 | /admin 无限重定向 | 浏览器清 cookie；MySQL `users` 表是否被清 |
 | 页面无样式 / 按钮点击无反应 | 漏了 `cp -r .next/static .next/standalone/.next/`；看浏览器 console 是否 `/_next/static/...` 404 |
 | MySQL 连接错误（`ETIMEDOUT` / `ECONNREFUSED`） | `MYSQL_HOST` / `MYSQL_PORT`；`systemctl status mysql` 或 `mysqladmin ping` |
-| `ER_ACCESS_DENIED_ERROR` | `.env` 里 `MYSQL_USER` / `MYSQL_PASSWORD` 与 MySQL 用户匹配 |
+| `ER_ACCESS_DENIED_ERROR` | 配置文件里 `MYSQL_USER` / `MYSQL_PASSWORD` 与 MySQL 用户匹配 |
 | `ER_BAD_DB_ERROR`（database doesn't exist） | `MYSQL_DATABASE` 库未建；`mysql -e "CREATE DATABASE lottery DEFAULT CHARSET utf8mb4 COLLATE utf8mb4_unicode_ci;"` |
-| 启动报 `Failed to set up mount namespacing: /opt/lottery/.env` | `.env` 不存在 → `cp .env.example /opt/lottery/.env && chmod 600 /opt/lottery/.env` |
-| 数据库地址变成 `1.2.3.4 # 生产库` | `.env` 里写了行尾注释 —— systemd 的 `EnvironmentFile` 不剥注释，注释另起一行 |
-| 向导提示「`.env` 写入失败」 | systemd 单元缺 `ReadWritePaths=… /opt/lottery/.env`（`ProtectSystem=strict` 下目录只读） |
+| 启动报 `Failed to load environment files` | `/var/lib/lottery/lottery.env` 不存在 → `cp .env.example /var/lib/lottery/lottery.env && chmod 600 … && chown lottery:lottery …` |
+| 数据库地址变成 `1.2.3.4 # 生产库` | 配置里写了行尾注释 —— systemd 的 `EnvironmentFile` 不剥注释，注释另起一行 |
+| 向导提示「写入失败」 | `/var/lib/lottery/lottery.env` 不可写（属主不是 lottery / 权限不是 600） |
 | `ER_TRUNCATED_WRONG_VALUE` for DATETIME | 见下方「MySQL 部署 → 已知问题」 |
 | `npm test` 4 个 e2e 失败 | `test/auth/e2e.test.ts` 的 4 个 — pre-existing，与本次迁移无关 |
 | `npm run typecheck` 33 errors | `app/admin/*` / `app/game/*` / `src/lib/jobs/log-stream.ts` 内的 pre-existing 类型错误，与本次迁移无关 |
@@ -559,9 +581,11 @@ UNION ALL SELECT 'settings', COUNT(*) FROM settings;
 
 ### 启动 Next.js
 
-回到上方「安装 → 5. 构建 → 6. systemd → 7. 启动」流程。`.env` 里
-6 个 `MYSQL_*` 变量必须齐全；`db client` 在 module-load 时 fail-fast，
-缺一个直接 `Error: MYSQL_HOST is required`（同 `SESSION_SECRET` 模式）。
+回到上方「安装 → 5. 构建 → 6. systemd → 7. 启动」流程。配置文件
+（`/var/lib/lottery/lottery.env`）里 6 个 `MYSQL_*` 变量必须齐全；缺了不会让
+服务起不来（懒加载），但第一次查库时会报明确的错（如
+`Error: MYSQL_HOST is required`）。`SESSION_SECRET` 同理：必须在 32 字节以上，
+否则登录会话不可用。
 
 启动后行为：
 
