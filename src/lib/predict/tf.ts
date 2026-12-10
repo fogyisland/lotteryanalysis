@@ -11,6 +11,7 @@
 
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { createRequire } from 'node:module';
 import type { LayersModel } from '@tensorflow/tfjs';
 import { toFileUrl } from './model-paths';
 
@@ -28,6 +29,59 @@ const TEMP_WEIGHTS_FILE = 'weights.bin';
 let runtimePromise: Promise<TfRuntime> | null = null;
 
 /**
+ * 给 Node 内置 util 补一个 tfjs-core 风格的 isNullOrUndefined。
+ *
+ * 为什么需要：@tensorflow/tfjs-node 4.20–4.23 的**发布产物**有一处打包 bug ——
+ * 它的 nodejs_kernel_backend.js 把 tfjs-core 的 util 误当成了 Node 内置的 util：
+ *
+ *     var util_1 = require("util");            // ← 本该是 tfjs-core 的 util
+ *     if ((0, util_1.isNullOrUndefined)(x))    // ← 内置 util 里没这个函数
+ *
+ * 于是凡是走 createTensorsTypeOpAttr 的算子（Reshape / eye 等）一调用就
+ * TypeError。实测：tf.zeros / tf.randomUniform 能用，tf.eye / tf.mul 直接崩 ——
+ * 「加载成功、看起来正常，一到训练就炸」。而正交初始化正好要用 eye。
+ *
+ * 这个函数在 tfjs-core 里就是 `v === null || v === undefined`，补上即可让原生
+ * 后端正常工作（快一个数量级）。只在缺失时补，且只影响当前进程。
+ */
+export function patchNodeUtil(): void {
+  try {
+    // 内置模块没有 ESM 命名空间可写，要拿到可变的 exports 对象只能用 CJS require。
+    // 基路径随便给一个绝对路径即可（'util' 是内置模块，不走相对解析）。
+    const nodeRequire = createRequire(path.join(process.cwd(), 'noop.js'));
+    const nodeUtil = nodeRequire('util') as { isNullOrUndefined?: (value: unknown) => boolean };
+    if (typeof nodeUtil.isNullOrUndefined !== 'function') {
+      nodeUtil.isNullOrUndefined = (value: unknown) => value === null || value === undefined;
+    }
+  } catch (error) {
+    // 补不上不算致命：下面的探针会兜住，退回纯 JS 后端。
+    console.warn('[tf] 无法修补 Node util（将退回纯 JS 后端）：', error);
+  }
+}
+
+/**
+ * tfjs-node 注册原生后端用的名字是 'tensorflow'（不是 'nodejs' —— 那只是包名）。
+ * 两个都认：不同版本、以及万一有人在别处改过注册名。
+ */
+const NATIVE_BACKEND_NAMES = new Set(['tensorflow', 'nodejs']);
+
+/**
+ * 探针：原生后端到底能不能真的算。
+ *
+ * 「加载成功」不等于「能用」—— 上面那个打包 bug 就是加载成功、算子报错。
+ * 这里直接跑训练要用的 eye(2)（正交初始化会走 Reshape → createTensorsTypeOpAttr），
+ * 跑不通就说明原生后端不可用，调用方应当退回纯 JS 后端。
+ */
+export function probeNativeBackend(tf: TfModule): void {
+  const backend = typeof tf.getBackend === 'function' ? tf.getBackend() : 'unknown';
+  if (!NATIVE_BACKEND_NAMES.has(backend)) {
+    throw new Error(`原生后端未生效（当前后端 ${backend}）`);
+  }
+  const probe = tf.eye(2);
+  probe.dispose();
+}
+
+/**
  * 加载 TensorFlow.js 运行时（进程内只加载一次）。
  *
  * 先尝试 tfjs-node 以选中原生后端；失败则退回纯 JS 后端。
@@ -36,8 +90,12 @@ export function loadTf(): Promise<TfRuntime> {
   if (!runtimePromise) {
     runtimePromise = (async (): Promise<TfRuntime> => {
       try {
+        // 先补 util 再加载：tfjs-node 的发布产物依赖它（见 patchNodeUtil 注释）。
+        patchNodeUtil();
         await import('@tensorflow/tfjs-node');
         const tf = await import('@tensorflow/tfjs');
+        // 加载成功不代表能用，必须真跑一个算子（见 probeNativeBackend 注释）。
+        probeNativeBackend(tf);
         return { tf, native: true };
       } catch (error) {
         console.warn(

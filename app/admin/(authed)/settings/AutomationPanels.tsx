@@ -365,14 +365,15 @@ function CpuQuotaPanel({ defaults }: { defaults: CpuConfig }) {
           <h3 id="cpu-quota-heading">CPU 配额</h3>
           <p className="muted">
             训练是唯一能吃满 CPU 的进程。这里限制它能占用的比例，给网页服务、
-            采集与备份留出余量：填 90 就是最多用 90%，每跑 9 分钟让出 1 分钟。
+            采集与备份留出余量：填 90 就是最多用整机的 90%（按核数换算，
+            16 核机器约 14.4 核），1 核机器则是 0.9 核。
             环境变量 <code>LOTTERY_CPU_MAX_RATIO</code> 优先级更高（便于临时覆盖）。
           </p>
         </div>
       </div>
       <div className="settings-inline-form">
         <label className="admin-filter-field">
-          <span>训练进程 CPU 占用上限（%）</span>
+          <span>训练进程 CPU 占用上限（占整机的 %）</span>
           <input
             type="number"
             min={10}

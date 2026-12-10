@@ -14,14 +14,18 @@ import {
  * clock:  墙钟（ms），advance() 推进
  * cpuUs:  进程累计 CPU 时间（µs）
  * slept:  记录每次补睡的时长
+ *
+ * cores 默认给 1：这样「上限 0.9」就是「最多用 0.9 核」，与单线程语义一致。
+ * 多核换算另有一组用例。
  */
-function makeGuard(maxRatio: number, maxSleepMs = 5000) {
+function makeGuard(maxRatio: number, maxSleepMs = 5000, cores = 1) {
   let wall = 0;
   let cpuUs = 0;
   const slept: number[] = [];
   const guard = new CpuGuard({
     maxRatio,
     maxSleepMs,
+    cores,
     now: () => wall,
     cpuUsage: () => ({ user: cpuUs, system: 0 }),
     sleep: (ms) => {
@@ -101,6 +105,27 @@ describe('CPU 配额守卫', () => {
     burn(5000, 5000);
     expect(guard.pace()).toBe(0);
     expect(slept).toEqual([]);
+  });
+
+  it('多核机器：上限按核数换算（16 核 → 允许 14.4 核）', () => {
+    const { guard, slept, burn } = makeGuard(0.9, 5000, 16);
+    expect(guard.coreCount).toBe(16);
+    expect(guard.limit).toBeCloseTo(14.4, 6);
+    // 单线程纯 JS 后端（占 1 核）远低于上限 → 不补睡
+    burn(1000, 1000);
+    expect(guard.pace()).toBe(0);
+    expect(slept).toEqual([]);
+  });
+
+  it('多核机器：超过核数上限才补睡（原生后端线程池用满 16 核）', () => {
+    const { guard, slept, burn } = makeGuard(0.9, 5000, 4);
+    expect(guard.limit).toBeCloseTo(3.6, 6);
+    // 4 线程满负荷 → 占 4 核 > 3.6 核上限 → 需要补睡
+    burn(4000, 1000);
+    const sleptMs = guard.pace();
+    expect(sleptMs).toBeGreaterThan(0);
+    expect(slept).toEqual([sleptMs]);
+    expect(guard.ratio()).toBeLessThanOrEqual(3.6 + 1e-9);
   });
 
   it('墙钟没走 → 不动作（避免除零）', () => {

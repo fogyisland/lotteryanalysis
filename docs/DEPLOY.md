@@ -571,31 +571,49 @@ match the inference-side filename.
 
 ### CPU 配额（避免系统过载）
 
-训练是**唯一**能吃满 CPU 的进程：纯 JS 后端下 LSTM 单线程就能占满一整个核，
-30 轮约 45 分钟、100 轮约 2–3 小时。它和 Web 服务跑在同一台机器上，训练一跑起来
+训练是**唯一**能吃满 CPU 的进程。它和 Web 服务跑在同一台机器上，训练一跑起来
 页面响应、采集、备份都要排队。三层防护：
 
 | 层 | 机制 | 位置 |
 | --- | --- | --- |
-| 占空比 | 每轮训练后检查「累计 CPU / 累计墙钟」，超 90% 就**同步补睡**（真睡，不占 CPU），把整体占用压回上限 | `src/lib/train/cpu-guard.ts` |
+| 应用层 | 每轮训练后检查「累计 CPU / 累计墙钟」（单位：核），超过「比例 × 核数」就**同步补睡**（真睡，不占 CPU） | `src/lib/train/cpu-guard.ts` |
 | 调度优先级 | 训练进程 `nice +10`，有别的进程要跑时让它们先跑（POSIX） | `scripts/train-lstm.ts` |
 | 硬上限 | systemd `CPUQuota` —— 安装脚本按 `nproc` 自动写成「核数 × 90%」 | `deploy/lottery.service` |
 
-上限可用环境变量调整：
+上限的含义是「**允许占用整机 CPU 的比例**」，默认 90%（给系统留 10%）：
+
+| 机器 | 允许占用 | 效果 |
+| --- | --- | --- |
+| 1 核 | 0.9 核 | 单线程训练每跑 9 分钟让出 1 分钟 |
+| 4 核 | 3.6 核 | 原生后端线程池最多用 3.6 核 |
+| 16 核 | 14.4 核 | 原生后端可跑满线程池，机器仍留 10% |
+
+单线程的纯 JS 后端在多核机器上只占 1 核，永远不会触发补睡 —— 这是对的，
+它本来就只占一个核；机器级的硬上限另有 systemd 的 `CPUQuota` 兜底。
+
+可在后台「通知与调度 → CPU 配额」里改（写进 `settings.cpu`）。取值优先级：
+**环境变量 `LOTTERY_CPU_MAX_RATIO` > 后台设置 > 默认 0.9**。
 
 ```bash
-LOTTERY_CPU_MAX_RATIO=0.5   # 只用 50%，留一半给系统（0..1，默认 0.9；设 1 = 不限）
+LOTTERY_CPU_MAX_RATIO=0.5   # 只用一半，留一半给系统（0..1，默认 0.9；设 1 = 不限）
 ```
 
-也可以在后台「通知与调度 → CPU 配额」里改（写进 `settings.cpu`）。取值优先级：
-**环境变量 > 后台设置 > 默认 0.9**。
+实测（Linux 真机，WSL Ubuntu 24.04 / 16 核）：满负荷 busy-loop 压测下，占用率
+稳定在 **0.900**；补睡发生在每轮训练之间。
 
-实测（真忙等压测）：连续满负荷 2s → 守卫补睡 65–134ms → 累计占用率稳定在
-**0.898–0.900**。
-
-> systemd 的 `CPUQuota` 以「一个核的 100%」为单位。多核机器上如果只写 `90%`，
-> Web 服务和训练会一起被限在一个核的九成 —— 所以 `scripts/install-systemd.sh`
-> 会用 `nproc` 改写成 `核数 × 90%`。手动安装 unit 文件时按核数自行调整。
+> ⚠ **tfjs-node 的原生后端有个上游 bug，必须打补丁**：
+> `@tensorflow/tfjs-node` 4.20–4.23 的发布产物把 tfjs-core 的 util 误当成 Node
+> 内置的 util（`require("util")`），于是 `util.isNullOrUndefined` 不存在 ——
+> 凡走 `createTensorsTypeOpAttr` 的算子（Reshape / eye）一调用就 TypeError。
+> 表现是「加载成功、看起来正常，一到训练就炸」（`tf.zeros` 能用，`tf.eye` 崩）。
+>
+> 应用在加载前会给 Node 内置 util 补上这个函数（`src/lib/predict/tf.ts` 的
+> `patchNodeUtil`），并在加载后**真跑一个算子**做探针（`probeNativeBackend`）——
+> 探针不通过就自动退回纯 JS 后端（功能一致，只是慢）。所以即使上游修好了、
+> 或者换了别的平台，也不会出现「训练跑到一半崩」。
+>
+> 纯 JS 后端在 Linux 上不需要 tfjs-node 也能跑（`npm ci --omit=optional`
+> 可省掉 384 MB），代价是训练慢一个数量级。
 
 ### 采集计划与训练计划
 

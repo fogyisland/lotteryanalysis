@@ -279,7 +279,7 @@ export async function trainOne(
                 `[train-lstm] ${gameCode}: epoch ${step}/${epochs}`
                 + (typeof loss === 'number' && Number.isFinite(loss) ? ` loss=${loss.toFixed(4)}` : '')
                 + (sleptMs > 0
-                  ? `  [CPU 让出 ${sleptMs}ms，占用率上限 ${Math.round(cpuMaxRatio * 100)}%]`
+                  ? `  [CPU 让出 ${sleptMs}ms，上限 ${Math.round(cpuMaxRatio * 100)}%（≤ ${cpuGuard.limit.toFixed(1)} 核 / 共 ${cpuGuard.coreCount} 核）]`
                   : ''),
               );
             }

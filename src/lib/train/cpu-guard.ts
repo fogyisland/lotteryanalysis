@@ -18,13 +18,33 @@
 // 异步等待会让事件循环继续转、也可能被别的事件打断；同步睡语义最直白 ——
 // 「这段时间这个进程什么都不做」。
 //
+// ⚠ 上限的含义是「允许占用**整机** CPU 的比例」，不是「单核占空比」：
+// 原生后端是多线程的（TensorFlow 线程池），进程 CPU 时间可以超过墙钟时间。
+// 上限 = 比例 × 核数，于是：
+//   · 16 核机器 → 上限 14.4 核（原生后端可以跑满线程池，机器仍留 10%）；
+//   · 1 核机器  → 上限 0.9 核（单线程训练让出 10%）。
+// 单线程的纯 JS 后端在多核机器上占空比只有 1，永远不会触发补睡 —— 这是对的，
+// 它本来就只占一个核；机器级的硬上限另有 systemd 的 CPUQuota 兜底。
+//
 // 上限可用环境变量 LOTTERY_CPU_MAX_RATIO 调整（0..1，默认 0.9；设 1 表示不限）。
+
+import { availableParallelism, cpus } from 'node:os';
 
 /** 默认占用率上限：给系统留 10%。 */
 export const DEFAULT_MAX_CPU_RATIO = 0.9;
 
 /** 单次补睡上限（毫秒）：避免一次性睡太久，误差分摊到后续几轮。 */
 export const DEFAULT_MAX_SLEEP_MS = 5_000;
+
+/** 机器可用核数（拿不到就退到 os.cpus().length，再不行按 1 算）。 */
+export function availableCores(): number {
+  try {
+    const count = typeof availableParallelism === 'function' ? availableParallelism() : cpus().length;
+    return Number.isFinite(count) && count > 0 ? count : 1;
+  } catch {
+    return 1;
+  }
+}
 
 /** 从环境变量读占用率上限；非法值回退默认。 */
 export function maxCpuRatioFromEnv(raw: string | undefined = process.env.LOTTERY_CPU_MAX_RATIO): number {
@@ -35,8 +55,10 @@ export function maxCpuRatioFromEnv(raw: string | undefined = process.env.LOTTERY
 }
 
 export interface CpuGuardOptions {
-  /** 目标占用率上限（0..1）。默认 0.9。 */
+  /** 允许占用的整机 CPU 比例（0..1）。默认 0.9。 */
   maxRatio?: number;
+  /** 机器核数；默认取系统可用核数。 */
+  cores?: number;
   /** 单次补睡上限（毫秒）。默认 5000。 */
   maxSleepMs?: number;
   /** 墙钟（毫秒）。默认 Date.now。 */
@@ -57,9 +79,16 @@ export function sleepSync(ms: number): void {
 
 /**
  * 占空比守卫。调用 pace() 检查一次，必要时补睡。
+ *
+ * 上限 = 允许占用的整机 CPU 比例 × 机器核数（见文件头注释）。
  */
 export class CpuGuard {
+  /** 允许占用的整机 CPU 比例（0..1）。 */
   private readonly maxRatio: number;
+  /** 机器核数。 */
+  private readonly cores: number;
+  /** 实际允许的 CPU 占用（核）。 */
+  private readonly limitCores: number;
   private readonly maxSleepMs: number;
   private readonly now: () => number;
   private readonly cpuUsage: () => { user: number; system: number };
@@ -69,6 +98,8 @@ export class CpuGuard {
 
   constructor(options: CpuGuardOptions = {}) {
     this.maxRatio = options.maxRatio ?? DEFAULT_MAX_CPU_RATIO;
+    this.cores = options.cores ?? availableCores();
+    this.limitCores = this.maxRatio * this.cores;
     this.maxSleepMs = options.maxSleepMs ?? DEFAULT_MAX_SLEEP_MS;
     this.now = options.now ?? (() => Date.now());
     this.cpuUsage = options.cpuUsage ?? (() => process.cpuUsage());
@@ -78,7 +109,7 @@ export class CpuGuard {
     this.startCpuUs = baseline.user + baseline.system;
   }
 
-  /** 当前累计占用率（0..∞；多线程进程可能 >1）。 */
+  /** 当前累计占用率（单位：核；单线程进程 ≤1，多线程可 >1）。 */
   ratio(): number {
     const wallMs = this.now() - this.startWallMs;
     if (wallMs <= 0) return 0;
@@ -100,19 +131,29 @@ export class CpuGuard {
 
     const current = this.cpuUsage();
     const cpuMs = (current.user + current.system - this.startCpuUs) / 1000;
-    const ratio = cpuMs / wallMs;
-    if (ratio <= this.maxRatio) return 0;
+    const usedCores = cpuMs / wallMs;
+    if (usedCores <= this.limitCores) return 0;
 
-    // 要让 cpuMs / (wallMs + sleep) <= maxRatio ⇒ sleep >= cpuMs/maxRatio - wallMs
-    const neededMs = cpuMs / this.maxRatio - wallMs;
+    // 要让 cpuMs / (wallMs + sleep) <= limitCores ⇒ sleep >= cpuMs/limitCores - wallMs
+    const neededMs = cpuMs / this.limitCores - wallMs;
     const sleepMs = Math.min(Math.ceil(neededMs), this.maxSleepMs);
     if (sleepMs <= 0) return 0;
     this.sleep(sleepMs);
     return sleepMs;
   }
 
-  /** 上限值（便于写进日志）。 */
-  get limit(): number {
+  /** 允许的整机 CPU 比例（0..1）。 */
+  get ratioLimit(): number {
     return this.maxRatio;
+  }
+
+  /** 允许占用的 CPU 核数（便于写进日志）。 */
+  get limit(): number {
+    return this.limitCores;
+  }
+
+  /** 机器核数。 */
+  get coreCount(): number {
+    return this.cores;
   }
 }
