@@ -331,6 +331,25 @@ sudo tar czf lottery-raw-$(date +%F).tar.gz /var/lib/lottery/raw
 
 ### 应用内 ZIP 备份（跨部署迁移）
 
+**新服务器上手动导入历史开奖数据**（种子不包含开奖历史 —— `seed.ts` 只写彩种
+元数据、默认设置与采集/训练计划）：
+
+```bash
+# 在有历史数据的机器上导出（默认写到 data/backups/lottery-backup-<时间戳>.zip）
+npm run backup:export
+npm run backup:export -- /tmp/history.zip      # 指定路径
+```
+
+实测：8 个彩种 / 38,538 期开奖 / 229,394 条奖级 / 13,871 条中奖地区 →
+**3.1 MB**（内部 JSON 69 MB，deflate 压缩后很小）。
+
+然后在服务器上：管理员登录 → `/admin/backup` → 上传该 ZIP。导入**只补齐缺失的
+`(彩种, 期号)`，已有记录不覆盖** —— 重复导入安全。
+
+导入完成后，历史数据就齐了；之后每天的采集计划（`daily` 22:00 + `verify` 23:30）
+只增量补新内容，**不要在服务器上手动点「全量历史回补」** —— 那会从源头重新翻完
+整个历史（几百个请求），结果与库里一样，只是慢。
+
 管理员登录后打开 `/admin/backup`：
 
 - **下载 ZIP 备份**：打包 `games` / `draws` / `prize_tiers` / `winner_regions`

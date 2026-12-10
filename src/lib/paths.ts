@@ -25,12 +25,15 @@ export function rawRootSpec(): string {
 
 /** 根目录的绝对路径（用于比较、读写、目录列举）。 */
 export function rawRoot(): string {
-  return resolve(process.cwd(), rawRootSpec());
+  // turbopackIgnore：根目录来自环境变量，静态分析无法确定它指向哪里，
+  // 会把整个项目 trace 进构建产物。data/ 已在 next.config.ts 的
+  // outputFileTracingExcludes 里排除，这里再关掉 tracing 本身。
+  return resolve(/*turbopackIgnore: true*/ process.cwd(), rawRootSpec());
 }
 
 /** 根目录下的相对/绝对路径（跟随 rawRootSpec 的语义）。 */
 export function rawPath(...segments: string[]): string {
-  return join(rawRootSpec(), ...segments);
+  return join(/*turbopackIgnore: true*/ rawRootSpec(), ...segments);
 }
 
 /**

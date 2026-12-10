@@ -65,6 +65,7 @@ DOCS = [
 SCRIPTS = [
     'train-lstm.ts',             # 后台训练入口（runner.spawnTrain 会 spawn 它）
     'bundle-model.ts',           # 模型打包（model:bundle）
+    'export-backup.ts',          # 开奖数据 ZIP 导出（backup:export）
     'seed.ts',                   # 手动补种
     'migrate-schema.ts',         # 手动建表 + 补列 + 补索引
     'migrate-sqlite-to-mysql.ts',# 旧库迁移（一次性）
