@@ -19,12 +19,17 @@ HTTP 端点是 Next.js 应用内的一个 Route Handler（`app/api/mcp/route.ts`
 ### 1. 配置 token
 
 ```bash
-# .env.local
-MCP_TOKEN=<openssl rand -base64 32 的输出>
+# .env.local（或服务器上的 /var/lib/lottery/lottery.env）
+MCP_TOKEN=<openssl rand -base64 32 的输出>          # 个人令牌：只读工具
+MCP_ADMIN_TOKEN=<openssl rand -base64 32 的输出>      # 管理令牌：全部工具（可选）
 ```
 
-**未配置 `MCP_TOKEN` 时端点返回 503 拒绝服务（fail-closed）**——该端点可触发采集、
+**两个令牌都没配时端点返回 503 拒绝服务（fail-closed）**——该端点可触发采集、
 推送企业微信通知等写操作，绝不默认开放。
+
+只配 `MCP_TOKEN` 时端点照常可用，但只有 5 个只读工具可见（够个人查号码用）；
+要开管理工具（触发采集 / 查任务 / 发企微）再加 `MCP_ADMIN_TOKEN`。详见下方
+「令牌分级」。
 
 ### 2. 客户端配置
 
@@ -42,6 +47,10 @@ MCP_TOKEN=<openssl rand -base64 32 的输出>
   }
 }
 ```
+
+> 想要管理级工具的客户端，把 `headers` 里的 `${MCP_TOKEN}` 换成
+> `${MCP_ADMIN_TOKEN}`（并起一个不同的条目名，例如 `lottery-admin`）——
+> 两个令牌可以同时挂在不同客户端上。
 
 Claude Desktop（`claude_desktop_config.json`）/ 远程客户端示例：
 
@@ -81,33 +90,57 @@ npm run mcp          # 等价于 npx tsx src/scripts/mcp-server.ts
 
 `.mcp.json` 中的 `lottery-stdio` 条目即为此方式。
 
+## 令牌分级：个人 vs 管理
+
+MCP 端点分两种令牌，权限不同（`src/lib/mcp/scopes.ts`）：
+
+| 令牌 | 环境变量 | 能调的工具 | 用途 |
+|---|---|---|---|
+| **个人令牌** | `MCP_TOKEN` | 5 个只读工具 | 个人使用 / 追踪号码：查开奖、频次、预测 |
+| **管理令牌** | `MCP_ADMIN_TOKEN` | 全部 8 个 | 运维：额外含触发采集、查采集任务、发企微 |
+
+为什么分开：端点能触发采集、能往外部通道推消息 —— 这些是**服务器管理动作**，
+和「查号码」不是一回事。分令牌后，个人令牌泄露也只泄露读权限。
+
+行为细节：
+
+- **个人令牌的 `tools/list` 只列 5 个只读工具** —— 管理工具在它眼里根本不存在。
+- 个人令牌硬调管理工具 → **403**，并说明「这是管理级工具，请改用管理令牌」
+  （而不是 SDK 默认的 Unknown tool —— 那个报错没有指向性）。
+- 管理令牌可以调全部工具。
+- **两个令牌都没配 → 503 fail-closed**，端点不对外开放。
+- 只配了 `MCP_ADMIN_TOKEN` 时，个人令牌请求一律 401（不因为少配一个就放开）。
+- **stdio 模式是本机进程，权限等同当前用户**，给的是管理级（全部 8 个工具）。
+  要按令牌分级请走 HTTP 端点。
+
 ## 工具一览
 
-| 工具 | 说明 | 是否只读 |
-|---|---|---|
-| `lottery_list_games` | 列出彩种（code / 名称 / 期数 / 最新开奖日期） | ✅ |
-| `lottery_get_latest_draws` | 最近 N 期开奖（game_code, limit≤50） | ✅ |
-| `lottery_get_draw` | 指定期详情（含奖级、中奖地区） | ✅ |
-| `lottery_analyze_frequency` | 最近 N 期主号码频次（热号 / 冷号） | ✅ |
-| `lottery_predict` | 跑预测引擎出推荐组合（数据不足 10 期会报错） | ✅ |
-| `lottery_trigger_collection` | 触发开奖数据采集（后台异步，返回任务句柄） | ❌ |
-| `lottery_get_jobs` | 最近采集任务状态 | ✅ |
-| `lottery_send_wecom_notification` | 向企业微信群机器人推送自定义通知 | ❌ |
+| 工具 | 级别 | 说明 | 是否只读 |
+|---|---|---|---|
+| `lottery_list_games` | 个人 | 列出彩种（code / 名称 / 期数 / 最新开奖日期） | ✅ |
+| `lottery_get_latest_draws` | 个人 | 最近 N 期开奖（game_code, limit≤50） | ✅ |
+| `lottery_get_draw` | 个人 | 指定期详情（含奖级、中奖地区） | ✅ |
+| `lottery_analyze_frequency` | 个人 | 最近 N 期主号码频次（热号 / 冷号） | ✅ |
+| `lottery_predict` | 个人 | 跑预测引擎出推荐组合（数据不足 10 期会报错） | ✅ |
+| `lottery_trigger_collection` | 管理 | 触发开奖数据采集（后台异步，返回任务句柄） | ❌ |
+| `lottery_get_jobs` | 管理 | 最近采集任务状态 | ✅ |
+| `lottery_send_wecom_notification` | 管理 | 向企业微信群机器人推送自定义通知 | ❌ |
 
 典型问法：
 
-- 「双色球最近 10 期开奖号码是什么？」→ `lottery_get_latest_draws`
-- 「统计大乐透最近 200 期的热号冷号」→ `lottery_analyze_frequency`
-- 「帮我预测一注快乐 8」→ `lottery_predict`
-- 「采集一下全部彩种的最新开奖」→ `lottery_trigger_collection` + `lottery_get_jobs`
-- 「往告警群推一条消息：今晚停机维护」→ `lottery_send_wecom_notification`
+- 「双色球最近 10 期开奖号码是什么？」→ `lottery_get_latest_draws`（个人令牌即可）
+- 「统计大乐透最近 200 期的热号冷号」→ `lottery_analyze_frequency`（个人令牌即可）
+- 「帮我预测一注快乐 8」→ `lottery_predict`（个人令牌即可）
+- 「采集一下全部彩种的最新开奖」→ `lottery_trigger_collection` + `lottery_get_jobs`（**管理令牌**）
+- 「往告警群推一条消息：今晚停机维护」→ `lottery_send_wecom_notification`（**管理令牌**）
 
 ## 实现位置
 
 - `src/lib/mcp/tools.ts` —— 工具实现（纯数据函数，单测见 `test/mcp/tools.test.ts`）
-- `src/lib/mcp/server.ts` —— McpServer 注册（zod 输入校验 + 只读/写注解）
-- `app/api/mcp/route.ts` —— Streamable HTTP 端点（Bearer 鉴权、无状态 JSON）
-- `src/scripts/mcp-server.ts` —— stdio 启动入口
+- `src/lib/mcp/scopes.ts` —— 令牌分级与工具归属（个人 / 管理）
+- `src/lib/mcp/server.ts` —— McpServer 注册（zod 输入校验 + 只读/写注解 + 按级别裁剪工具）
+- `app/api/mcp/route.ts` —— Streamable HTTP 端点（Bearer 分级鉴权、无状态 JSON）
+- `src/scripts/mcp-server.ts` —— stdio 启动入口（管理级）
 - `src/lib/mcp/load-env.ts` —— 独立进程的 env 文件加载
 - `test/mcp/http-route.test.ts` —— HTTP 端点鉴权 + JSON-RPC 测试
 - `test/mcp/server.test.ts` —— stdio 端到端冒烟（真实子进程 JSON-RPC 握手）

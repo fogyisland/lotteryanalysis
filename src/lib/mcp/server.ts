@@ -2,6 +2,9 @@
 //
 // 命名遵循 MCP 惯例：服务前缀 + 动词，snake_case。
 // 所有工具返回 text content（JSON 文本），agent 端可直接解析。
+//
+// 令牌分级（见 scopes.ts）：个人令牌只拿到 5 个只读工具，管理级工具
+// （触发采集 / 查任务 / 发企微）只有管理令牌的客户端能看见。
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
@@ -9,6 +12,7 @@ import {
   listGames, getLatestDraws, getDraw, analyzeFrequency,
   predict, triggerCollection, getJobs, sendWecomNotification,
 } from './tools';
+import { type McpScope } from './scopes';
 
 function ok(data: unknown) {
   return {
@@ -24,11 +28,22 @@ function fail(e: unknown) {
   };
 }
 
-export function createMcpServer(): McpServer {
+/**
+ * 建一个 MCP Server。
+ *
+ * scope 决定注册哪些工具：
+ *   · 'personal' —— 5 个只读工具（查询、追踪号码、频次、预测）
+ *   · 'admin'    —— 全部 8 个（含触发采集 / 查任务 / 发企微）
+ *
+ * 默认 'admin'：stdio 传输是本机进程（权限等同当前用户），HTTP 端点则由
+ * 路由层按令牌级别显式传入。
+ */
+export function createMcpServer(scope: McpScope = 'admin'): McpServer {
   const server = new McpServer({
     name: 'lottery-mcp-server',
     version: '0.1.0',
   });
+  const isAdmin = scope === 'admin';
 
   server.registerTool(
     'lottery_list_games',
@@ -145,77 +160,83 @@ export function createMcpServer(): McpServer {
     },
   );
 
-  server.registerTool(
-    'lottery_trigger_collection',
-    {
-      title: '触发数据采集',
-      description:
-        '触发指定彩种（或全部彩种）的开奖历史采集，后台异步执行并返回任务句柄。' +
-        '同一彩种同时只能跑一个采集任务。\n\n' +
-        'Args:\n- game_codes (string[], 可选): 要采集的彩种 code 列表，缺省为全部彩种\n\n' +
-        'Returns: { started: [{gameCode, jobUuid, logPath}], skipped: [{gameCode, reason}] }',
-      inputSchema: {
-        game_codes: z.array(z.string().min(1)).max(20).optional()
-          .describe('要采集的彩种 code 列表，缺省为全部'),
+  if (isAdmin) {
+    server.registerTool(
+      'lottery_trigger_collection',
+      {
+        title: '触发数据采集',
+        description:
+          '触发指定彩种（或全部彩种）的开奖历史采集，后台异步执行并返回任务句柄。' +
+          '同一彩种同时只能跑一个采集任务。\n\n' +
+          'Args:\n- game_codes (string[], 可选): 要采集的彩种 code 列表，缺省为全部彩种\n\n' +
+          'Returns: { started: [{gameCode, jobUuid, logPath}], skipped: [{gameCode, reason}] }',
+        inputSchema: {
+          game_codes: z.array(z.string().min(1)).max(20).optional()
+            .describe('要采集的彩种 code 列表，缺省为全部'),
+        },
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
       },
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
-    },
-    async ({ game_codes }) => {
-      try {
-        return ok(await triggerCollection(game_codes));
-      } catch (e) {
-        return fail(e);
-      }
-    },
-  );
+      async ({ game_codes }) => {
+        try {
+          return ok(await triggerCollection(game_codes));
+        } catch (e) {
+          return fail(e);
+        }
+      },
+    );
+  }
 
-  server.registerTool(
-    'lottery_get_jobs',
-    {
-      title: '查询采集任务',
-      description:
-        '查询最近的采集任务状态（pending/running/done/failed/cancelled/rolled_back）。\n\n' +
-        'Args:\n- limit (number, 默认 10，1-50): 返回条数\n\n' +
-        'Returns: [{ jobUuid, gameCode, status, startedAt, finishedAt, exitCode, error }]',
-      inputSchema: {
-        limit: z.number().int().min(1).max(50).default(10).describe('返回条数'),
+  if (isAdmin) {
+    server.registerTool(
+      'lottery_get_jobs',
+      {
+        title: '查询采集任务',
+        description:
+          '查询最近的采集任务状态（pending/running/done/failed/cancelled/rolled_back）。\n\n' +
+          'Args:\n- limit (number, 默认 10，1-50): 返回条数\n\n' +
+          'Returns: [{ jobUuid, gameCode, status, startedAt, finishedAt, exitCode, error }]',
+        inputSchema: {
+          limit: z.number().int().min(1).max(50).default(10).describe('返回条数'),
+        },
+        annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
       },
-      annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
-    },
-    async ({ limit }) => {
-      try {
-        return ok(await getJobs(limit));
-      } catch (e) {
-        return fail(e);
-      }
-    },
-  );
+      async ({ limit }) => {
+        try {
+          return ok(await getJobs(limit));
+        } catch (e) {
+          return fail(e);
+        }
+      },
+    );
+  }
 
-  server.registerTool(
-    'lottery_send_wecom_notification',
-    {
-      title: '发送企业微信通知',
-      description:
-        '向企业微信群机器人推送自定义 markdown 通知。默认推送给订阅了「手动自定义推送」事件的频道，' +
-        '也可指定单个频道。\n\n' +
-        'Args:\n- title (string): 消息标题\n- content (string): markdown 正文\n' +
-        '- channel_id (string, 可选): 指定频道 id（见管理后台设置页）\n\n' +
-        'Returns: { sent, failed }',
-      inputSchema: {
-        title: z.string().min(1).max(64).describe('消息标题'),
-        content: z.string().min(1).max(3000).describe('markdown 正文'),
-        channel_id: z.string().max(64).optional().describe('指定频道 id'),
+  if (isAdmin) {
+    server.registerTool(
+      'lottery_send_wecom_notification',
+      {
+        title: '发送企业微信通知',
+        description:
+          '向企业微信群机器人推送自定义 markdown 通知。默认推送给订阅了「手动自定义推送」事件的频道，' +
+          '也可指定单个频道。\n\n' +
+          'Args:\n- title (string): 消息标题\n- content (string): markdown 正文\n' +
+          '- channel_id (string, 可选): 指定频道 id（见管理后台设置页）\n\n' +
+          'Returns: { sent, failed }',
+        inputSchema: {
+          title: z.string().min(1).max(64).describe('消息标题'),
+          content: z.string().min(1).max(3000).describe('markdown 正文'),
+          channel_id: z.string().max(64).optional().describe('指定频道 id'),
+        },
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
       },
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-    },
-    async ({ title, content, channel_id }) => {
-      try {
-        return ok(await sendWecomNotification(title, content, channel_id));
-      } catch (e) {
-        return fail(e);
-      }
-    },
-  );
+      async ({ title, content, channel_id }) => {
+        try {
+          return ok(await sendWecomNotification(title, content, channel_id));
+        } catch (e) {
+          return fail(e);
+        }
+      },
+    );
+  }
 
   return server;
 }
