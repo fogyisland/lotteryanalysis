@@ -11,6 +11,14 @@ import { upsertGame, upsertDraws } from '../../src/lib/db/upsert';
 import type { NormalizedDraw } from '../../src/lib/sources/types';
 
 function testSchema(): string {
+  // 优先用环境变量：globalSetup 把本次运行建出来的 schema 写进 MYSQL_DATABASE，
+  // 每个 vitest 进程独有。test/.test-schema 是**全机共享**的文件 —— 两个 vitest
+  // 实例并行时，后启动的会覆盖它，先启动的 worker 于是连到别人的库；而后启动
+  // 那个的 teardown 又会把它删掉 → "test/.test-schema missing"。
+  // 与 test/setup.ts 的取值顺序保持一致。
+  const fromEnv = process.env.MYSQL_DATABASE;
+  if (fromEnv && fromEnv.startsWith('lottery_test_')) return fromEnv;
+
   const p = resolve(process.cwd(), 'test', '.test-schema');
   if (!existsSync(p)) throw new Error('test/.test-schema missing');
   return (JSON.parse(readFileSync(p, 'utf8')) as { schema: string }).schema;

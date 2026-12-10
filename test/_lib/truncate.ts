@@ -31,6 +31,10 @@ const TABLES = [
  * us a server-side mutex: only one worker can hold the lock at a time, so
  * truncate windows are serialized across the whole vitest pool.
  *
+ * The lock is **server-wide**, not per-schema: two concurrent vitest instances
+ * (each with its own test schema) still queue behind each other. The timeout
+ * is therefore generous — see the call site below.
+ *
  * Why `SET FOREIGN_KEY_CHECKS`: tables have FKs (draws → games, prize_tiers →
  * draws, etc.) and MySQL 5.7 doesn't auto-defer them like the SQLite-era
  * `db.transaction()` did. Disabling FK checks lets us TRUNCATE in any order
@@ -48,7 +52,10 @@ const TABLES = [
  * timeout (~8h default). Releasing in finally + crash recovery bounds it.
  */
 export async function truncateAllTables(pool: Pool): Promise<void> {
-  const [lockResult] = await pool.query<any[]>(`SELECT GET_LOCK(?, 5) AS got`, ['lottery_test_truncate']);
+  // 锁等待给足 30 秒：GET_LOCK 是**服务器级**的命名锁，两个 vitest 实例（哪怕
+  // 各用各的 schema）也会互相排队。5 秒在并发跑测试时容易超时 → 随机报
+  // "Failed to acquire truncate lock"，看起来像业务失败，其实是排队没排上。
+  const [lockResult] = await pool.query<any[]>(`SELECT GET_LOCK(?, 30) AS got`, ['lottery_test_truncate']);
   if (!lockResult?.[0]?.got) {
     throw new Error(`Failed to acquire truncate lock (got=${JSON.stringify(lockResult)})`);
   }
