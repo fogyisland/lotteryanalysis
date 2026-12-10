@@ -539,6 +539,18 @@ match the inference-side filename.
 - 还没到开奖时间 / 刚过开奖时间（30 分钟宽限）→ `no_data`
 - 过了宽限期仍无数据 → `failed` → `job_failed` 告警
 
+`no_data` 不算失败：脚本退出码 0，任务状态 `done`，不触发告警；只有 `failed`
+才退出码 1 并告警。
+
+排障时可以用 `LOTTERY_NOW` 固定判定时钟（本地时区的 ISO 时间），生产环境不要设置：
+
+```bash
+LOTTERY_NOW=2026-06-01T23:30:00 npm run collect -- pl3 --replay   # 强制走「失败」分支
+LOTTERY_NOW=2026-06-01T20:00:00 npm run collect -- pl3 --replay   # 强制走「无数据」分支
+```
+
+它只影响三态判定，不影响任务记录里的时间戳。
+
 计划刷新会写审计日志（`action='collect_plan_run'` / `'train_plan_run'`），
 在 `/admin/audit` 里能筛出来。
 

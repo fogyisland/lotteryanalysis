@@ -13,6 +13,27 @@ const COLLECT = join(REPO, 'src', 'scripts', 'collect.ts');
 const IS_WIN = process.platform === 'win32';
 
 /**
+ * 固定采集脚本的判定时钟。
+ *
+ * 空响应的三态判定依赖开奖时间表（排列3 每天 21:25 开奖，宽限 30 分钟）：
+ *   · 20:00 → 尚未到开奖时间 → no_data（不是失败，退出码 0）
+ *   · 23:30 → 过了宽限期仍无数据 → failed（退出码 1）
+ *
+ * 不固定时钟的话，用例结论会随运行时刻变化——在 21:25 之前跑和之后跑完全是
+ * 两回事（这曾经是一个只在深夜才通过的定时炸弹式用例）。
+ */
+const NOW_BEFORE_DRAW = '2026-06-01T20:00:00';
+const NOW_AFTER_GRACE = '2026-06-01T23:30:00';
+
+function childEnv(now?: string): NodeJS.ProcessEnv {
+  return {
+    ...process.env,
+    MYSQL_DATABASE: process.env.MYSQL_DATABASE,
+    ...(now ? { LOTTERY_NOW: now } : {}),
+  };
+}
+
+/**
  * 等子进程结束，超时才 SIGTERM。
  *
  * 必须 `clearTimeout` 并且只 kill 传进来的这一支：早先的写法把 `proc`（模块级
@@ -82,15 +103,38 @@ describe('collect.ts CLI flags + jobs', () => {
 
     // collect.ts now reads MYSQL_* env, so the spawned subprocess needs the test pool
     // schema env too. We pass MYSQL_DATABASE via the parent's env (already exported).
-    const env = { ...process.env, MYSQL_DATABASE: process.env.MYSQL_DATABASE };
+    // 固定时钟到「过了开奖时间 + 宽限期」→ 空响应判定为失败 → 退出码 1。
+    const env = childEnv(NOW_AFTER_GRACE);
     proc = spawn('npx', ['tsx', COLLECT, '--game=pl3', '--replay', `--db=${dbPath}`], { stdio: 'pipe', shell: IS_WIN, env });
     // collect.ts 结束时自己关闭日志流与 mysql2 pool（见 scripts/collect.ts 的
     // shutdown()），正常情况会自己退出；SIGTERM 只在这段时间内卡住时兜底。
     await waitForExit(proc!, 20000);
-    expect(proc!.exitCode ?? 1).toBe(1); // pl3 空响应 → exit 1
+    expect(proc!.exitCode ?? 1).toBe(1); // pl3 空响应（过宽限期）→ exit 1
     const pool = getTestPool();
     const [rows] = await pool.query(`SELECT batch_id FROM draws`) as [Array<{ batch_id: string | null }>, unknown];
     expect(rows).toEqual([]); // pl3 空响应 → 0 条 draws
+  }, 30000);
+
+  it('尚未到开奖时间时空响应算「无数据」而不是失败（退出码 0）', async () => {
+    const dbPath = join(tmp, 't.db');
+    mkdirSync(join('data', 'raw', 'pl3'), { recursive: true });
+    writeFileSync(join('data', 'raw', 'pl3', '1.json'), JSON.stringify({ value: { list: [] } }));
+
+    // 固定时钟到开奖时间之前 → no_data → 不是失败 → 退出码 0
+    const env = childEnv(NOW_BEFORE_DRAW);
+    proc = spawn('npx', ['tsx', COLLECT, '--game=pl3', '--replay', `--db=${dbPath}`], { stdio: 'pipe', shell: IS_WIN, env });
+    const childLog: string[] = [];
+    proc.stdout!.on('data', (d) => childLog.push(d.toString()));
+    proc.stderr!.on('data', (d) => childLog.push(`[stderr] ${d.toString()}`));
+    await waitForExit(proc!, 20000);
+
+    const output = childLog.join('');
+    if (proc!.exitCode !== 0) {
+      console.error(`collect child output (exitCode=${proc!.exitCode}):\n${output}`);
+    }
+    expect(proc!.exitCode ?? 1).toBe(0);
+    expect(output).toMatch(/本期无数据/);
+    expect(output).toMatch(/尚未到开奖时间/);
   }, 30000);
 
   it('--log-file 路径存在且含 collect 输出', async () => {
@@ -99,7 +143,7 @@ describe('collect.ts CLI flags + jobs', () => {
     mkdirSync(join('data', 'raw', 'pl3'), { recursive: true });
     writeFileSync(join('data', 'raw', 'pl3', '1.json'), JSON.stringify({ value: { list: [] } }));
 
-    const env = { ...process.env, MYSQL_DATABASE: process.env.MYSQL_DATABASE };
+    const env = childEnv(NOW_AFTER_GRACE);
     proc = spawn('npx', ['tsx', COLLECT, '--game=pl3', '--replay', `--db=${dbPath}`, `--log-file=${logPath}`], { stdio: 'pipe', shell: IS_WIN, env });
     await waitForExit(proc!, 15000);
     expect(existsSync(logPath)).toBe(true);
@@ -120,7 +164,7 @@ describe('collect.ts CLI flags + jobs', () => {
 
     mkdirSync(join('data', 'raw', 'pl3'), { recursive: true });
     writeFileSync(join('data', 'raw', 'pl3', '1.json'), JSON.stringify({ value: { list: [] } }));
-    const env = { ...process.env, MYSQL_DATABASE: process.env.MYSQL_DATABASE };
+    const env = childEnv(NOW_AFTER_GRACE);
     proc = spawn('npx', ['tsx', COLLECT, '--game=pl3', '--replay', `--db=${dbPath}`, '--job-id=job-test'], { stdio: 'pipe', shell: IS_WIN, env });
     // 等 collect 主流程结束：正常情况子进程会自己退出（shutdown() 关闭 pool），
     // stdout 标记用于兜底判断是否真的跑到了失败汇总。

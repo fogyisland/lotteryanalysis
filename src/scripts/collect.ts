@@ -17,6 +17,26 @@ function fmt(n: number): string {
   return n.toLocaleString('en-US');
 }
 
+/**
+ * 判定空响应时用的「现在」。
+ *
+ * 生产环境永远用真实时间。`LOTTERY_NOW`（本地时区的 ISO 时间）是给测试和排障
+ * 用的钩子：空响应的三态判定依赖开奖时间表，不固定时钟的话结论会随运行时刻
+ * 变化——同一个用例在 21:25 之前跑是「尚未开奖」，之后跑就是「抓取失败」。
+ *
+ * 只影响三态判定，不影响任务记录里的时间戳（那些要写真实时间）。
+ */
+function judgementNow(): Date {
+  const override = process.env.LOTTERY_NOW;
+  if (!override) return new Date();
+  const parsed = new Date(override);
+  if (Number.isNaN(parsed.getTime())) {
+    console.error(`[collect] LOTTERY_NOW 不是合法时间：${override}，改用真实时间`);
+    return new Date();
+  }
+  return parsed;
+}
+
 let logStream: WriteStream | null = null;
 
 /**
@@ -90,7 +110,7 @@ async function main(): Promise<void> {
     await upsertGame(pool, { code: source.code, name: source.name, source: source.source });
 
     const definition = getGameDefinition(source.code);
-    const now = new Date();
+    const now = judgementNow();
     const drawAt = definition ? drawMomentOfToday(definition.drawSchedule, now) : null;
 
     const draws: NormalizedDraw[] = [];
