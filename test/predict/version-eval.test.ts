@@ -1,10 +1,32 @@
 // test/predict/version-eval.test.ts
 //
-// 模型版本评测：记录 → 开奖后回填命中 → 排行榜。
+// 模型版本评测：记录 → 开奖后回填命中与校准分 → 排行榜 → 保留策略。
 import '../_lib/mock-client.js';
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { getTestPool } from '../setup.js';
 import { truncateAllTables } from '../_lib/truncate.js';
+
+// 评测时用到的「当前模型」在磁盘上并不存在（仓库里不提交权重）。
+// 这里把 listUsableModels 换成固定返回当前模型，好让记录路径可测；
+// 当前模型走的是传入的 logits，不会真的去读 modelPath。
+vi.mock('../../src/lib/predict/model-versions', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/lib/predict/model-versions')>();
+  return {
+    ...actual,
+    listUsableModels: vi.fn(() => [
+      {
+        version: 'current',
+        isCurrent: true,
+        modelPath: '/nonexistent/model.json',
+        label: '当前模型',
+      },
+    ]),
+  };
+});
+
+const MODELS_DIR = path.join(process.cwd(), 'data', 'models');
 
 beforeEach(async () => {
   const pool = getTestPool();
@@ -26,10 +48,42 @@ async function insertDraw(
   );
 }
 
+describe('Brier 校准分', () => {
+  it('完全命中时为 0', async () => {
+    const { brierScore } = await import('../../src/lib/predict/version-eval');
+    // 概率全压在 1、2 上，且实际就是 1、2 → 误差为 0
+    const probs = [1, 1, 0, 0];
+    expect(brierScore(probs, [1, 2], 1)).toBeCloseTo(0, 10);
+  });
+
+  it('均匀分布给出一个可预期的分数', async () => {
+    const { brierScore } = await import('../../src/lib/predict/version-eval');
+    // 4 个号码，每个 0.25；实际开出 2 个
+    // → (0.25-1)²×2 + (0.25-0)²×2 = 1.25，除以 4 = 0.3125
+    const probs = [0.25, 0.25, 0.25, 0.25];
+    expect(brierScore(probs, [1, 2], 1)).toBeCloseTo(0.3125, 10);
+  });
+
+  it('号码下界是 0 时，概率位置 0 对应号码 0', async () => {
+    const { brierScore } = await import('../../src/lib/predict/version-eval');
+    // 数字型彩种：位置 0 ↔ 号码 0，位置 1 ↔ 号码 1。
+    // 实际只开出号码 0：位置 0 误差 0，位置 1 误差 1 → 0.5。
+    // 若错按 1 起算（位置 0 ↔ 号码 1），这里会算成 0 —— 值不同才能测出偏移。
+    const probs = [1, 0];
+    expect(brierScore(probs, [0], 0)).toBeCloseTo(0, 10);
+    expect(brierScore(probs, [1], 0)).toBeCloseTo(1, 10);
+  });
+
+  it('概率为空时返回 null（没法算）', async () => {
+    const { brierScore } = await import('../../src/lib/predict/version-eval');
+    expect(brierScore([], [1, 2], 1)).toBeNull();
+  });
+});
+
 describe('模型版本评测', () => {
   it('记录预测 → 开奖后回填命中与特别号命中', async () => {
     const pool = getTestPool();
-    const { recordVersionPredictions, evaluatePendingPredictions, getModelLeaderboard } =
+    const { evaluatePendingPredictions, getModelLeaderboard } =
       await import('../../src/lib/predict/version-eval');
 
     // 预测发生在开奖之前
@@ -58,6 +112,8 @@ describe('模型版本评测', () => {
     const board = await getModelLeaderboard(pool, 'ssq');
     expect(board).toHaveLength(1);
     expect(board[0]).toMatchObject({ version: 'v-old', samples: 1, avgHits: 3, specialHits: 1 });
+    // 老记录没有概率分布 → 没有校准分
+    expect(board[0]!.avgBrier).toBeNull();
   });
 
   it('还没开奖的预测不打分', async () => {
@@ -76,59 +132,154 @@ describe('模型版本评测', () => {
     expect(await evaluatePendingPredictions(pool, 'ssq')).toBe(0);
   });
 
-  it('排行榜按平均命中排序', async () => {
+  it('记录预测：概率分布落库，开奖后回填 Brier 分数', async () => {
     const pool = getTestPool();
-    const { getModelLeaderboard } = await import('../../src/lib/predict/version-eval');
+    const { recordVersionPredictions, evaluatePendingPredictions, getModelLeaderboard } =
+      await import('../../src/lib/predict/version-eval');
 
-    for (const [version, hits] of [['v-a', 2], ['v-b', 4]] as const) {
-      await pool.query(
-        `INSERT INTO model_predictions
-           (game_code, version, predicted_at, top_combos, hits, special_hit, scored_at)
-         VALUES('ssq', ?, '2026-01-01 00:00:00', ?, ?, 0, NOW())`,
-        [version, JSON.stringify([[1, 2, 3, 4, 5, 6]]), hits],
-      );
-    }
-
-    const board = await getModelLeaderboard(pool, 'ssq');
-    expect(board.map((r) => r.version)).toEqual(['v-b', 'v-a']);
-    expect(board[0]!.avgHits).toBe(4);
-  });
-
-  it('记录预测：当前模型直接复用已算好的组合', async () => {
-    const pool = getTestPool();
-    const { recordVersionPredictions } = await import('../../src/lib/predict/version-eval');
-
-    // 没有真实模型文件时，历史版本会被跳过，但当前模型那一行仍然要记下来。
+    // 33 个号码的 logits，前 6 个最高（模拟「主号集中在这几个」）
+    const dlLogits = Array.from({ length: 33 }, (_, i) => (i < 6 ? 10 - i : 0));
     const recorded = await recordVersionPredictions(pool, {
       gameCode: 'ssq',
       draws: [],
       maxNum: 33,
       pickCount: 6,
-      topCombos: [[1, 2, 3, 4, 5, 6]],
+      dlLogits,
+      mainMin: 1,
       specialPicks: [9],
     });
-    expect(recorded).toBeGreaterThanOrEqual(0);
+    expect(recorded).toBe(1);
+
+    const [rows] = await pool.query(
+      `SELECT version, top_combos, probabilities FROM model_predictions`,
+    );
+    const row = (rows as Array<Record<string, string>>)[0]!;
+    const probs = JSON.parse(row.probabilities!) as number[];
+    expect(probs).toHaveLength(33);
+    // 概率之和为 1（softmax 归一化）
+    expect(probs.reduce((a, b) => a + b, 0)).toBeCloseTo(1, 6);
+    // 推荐组合是真实号码（1..33）
+    expect(JSON.parse(row.top_combos!)[0]).toEqual([1, 2, 3, 4, 5, 6]);
+
+    // 开奖：命中这 6 个号里的 3 个
+    await insertDraw('2026001', '2026-01-01', [1, 2, 3, 20, 21, 22], [9], '2026-01-02 00:00:00');
+    await pool.query(
+      `UPDATE model_predictions SET predicted_at = '2025-12-31 00:00:00'`,
+    );
+    expect(await evaluatePendingPredictions(pool, 'ssq')).toBe(1);
+
+    const [scored] = await pool.query(
+      `SELECT hits, brier FROM model_predictions`,
+    );
+    expect((scored as Array<Record<string, unknown>>)[0]!.hits).toBe(3);
+    const brier = Number((scored as Array<Record<string, unknown>>)[0]!.brier);
+    expect(Number.isFinite(brier)).toBe(true);
+    expect(brier).toBeGreaterThan(0);
+
+    const board = await getModelLeaderboard(pool, 'ssq');
+    expect(board[0]!.avgBrier).not.toBeNull();
+  });
+
+  it('数字型彩种的组合用真实号码（0 起算），不会整体偏移 1', async () => {
+    const pool = getTestPool();
+    const { recordVersionPredictions } = await import('../../src/lib/predict/version-eval');
+    await pool.query(`INSERT INTO games(code, name, source) VALUES('3d','福彩3D','cwl')`);
+
+    // 索引空间 0..9，索引 0 的分数最高 → 真实号码应该是 0
+    const dlLogits = Array.from({ length: 10 }, (_, i) => 10 - i);
+    await recordVersionPredictions(pool, {
+      gameCode: '3d',
+      draws: [],
+      maxNum: 10,
+      pickCount: 3,
+      dlLogits,
+      mainMin: 0,
+      specialPicks: [],
+    });
+
+    const [rows] = await pool.query(
+      `SELECT top_combos FROM model_predictions WHERE game_code = '3d'`,
+    );
+    const combos = JSON.parse((rows as Array<Record<string, string>>)[0]!.top_combos!) as number[][];
+    expect(combos[0]).toEqual([0, 1, 2]);
+  });
+
+  it('排行榜优先按校准分排序（命中数与校准分冲突时听校准分的）', async () => {
+    const pool = getTestPool();
+    const { getModelLeaderboard } = await import('../../src/lib/predict/version-eval');
+
+    // v-a 命中多但校准差；v-b 命中少但校准好
+    for (const [version, hits, brier] of [['v-a', 5, 0.3], ['v-b', 1, 0.05]] as const) {
+      await pool.query(
+        `INSERT INTO model_predictions
+           (game_code, version, predicted_at, top_combos, hits, brier, scored_at)
+         VALUES('ssq', ?, '2026-01-01 00:00:00', ?, ?, ?, NOW())`,
+        [version, JSON.stringify([[1, 2, 3, 4, 5, 6]]), hits, brier],
+      );
+    }
+
+    const board = await getModelLeaderboard(pool, 'ssq');
+    expect(board.map((r) => r.version)).toEqual(['v-b', 'v-a']);
+    expect(board[0]!.avgBrier).toBeCloseTo(0.05, 10);
+  });
+
+  it('没有校准分的老记录排在有校准分的版本后面', async () => {
+    const pool = getTestPool();
+    const { getModelLeaderboard } = await import('../../src/lib/predict/version-eval');
+
+    await pool.query(
+      `INSERT INTO model_predictions
+         (game_code, version, predicted_at, top_combos, hits, scored_at)
+       VALUES('ssq', 'v-old', '2026-01-01 00:00:00', ?, 6, NOW())`,
+      [JSON.stringify([[1, 2, 3, 4, 5, 6]])],
+    );
+    await pool.query(
+      `INSERT INTO model_predictions
+         (game_code, version, predicted_at, top_combos, hits, brier, scored_at)
+       VALUES('ssq', 'v-new', '2026-01-01 00:00:00', ?, 1, 0.2, NOW())`,
+      [JSON.stringify([[1, 2, 3, 4, 5, 6]])],
+    );
+
+    const board = await getModelLeaderboard(pool, 'ssq');
+    expect(board.map((r) => r.version)).toEqual(['v-new', 'v-old']);
+  });
+
+  it('记录预测：当前模型直接复用已算好的 logits', async () => {
+    const pool = getTestPool();
+    const { recordVersionPredictions } = await import('../../src/lib/predict/version-eval');
+
+    // 当前模型不重复推理：记录的行用的是传入的 logits。
+    const recorded = await recordVersionPredictions(pool, {
+      gameCode: 'ssq',
+      draws: [],
+      maxNum: 33,
+      pickCount: 6,
+      dlLogits: new Array(33).fill(0),
+      mainMin: 1,
+      specialPicks: [9],
+    });
+    expect(recorded).toBe(1);
   });
 });
 
 describe('保留策略：按评分择优', () => {
   it('评分最好的留下，评分最差的被清理；最近的几个无条件保留', async () => {
-    const fs = await import('node:fs');
-    const path = await import('node:path');
+    const fs2 = await import('node:fs');
+    const path2 = await import('node:path');
     const { selectVersionsToKeep } = await import('../../src/lib/predict/version-eval');
     const { listModelVersions } = await import('../../src/lib/predict/model-paths');
     const { MODELS_HISTORY_DIR } = await import('../../src/lib/predict/model-paths');
 
     const game = 'zz-score-test';
-    const dir = path.join(MODELS_HISTORY_DIR, game);
-    fs.rmSync(dir, { recursive: true, force: true });
+    const dir = path2.join(MODELS_HISTORY_DIR, game);
+    fs2.rmSync(dir, { recursive: true, force: true });
 
     // 6 个版本：v1 最老 … v6 最新
     const versions = Array.from({ length: 6 }, (_, i) => `2026120${i + 1}-000000-s${i}`);
     for (const v of versions) {
-      fs.mkdirSync(dir, { recursive: true });
-      fs.writeFileSync(path.join(dir, `${v}-model.json`), '{}', 'utf8');
-      fs.writeFileSync(path.join(dir, `${v}-weights.bin`), 'x', 'utf8');
+      fs2.mkdirSync(dir, { recursive: true });
+      fs2.writeFileSync(path2.join(dir, `${v}-model.json`), '{}', 'utf8');
+      fs2.writeFileSync(path2.join(dir, `${v}-weights.bin`), 'x', 'utf8');
     }
 
     const pool = getTestPool();
@@ -151,7 +302,54 @@ describe('保留策略：按评分择优', () => {
     expect(remove).toContain('20261204-000000-s3'); // 评分最差
     expect(remove).toContain('20261203-000000-s2');
 
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs2.rmSync(dir, { recursive: true, force: true });
     expect(listModelVersions(game)).toEqual([]);
+  });
+
+  it('有校准分时按校准分择优，命中数不再主导', async () => {
+    const fs2 = await import('node:fs');
+    const path2 = await import('node:path');
+    const { selectVersionsToKeep } = await import('../../src/lib/predict/version-eval');
+    const { MODELS_HISTORY_DIR } = await import('../../src/lib/predict/model-paths');
+
+    const game = 'zz-brier-test';
+    const dir = path2.join(MODELS_HISTORY_DIR, game);
+    fs2.rmSync(dir, { recursive: true, force: true });
+
+    const versions = Array.from({ length: 6 }, (_, i) => `2026121${i + 1}-000000-b${i}`);
+    for (const v of versions) {
+      fs2.mkdirSync(dir, { recursive: true });
+      fs2.writeFileSync(path2.join(dir, `${v}-model.json`), '{}', 'utf8');
+      fs2.writeFileSync(path2.join(dir, `${v}-weights.bin`), 'x', 'utf8');
+    }
+
+    const pool = getTestPool();
+    // s0 命中最多但校准最差；s1 命中最少但校准最好；s2 命中多但没有校准分
+    const rows: Array<[string, number, number | null]> = [
+      ['20261211-000000-b0', 6, 0.40],
+      ['20261212-000000-b1', 0, 0.01],
+      ['20261213-000000-b2', 5, null],
+    ];
+    for (const [version, hits, brier] of rows) {
+      await pool.query(
+        `INSERT INTO model_predictions
+           (game_code, version, predicted_at, top_combos, hits, brier, scored_at)
+         VALUES(?, ?, '2026-01-01 00:00:00', ?, ?, ?, NOW())`,
+        [game, version, JSON.stringify([[1, 2, 3, 4, 5, 6]]), hits, brier],
+      );
+    }
+
+    // 保留 4 个：最近 2 个（b5、b4）+ 校准最好的 2 个（b1 校准最好，b0 次好）
+    // b2 命中多但没有校准分 → 排在有校准分的版本之后；
+    // b3 完全没有评测记录 → 排最后。
+    const { keep, remove } = await selectVersionsToKeep(pool, game as never, 4, 2);
+    expect(keep).toContain('20261216-000000-b5'); // 最近
+    expect(keep).toContain('20261215-000000-b4'); // 最近
+    expect(keep).toContain('20261212-000000-b1'); // 校准最好
+    expect(keep).toContain('20261211-000000-b0'); // 校准次好
+    expect(remove).toContain('20261213-000000-b2'); // 命中多但没校准分 → 排后面
+    expect(remove).toContain('20261214-000000-b3'); // 完全没有评测数据 → 排最后
+
+    fs2.rmSync(dir, { recursive: true, force: true });
   });
 });

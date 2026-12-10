@@ -200,7 +200,10 @@ export async function runPredict(
         draws: mainDraws,
         maxNum,
         pickCount: meta.mainPick,
-        topCombos: topCombos.map((combo) => combo.combo),
+        // 传原始 logits：评测侧统一按同一温度标定成概率分布，
+        // 这样各版本（含 current）的概率与 Brier 分数才可比。
+        dlLogits,
+        mainMin: meta.mainMin,
         specialPicks: special?.topPicks ?? [],
       });
     } catch (e) {

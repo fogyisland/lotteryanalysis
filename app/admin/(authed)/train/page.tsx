@@ -130,24 +130,28 @@ export default async function TrainPage() {
         <div>
           <h2>模型版本排行</h2>
           <p>
-            每次生成号码分析时，历史版本也会各跑一遍；开奖后按真实号码回填命中。
-            命中个数高只说明这批样本上表现好，<strong>不代表中奖概率</strong>——每期开奖独立随机。
+            每次生成号码分析时，历史版本也会各跑一遍；开奖后按真实号码回填。
+            主排序是 <strong>Brier 校准分</strong>（预测概率与实际号码的偏差，越小越准）——
+            它是连续量，几十期样本就能看出模型差异；「平均命中」是 0/1 事件的离散统计，
+            样本少时基本是噪声排序。两个指标都只说明这批样本上的表现，
+            <strong>不代表中奖概率</strong>——每期开奖独立随机。
           </p>
         </div>
       </div>
 
       {leaderboard.length === 0 ? (
         <div className="empty">
-          还没有可比较的记录。生成一次号码分析、且对应期开奖后，这里会出现各版本的命中情况。
+          还没有可比较的记录。生成一次号码分析、且对应期开奖后，这里会出现各版本的评测结果。
         </div>
       ) : (
         <div className="table-wrap">
           <table className="draws draws-detail">
-            <caption className="sr-only">各模型版本的命中排行</caption>
+            <caption className="sr-only">各模型版本的校准分与命中排行</caption>
             <thead>
               <tr>
                 <th>版本</th>
                 <th className="num">样本数</th>
+                <th className="num">校准分 (Brier)</th>
                 <th className="num">主号平均命中</th>
                 <th className="num">特别号命中</th>
               </tr>
@@ -160,6 +164,7 @@ export default async function TrainPage() {
                     {row.isCurrent && <span className="latest-pill">当前</span>}
                   </td>
                   <td className="num">{row.samples}</td>
+                  <td className="num">{row.avgBrier === null ? '—' : row.avgBrier.toFixed(4)}</td>
                   <td className="num">{row.avgHits === null ? '—' : row.avgHits.toFixed(2)}</td>
                   <td className="num">{row.specialHits}</td>
                 </tr>

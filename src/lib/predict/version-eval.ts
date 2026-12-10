@@ -1,33 +1,53 @@
 // src/lib/predict/version-eval.ts
 //
-// 模型版本评测：预测时把历史模型一起跑一遍，开奖后回填命中，算出「哪个版本最准」。
+// 模型版本评测：预测时把历史模型一起跑一遍，开奖后回填命中与校准分，
+// 算出「哪个模型最准」。
 //
 // 流程：
 //   1. 预测（runPredict）时，除了当前模型，还用每个历史版本各跑一次，
-//      把推荐组合写进 model_predictions（此时还没开奖，命中数为空）。
+//      把「该版本自己的逐号概率分布」和推荐组合写进 model_predictions
+//      （此时还没开奖，命中数与 Brier 分为空）。
 //   2. 采集到新一期开奖后，evaluatePendingPredictions 把「预测时间之后的第一期」
-//      找出来，用真实号码给这些预测打分（主号命中个数、特别号是否命中）。
-//   3. getModelLeaderboard 按版本聚合平均命中数 → 排行榜。
+//      找出来，用真实号码给这些预测打分（主号命中个数、特别号是否命中、
+//      Brier 校准分）。
+//   3. getModelLeaderboard 按版本聚合 → 排行榜（主排序是 Brier 校准分）。
 //
-// 注意：这里衡量的是「历史模型在真实开奖上的命中」，不是任何意义上的中奖概率。
-// 彩票每期独立随机，命中个数高只说明这批样本上的表现，不能外推。
+// 为什么要有 Brier：命中个数是 0/1 事件的离散统计，样本少时噪声极大。
+// 6 个号码里随机命中的期望约 1.1 个，两个几乎等价的模型要跑几百期开奖
+// 才分得出高下 —— 实测差 1 个 epoch 的两个模型逐号最大差异只有 0.4%，
+// 命中排行在样本攒够之前基本是噪声排序。Brier 分数衡量的是
+// 「预测概率 vs 实际号码」的偏差，是连续量，几十期就能看出模型差异。
+//
+// 两个指标衡量的都是「这批样本上的表现」，不代表任何中奖概率：
+// 彩票每期独立随机，模型再准也不能提高中奖率。
+//
+// 所有版本（含 current）都只记录 **DL 模型自己** 的概率与组合，
+// 这样排行是「模型 vs 模型」；用户在页面上看到的融合推荐（贝叶斯 + 马尔可夫 + DL）
+// 记录在 predict_runs 里，不参与版本对比。
 
 import type { Db } from '../db/client';
 import { DlProvider } from './providers/DlProvider';
 import { listUsableModels, MAX_MODEL_VERSIONS } from './model-versions';
 import { listModelVersions } from './model-paths';
+import { softmaxWithTemperature } from './normalize';
+import { GAME_META } from './game-meta';
 import type { GameCode } from '../../../app/lib/games';
 
 /** 一次预测里记录每个版本的前几组推荐。 */
 const RECORDED_COMBO_COUNT = 3;
+
+/** 评测用的温度固定为 1.0：所有版本（含 current）必须用同一套标定才能比较。 */
+const EVAL_TEMPERATURE = 1;
 
 export interface VersionPredictionInput {
   gameCode: GameCode;
   draws: number[][];
   maxNum: number;
   pickCount: number;
-  /** 当前模型算出的推荐组合（真实号码，用于第一行记录）。 */
-  topCombos: number[][];
+  /** 当前模型（DL）的原始 logits —— 用来算当前模型的概率分布，避免重复推理。 */
+  dlLogits: number[];
+  /** 号码下界（数字型彩种 3D/排列3/排列5/七星彩 是 0）。 */
+  mainMin: number;
   specialPicks: number[];
 }
 
@@ -37,8 +57,37 @@ export interface ModelLeaderboardRow {
   isCurrent: boolean;
   /** 打过分的历史版本才进榜；当前模型也要靠上面的记录才有分数 */
   samples: number;
+  /** 平均命中个数（越大越好，但样本少时噪声大）。 */
   avgHits: number | null;
+  /** 平均 Brier 校准分（越小越好）。没有概率分布的老记录为 null。 */
+  avgBrier: number | null;
   specialHits: number | null;
+}
+
+/**
+ * Brier 分数：预测概率与实际结果的均方误差（越小越准）。
+ *
+ * @param probabilities 逐号概率，位置 i 对应号码 `mainMin + i`
+ * @param actualNumbers 实际开奖号码（真实号码，不是索引空间）
+ * @param mainMin 号码下界
+ * @returns 分数；概率数组为空时返回 null（没有可算的分布）
+ */
+export function brierScore(
+  probabilities: number[],
+  actualNumbers: number[],
+  mainMin: number,
+): number | null {
+  if (probabilities.length === 0) return null;
+  const actual = new Set(actualNumbers);
+  let sum = 0;
+  for (let index = 0; index < probabilities.length; index++) {
+    const raw = Number(probabilities[index]);
+    const p = Number.isFinite(raw) ? raw : 0;
+    const y = actual.has(mainMin + index) ? 1 : 0;
+    const diff = p - y;
+    sum += diff * diff;
+  }
+  return sum / probabilities.length;
 }
 
 /**
@@ -59,31 +108,34 @@ export async function recordVersionPredictions(
   let recorded = 0;
   for (const model of models) {
     try {
-      let combos: number[][];
+      let logits: number[];
       if (model.isCurrent) {
-        // 当前模型的推荐已经算好了，直接用，不重复推理。
-        combos = input.topCombos;
+        // 当前模型的 logits 已经在主流程里算好了，直接用，不重复推理。
+        logits = input.dlLogits;
       } else {
         const provider = new DlProvider(input.gameCode, { modelPath: model.modelPath });
-        const logits = await provider.score({
+        logits = await provider.score({
           gameCode: input.gameCode,
           draws: input.draws,
           maxNum: input.maxNum,
           pickCount: input.pickCount,
         });
-        combos = topCombosFromScores(logits, input.maxNum, input.pickCount);
       }
+
+      const probabilities = softmaxWithTemperature(logits, EVAL_TEMPERATURE);
+      const combos = topCombosFromScores(logits, input.mainMin, input.pickCount);
 
       await db.query(
         `INSERT INTO model_predictions
-           (game_code, version, is_current, top_combos, special_picks)
-         VALUES (?, ?, ?, ?, ?)`,
+           (game_code, version, is_current, top_combos, special_picks, probabilities)
+         VALUES (?, ?, ?, ?, ?, ?)`,
         [
           input.gameCode,
           model.version,
           model.isCurrent ? 1 : 0,
           JSON.stringify(combos.slice(0, RECORDED_COMBO_COUNT)),
           JSON.stringify(input.specialPicks),
+          JSON.stringify(probabilities),
         ],
       );
       recorded++;
@@ -97,10 +149,17 @@ export async function recordVersionPredictions(
 /**
  * 从逐号得分里取前 N 组组合（按得分降序取号码，与主引擎的取法一致：
  * 先取分数最高的若干个号码，再按号码升序排列）。
+ *
+ * 索引空间是 1..N，真实号码 = 索引 + mainMin - 1。数字型彩种下界是 0，
+ * 这里必须带上 mainMin，否则组合里的号码会整体偏移 1，评测全错。
  */
-function topCombosFromScores(scores: number[], maxNum: number, pickCount: number): number[][] {
+function topCombosFromScores(
+  scores: number[],
+  mainMin: number,
+  pickCount: number,
+): number[][] {
   const ranked = scores
-    .map((score, index) => ({ num: index + 1, score }))
+    .map((score, index) => ({ num: mainMin + index, score }))
     .sort((a, b) => b.score - a.score)
     .slice(0, pickCount)
     .map((x) => x.num)
@@ -115,6 +174,7 @@ interface PendingPrediction {
   predicted_at: string;
   top_combos: string;
   special_picks: string | null;
+  probabilities: string | null;
 }
 
 interface DrawRow {
@@ -129,13 +189,15 @@ interface DrawRow {
  * 给还没打分的预测补分。
  *
  * 「预测针对哪一期」= 预测时间之后的**第一期**开奖。找到它之后，用真实号码
- * 给该预测打分：Top1 组合命中了几个主号、特别号是否命中。
+ * 给该预测打分：Top1 组合命中了几个主号、特别号是否命中、概率分布的 Brier 分。
  *
  * 返回本次打分的条数。
  */
 export async function evaluatePendingPredictions(db: Db, gameCode: GameCode): Promise<number> {
+  const mainMin = GAME_META[gameCode]?.mainMin ?? 1;
+
   const [pendingRows] = await db.query(
-    `SELECT id, version, is_current, predicted_at, top_combos, special_picks
+    `SELECT id, version, is_current, predicted_at, top_combos, special_picks, probabilities
        FROM model_predictions
       WHERE game_code = ? AND scored_at IS NULL
       ORDER BY predicted_at ASC`,
@@ -170,6 +232,7 @@ export async function evaluatePendingPredictions(db: Db, gameCode: GameCode): Pr
 
     let hits: number | null = null;
     let specialHit: boolean | null = null;
+    let brier: number | null = null;
     try {
       const combos = JSON.parse(prediction.top_combos) as number[][];
       const top1 = combos[0] ?? [];
@@ -178,6 +241,10 @@ export async function evaluatePendingPredictions(db: Db, gameCode: GameCode): Pr
         const picks = JSON.parse(prediction.special_picks) as number[];
         specialHit = picks.some((num) => actualSpecial.includes(num));
       }
+      if (prediction.probabilities) {
+        const probs = JSON.parse(prediction.probabilities) as number[];
+        if (Array.isArray(probs)) brier = brierScore(probs, actualMain, mainMin);
+      }
     } catch (error) {
       console.error('[model-eval] 解析预测记录失败：', error);
       continue;
@@ -185,13 +252,52 @@ export async function evaluatePendingPredictions(db: Db, gameCode: GameCode): Pr
 
     await db.query(
       `UPDATE model_predictions
-          SET issue = ?, draw_date = ?, hits = ?, special_hit = ?, scored_at = NOW()
+          SET issue = ?, draw_date = ?, hits = ?, special_hit = ?, brier = ?, scored_at = NOW()
         WHERE id = ?`,
-      [target.issue, target.draw_date, hits, specialHit === null ? null : specialHit ? 1 : 0, prediction.id],
+      [
+        target.issue,
+        target.draw_date,
+        hits,
+        specialHit === null ? null : specialHit ? 1 : 0,
+        brier,
+        prediction.id,
+      ],
     );
     scored++;
   }
   return scored;
+}
+
+/** 一个版本的评测分数：有校准分优先，没有才退回命中数。 */
+interface VersionScore {
+  avgBrier: number | null;
+  avgHits: number | null;
+  samples: number;
+}
+
+/**
+ * 版本之间的排序：校准分小的在前；没有校准分的排在有校准分的后面，
+ * 这类版本之间按命中数（大的在前）排；再并列就按样本数多的在前。
+ */
+function compareVersionScores(a: VersionScore, b: VersionScore): number {
+  if (a.avgBrier !== null && b.avgBrier !== null) {
+    if (b.avgBrier !== a.avgBrier) return a.avgBrier - b.avgBrier;
+  } else if (a.avgBrier !== null) {
+    return -1;
+  } else if (b.avgBrier !== null) {
+    return 1;
+  }
+
+  if (a.avgHits !== null && b.avgHits !== null) {
+    if (b.avgHits !== a.avgHits) return b.avgHits - a.avgHits;
+  } else if (a.avgHits !== null) {
+    return -1;
+  } else if (b.avgHits !== null) {
+    return 1;
+  }
+
+  if (b.samples !== a.samples) return b.samples - a.samples;
+  return 0;
 }
 
 /**
@@ -200,10 +306,8 @@ export async function evaluatePendingPredictions(db: Db, gameCode: GameCode): Pr
  * 保留策略是「**最近的几个 + 评分最好的几个**」：
  *   · 最近 `recentToKeep` 个无条件保留 —— 它们才刚训出来，还没被评测过，
  *     按评分排会被立刻删掉；
- *   · 剩下的名额按**评分**（历史平均命中个数）从高到低填。
- *
- * 没有评分的版本排在有评分的后面（按时间，新的在前）。
- * 评分相同时样本多的优先。
+ *   · 剩下的名额按**评分**择优：主排序是 Brier 校准分（越小越好），
+ *     没有校准分的老记录退回按平均命中个数（越大越好）。
  */
 export async function selectVersionsToKeep(
   db: Db,
@@ -215,16 +319,20 @@ export async function selectVersionsToKeep(
   if (versions.length <= keep) return { keep: versions, remove: [] };
 
   const [rows] = await db.query(
-    `SELECT version, AVG(hits) AS avg_hits, COUNT(*) AS samples
+    `SELECT version,
+            AVG(brier) AS avg_brier,
+            AVG(hits)  AS avg_hits,
+            COUNT(*)   AS samples
        FROM model_predictions
       WHERE game_code = ? AND hits IS NOT NULL AND version <> 'current'
       GROUP BY version`,
     [gameCode],
   );
-  const scores = new Map<string, { avg: number; samples: number }>();
-  for (const row of rows as Array<Record<string, number | string>>) {
+  const scores = new Map<string, VersionScore>();
+  for (const row of rows as Array<Record<string, number | string | null>>) {
     scores.set(String(row.version), {
-      avg: Number(row.avg_hits ?? 0),
+      avgBrier: row.avg_brier === null || row.avg_brier === undefined ? null : Number(row.avg_brier),
+      avgHits: row.avg_hits === null || row.avg_hits === undefined ? null : Number(row.avg_hits),
       samples: Number(row.samples ?? 0),
     });
   }
@@ -239,9 +347,7 @@ export async function selectVersionsToKeep(
     if (!sa && !sb) return 0; // 都没评分 → 保持原顺序（新的在前）
     if (!sa) return 1; // 没评分的排后面
     if (!sb) return -1;
-    if (sb.avg !== sa.avg) return sb.avg - sa.avg; // 评分高的在前
-    if (sb.samples !== sa.samples) return sb.samples - sa.samples;
-    return 0;
+    return compareVersionScores(sa, sb);
   });
 
   const kept = [
@@ -253,9 +359,12 @@ export async function selectVersionsToKeep(
 }
 
 /**
- * 模型版本排行榜：按版本聚合历史命中情况。
+ * 模型版本排行榜：按版本聚合历史评测结果。
  *
- * 「平均命中个数」高只说明这批样本上表现好，不是中奖概率。
+ * 主排序是 Brier 校准分（越小越准）；没有校准分的老记录排在后面，
+ * 内部按平均命中个数排。
+ *
+ * 两个指标都只说明这批样本上的表现，不是中奖概率。
  */
 export async function getModelLeaderboard(
   db: Db,
@@ -263,23 +372,25 @@ export async function getModelLeaderboard(
 ): Promise<ModelLeaderboardRow[]> {
   const [rows] = await db.query(
     `SELECT version, is_current, COUNT(*) AS samples, AVG(hits) AS avg_hits,
+            AVG(brier) AS avg_brier,
             SUM(COALESCE(special_hit, 0)) AS special_hits
        FROM model_predictions
       WHERE game_code = ? AND hits IS NOT NULL
       GROUP BY version, is_current
-      ORDER BY avg_hits DESC, samples DESC`,
+      ORDER BY (AVG(brier) IS NULL) ASC, AVG(brier) ASC, AVG(hits) DESC, COUNT(*) DESC`,
     [gameCode],
   );
 
   const labels = new Map(listUsableModels(gameCode).map((m) => [m.version, m.label]));
-  return (rows as Array<Record<string, number | string>>).map((row) => {
+  return (rows as Array<Record<string, number | string | null>>).map((row) => {
     const version = String(row.version);
     return {
       version,
       label: labels.get(version) ?? (version === 'current' ? '当前模型' : `版本 ${version}`),
       isCurrent: row.is_current === 1,
       samples: Number(row.samples ?? 0),
-      avgHits: row.avg_hits === null ? null : Number(row.avg_hits),
+      avgHits: row.avg_hits === null || row.avg_hits === undefined ? null : Number(row.avg_hits),
+      avgBrier: row.avg_brier === null || row.avg_brier === undefined ? null : Number(row.avg_brier),
       specialHits: Number(row.special_hits ?? 0),
     };
   });

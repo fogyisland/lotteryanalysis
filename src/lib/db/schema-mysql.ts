@@ -247,6 +247,12 @@ CREATE TABLE IF NOT EXISTS model_predictions (
   hits           INT          NULL,
   special_hit    TINYINT(1)   NULL,
   scored_at      DATETIME     NULL,
+  -- 该版本预测时给出的逐号概率分布（JSON 数组，位置 i 对应号码 main_min + i）。
+  -- 用来算 Brier 校准分：命中个数是 0/1 离散统计，样本少时噪声极大；
+  -- 概率分布是连续量，几十期就能看出模型差异。
+  probabilities  MEDIUMTEXT   NULL,
+  -- Brier 分数（越小越准）：Σ(p_i - y_i)² / N，开奖后回填。
+  brier          DOUBLE       NULL,
   KEY idx_model_pred_game (game_code, predicted_at DESC),
   KEY idx_model_pred_pending (game_code, scored_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -389,6 +395,13 @@ export async function applyMigrations(db: MySQLQueryable): Promise<void> {
     { name: 'final_loss', ddl: 'DOUBLE NULL' },
     { name: 'artifact_version', ddl: 'VARCHAR(64) NULL' },
     { name: 'data_snapshot', ddl: 'VARCHAR(64) NULL' },
+  ]);
+
+  // model_predictions 的概率分布与校准分（模型版本按校准度择优）。
+  // 老库里的历史记录没有 probabilities —— 它们的 Brier 为 NULL，排行榜会排在有校准分的版本后面。
+  await ensureColumns(db, 'model_predictions', [
+    { name: 'probabilities', ddl: 'MEDIUMTEXT NULL' },
+    { name: 'brier', ddl: 'DOUBLE NULL' },
   ]);
 }
 
