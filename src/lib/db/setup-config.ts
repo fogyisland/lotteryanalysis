@@ -70,8 +70,10 @@ export function parseEnvFile(content: string): Record<string, string> {
 export function readEnvFile(): Record<string, string> {
   try {
     const path = envFilePath();
-    if (!existsSync(path)) return {};
-    return parseEnvFile(readFileSync(path, 'utf8'));
+    // turbopackIgnore：.env 是**运行时**的密钥文件（数据库密码 / SESSION_SECRET），
+    // 绝不能被 trace 进构建产物；不加这个注释，Turbopack 会把整个项目都打进去。
+    if (!existsSync(/*turbopackIgnore: true*/ path)) return {};
+    return parseEnvFile(readFileSync(/*turbopackIgnore: true*/ path, 'utf8'));
   } catch (error) {
     console.error('[env-config] 读取 .env 失败：', error);
     return {};
@@ -100,7 +102,10 @@ export function updateEnvFile(values: Record<string, string>): void {
   const path = envFilePath();
   let content = '';
   try {
-    if (existsSync(path)) content = readFileSync(path, 'utf8');
+    // turbopackIgnore：同 readEnvFile —— .env 是运行时密钥，不进构建产物。
+    if (existsSync(/*turbopackIgnore: true*/ path)) {
+      content = readFileSync(/*turbopackIgnore: true*/ path, 'utf8');
+    }
   } catch (error) {
     console.error('[env-config] 读取 .env 失败，将新建：', error);
   }
