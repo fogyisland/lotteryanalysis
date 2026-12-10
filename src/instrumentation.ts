@@ -31,7 +31,7 @@ export async function register(): Promise<void> {
   if (globalThis.__lotterySchedulerStarted) return;
   globalThis.__lotterySchedulerStarted = true;
 
-  // 动态加载：模块顶层会 createPool（依赖 MYSQL_* 环境变量），配置缺失时这里
+  // 动态加载：模块顶层会 createPool（依赖数据库配置），配置缺失时这里
   // 抛错。要让进程继续起来（页面提示连不上数据库，而不是整个服务起不来），
   // 所以单独 try/catch，不让 register() reject。
   let ensureSchema: () => Promise<void>;
@@ -47,8 +47,14 @@ export async function register(): Promise<void> {
     ({ seedDatabase } = await import('./lib/db/seed'));
     ({ runTickSafely } = await import('./lib/scheduler/tick'));
   } catch (error) {
-    console.error('[boot] 启动依赖加载失败（检查 MYSQL_HOST / MYSQL_USER / MYSQL_PASSWORD / MYSQL_DATABASE）：', error);
+    console.error('[boot] 启动依赖加载失败（检查数据库配置与 MYSQL_* 环境变量）：', error);
     return;
+  }
+
+  // 未配置数据库连接时提示一次：这时只有 /setup（初始化向导）能用。
+  const { describeDbConfig } = await import('./lib/db/config');
+  if (describeDbConfig().source === 'missing') {
+    console.warn('[boot] 尚未配置数据库连接 —— 请访问 /setup 完成初始化向导。');
   }
 
   // 升级自检：建表、补列、补索引全部幂等。数据库暂时不可用时只记录日志，

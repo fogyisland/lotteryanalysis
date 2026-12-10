@@ -1,10 +1,15 @@
 import { ImageResponse } from 'next/og';
+import { pool } from '../src/lib/db/client';
+import { getSiteConfig } from '../src/lib/settings';
 
 export const alt = '洛书数洛 · 九宫数理，洛书之美';
 export const size = { width: 1280, height: 640 };
 export const contentType = 'image/png';
 
-export default function OpengraphImage() {
+export default async function OpengraphImage() {
+  const site = await getSiteConfig(pool);
+  const siteName = site.name;
+  const tagline = site.tagline;
   return new ImageResponse(
     (
       <div
@@ -29,7 +34,7 @@ export default function OpengraphImage() {
             marginBottom: 24,
           }}
         >
-          洛书数洛
+          {siteName}
         </div>
         <div
           style={{
@@ -38,7 +43,7 @@ export default function OpengraphImage() {
             marginBottom: 16,
           }}
         >
-          九宫数理，洛书之美
+          {tagline}
         </div>
         <div style={{ fontSize: 24, color: '#8a8a92' }}>
           开源彩票数据 + 数理预测 · REST API + Web 控制台

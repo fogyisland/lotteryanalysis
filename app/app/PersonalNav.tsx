@@ -6,6 +6,8 @@ import { usePathname } from 'next/navigation';
 interface PersonalNavProps {
   email: string;
   isAdmin: boolean;
+  /** 网站名称（来自 settings.site，初始化向导第 ③ 页可改）。 */
+  siteName: string;
 }
 
 const LINKS = [
@@ -14,7 +16,7 @@ const LINKS = [
   { href: '/app/predictions', label: '预测历史' },
 ];
 
-export function PersonalNav({ email, isAdmin }: PersonalNavProps) {
+export function PersonalNav({ email, isAdmin, siteName }: PersonalNavProps) {
   const pathname = usePathname();
 
   return (
@@ -22,7 +24,7 @@ export function PersonalNav({ email, isAdmin }: PersonalNavProps) {
       <div className="stage-nav-inner">
         <Link href="/app" className="stage-brand">
           <span className="stage-brand-mark" aria-hidden="true">洛</span>
-          <span className="stage-brand-name">洛书数洛 <small>个人空间</small></span>
+          <span className="stage-brand-name">{siteName} <small>个人空间</small></span>
         </Link>
         <nav className="stage-links" aria-label="个人区导航">
           {LINKS.map((link) => {

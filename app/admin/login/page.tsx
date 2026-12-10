@@ -1,7 +1,8 @@
-import { redirect } from 'next/navigation';
+﻿import { redirect } from 'next/navigation';
 import { pool } from '../../../src/lib/db/client';
 import { countUsers } from '../../../src/lib/auth/users';
 import { getSession } from '../../../src/lib/auth/session';
+import { getSiteName } from '../../../src/lib/settings';
 import { LoginForm } from './login-form';
 
 export const dynamic = 'force-dynamic';
@@ -19,6 +20,7 @@ export default async function LoginPage({
   const { mode } = await searchParams;
   const initialMode = mode === 'register' ? 'register' : 'signin';
   const needsSetup = (await countUsers(pool)) === 0;
+  const siteName = await getSiteName(pool);
 
   return (
     <main className="login-shell">
@@ -27,7 +29,7 @@ export default async function LoginPage({
         <div className="login-aside-top">
           <div className="login-aside-brand">
             <span className="login-aside-mark">洛</span>
-            <span>洛书数洛</span>
+            <span>{siteName}</span>
           </div>
           <span className="login-aside-tag">开源彩票数据 · 数理预测平台</span>
         </div>
@@ -60,7 +62,7 @@ export default async function LoginPage({
       <section className="login-panel">
         <div className="login-panel-inner">
           <a href="/" className="login-mobile-brand">
-            <span aria-hidden="true">洛</span> 洛书数洛
+            <span aria-hidden="true">洛</span> {siteName}
           </a>
           <LoginForm initialMode={initialMode} />
           {needsSetup && (

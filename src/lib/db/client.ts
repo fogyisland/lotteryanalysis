@@ -1,5 +1,5 @@
 import { createPool, type Pool, type PoolConnection, type QueryValues } from 'mysql2/promise';
-import { getPoolConfig } from './config';
+import { getPoolConfig, describeDbConfig } from './config';
 import { SCHEMA, applyIndexes, applyMigrations } from './schema-mysql';
 
 /**
@@ -14,14 +14,51 @@ import { SCHEMA, applyIndexes, applyMigrations } from './schema-mysql';
 export type Db = Pool;
 
 /**
- * Process-level singleton. Initialized at module-load time, so any import
- * of this module while MYSQL_HOST / MYSQL_USER / MYSQL_PASSWORD /
- * MYSQL_DATABASE is unset will throw — this is the intended fail-fast
- * (mirrors the SESSION_SECRET pattern). The pool itself is lazy: it does
- * not open a TCP connection until the first query, so importing this file
- * from CLI tooling that only wants the type is cheap as long as env is set.
+ * 进程级连接池（懒创建）。
+ *
+ * 为什么懒创建：初始化向导第 ① 页要在运行时写入数据库连接配置
+ * （data/db.json）。若在模块顶层就 createPool，配置会被「导入那一刻」的值
+ * 钉死，之后改配置也不生效。现在改成第一次查询时才建池，写完配置调
+ * `resetPool()` 就能热切换，不用重启服务。
  */
-export const pool: Pool = createPool(getPoolConfig());
+let poolInstance: Pool | null = null;
+
+/** 当前连接池（没有就按当前配置创建）。 */
+export function getPool(): Pool {
+  if (!poolInstance) {
+    poolInstance = createPool(getPoolConfig());
+  }
+  return poolInstance;
+}
+
+/**
+ * 丢弃当前连接池（换配置后调用）。
+ *
+ * 旧池会被关闭；正在跑的查询会失败，调用方需要重试。
+ */
+export function resetPool(): void {
+  const previous = poolInstance;
+  poolInstance = null;
+  if (previous) {
+    void previous.end().catch(() => {
+      // 关不掉也没关系：进程退出时会回收。
+    });
+  }
+}
+
+/**
+ * 连接池（保持 `pool.query(...)` 的既有调用方式）。
+ *
+ * 用 Proxy 把属性访问转发到「当前」的池，这样 resetPool() 之后所有
+ * 拿到的引用依然指向新池 —— 不必逐个改调用点。
+ */
+export const pool: Pool = new Proxy({} as Pool, {
+  get(_target, prop) {
+    const real = getPool();
+    const value = Reflect.get(real, prop);
+    return typeof value === 'function' ? value.bind(real) : value;
+  },
+}) as Pool;
 
 /**
  * Thin wrapper around `pool.query()` that returns just the row array.

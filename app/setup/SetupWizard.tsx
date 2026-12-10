@@ -3,8 +3,10 @@
 import { useActionState, useEffect, useState } from 'react';
 import { useFormStatus } from 'react-dom';
 import {
-  setupAdminAction, setupNotifyAction, finishSetupAction,
-  type SetupResult, type NotifySetupResult,
+  setupDatabaseAction, setupAdminAction, setupSiteAction, setupInitAction,
+  setupNotifyAction, finishSetupAction,
+  type DbSetupResult, type SetupResult, type SiteSetupResult, type InitSetupResult,
+  type NotifySetupResult,
 } from './actions';
 
 const SETUP_ERRORS: Record<string, string> = {
@@ -14,6 +16,13 @@ const SETUP_ERRORS: Record<string, string> = {
   email_taken: '该邮箱已注册',
   already_initialized: '系统已完成初始化',
   too_many_attempts: '尝试次数过多，请稍后再试',
+  invalid_host: '请填写数据库地址',
+  invalid_port: '端口需为 1–65535 的整数',
+  invalid_user: '请填写数据库用户名',
+  invalid_database: '请填写数据库名',
+  connect_failed: '连接失败：请检查地址、端口、账号与密码',
+  invalid_name: '网站名称不能为空（不超过 64 字）',
+  db_unavailable: '数据库还连不上，请回到第一步确认连接配置',
   unknown: '操作失败，请重试',
 };
 
@@ -27,18 +36,31 @@ function Submit({ label }: { label: string }) {
 }
 
 const STEPS = [
-  { n: 1, label: '创建管理员' },
-  { n: 2, label: '通知配置' },
+  { n: 1, label: '数据库连接' },
+  { n: 2, label: '管理员账号' },
+  { n: 3, label: '网站名称' },
+  { n: 4, label: '初始化' },
 ];
 
-export function SetupWizard() {
-  const [step, setStep] = useState<1 | 2>(1);
+type Step = 1 | 2 | 3 | 4;
+
+export function SetupWizard({ defaultSiteName, defaultTagline }: { defaultSiteName: string; defaultTagline: string }) {
+  const [step, setStep] = useState<Step>(1);
+  const [dbState, dbAction] = useActionState<DbSetupResult | null, FormData>(setupDatabaseAction, null);
   const [adminState, adminAction] = useActionState<SetupResult | null, FormData>(setupAdminAction, null);
+  const [siteState, siteAction] = useActionState<SiteSetupResult | null, FormData>(setupSiteAction, null);
+  const [initState, initAction] = useActionState<InitSetupResult | null, FormData>(setupInitAction, null);
   const [notifyState, notifyAction] = useActionState<NotifySetupResult | null, FormData>(setupNotifyAction, null);
 
   useEffect(() => {
-    if (adminState?.ok) setStep(2);
+    if (dbState?.ok) setStep(2);
+  }, [dbState]);
+  useEffect(() => {
+    if (adminState?.ok) setStep(3);
   }, [adminState]);
+  useEffect(() => {
+    if (siteState?.ok) setStep(4);
+  }, [siteState]);
 
   return (
     <div className="setup-wizard">
@@ -52,6 +74,29 @@ export function SetupWizard() {
       </ol>
 
       {step === 1 ? (
+        <form action={dbAction} className="setup-form">
+          <h2>连接数据库</h2>
+          <p className="muted">
+            填写 MySQL 连接信息。保存后会写入 <code>data/db.json</code>（仅属主可读），
+            并立即重连生效 —— 不需要重启服务。若部署时已在 <code>.env</code> 里配过
+            MYSQL_*，这里填的内容只作为兜底，不会覆盖环境变量。
+          </p>
+
+          <div className="setup-field-grid">
+            <label>主机地址<input type="text" name="host" defaultValue="127.0.0.1" required /></label>
+            <label>端口<input type="number" name="port" defaultValue={3306} min={1} max={65535} required /></label>
+            <label>用户名<input type="text" name="user" required autoComplete="off" /></label>
+            <label>密码<input type="password" name="password" autoComplete="new-password" /></label>
+            <label>数据库名<input type="text" name="database" required /></label>
+            <label>连接池大小<input type="number" name="poolSize" defaultValue={10} min={1} max={100} /></label>
+          </div>
+
+          {dbState && !dbState.ok && (
+            <p className="error" role="alert">{SETUP_ERRORS[dbState.error] ?? SETUP_ERRORS.unknown}</p>
+          )}
+          <Submit label="测试连接并继续" />
+        </form>
+      ) : step === 2 ? (
         <form action={adminAction} className="setup-form">
           <h2>创建管理员账号</h2>
           <p className="muted">这是系统第一个账号，将拥有后台管理权限。之后的注册用户均为普通成员。</p>
@@ -59,47 +104,83 @@ export function SetupWizard() {
           <label>密码<input type="password" name="password" required minLength={8} autoComplete="new-password" placeholder="至少 8 位" /></label>
           <label>确认密码<input type="password" name="confirm" required minLength={8} autoComplete="new-password" /></label>
           {adminState && !adminState.ok && (
-            <p className="error" role="alert">{SETUP_ERRORS[adminState.error] ?? '操作失败'}</p>
+            <p className="error" role="alert">{SETUP_ERRORS[adminState.error] ?? SETUP_ERRORS.unknown}</p>
           )}
           <Submit label="创建管理员并继续" />
         </form>
-      ) : (
-        <form action={notifyAction} className="setup-form">
-          <h2>配置通知（可选）</h2>
+      ) : step === 3 ? (
+        <form action={siteAction} className="setup-form">
+          <h2>设置网站名称</h2>
           <p className="muted">
-            可以稍后在「管理后台 → 设置」中修改。留空即可跳过。
+            会用于页面标题、后台侧栏与登录页。改完随时能在后台「通知与调度」里再调。
+          </p>
+          <label>网站名称<input type="text" name="siteName" defaultValue={defaultSiteName} maxLength={64} required /></label>
+          <label>一句话介绍（可选）<input type="text" name="siteTagline" defaultValue={defaultTagline} maxLength={120} /></label>
+          {siteState && !siteState.ok && (
+            <p className="error" role="alert">{SETUP_ERRORS[siteState.error] ?? SETUP_ERRORS.unknown}</p>
+          )}
+          <Submit label="保存并继续" />
+        </form>
+      ) : (
+        <div className="setup-form">
+          <h2>初始化数据库</h2>
+          <p className="muted">
+            建表（缺表补表、缺列补列、缺索引补索引）并写入种子数据：8 个彩种的玩法
+            元数据、默认设置、采集与训练计划。全部幂等 —— 重复点不会破坏已有数据。
           </p>
 
-          <fieldset>
-            <legend>企业微信群机器人</legend>
-            <label>
-              Webhook URL
-              <input type="url" name="wecomUrl" placeholder="https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=..." />
-            </label>
-          </fieldset>
-
-          <fieldset>
-            <legend>邮件通知（SMTP）</legend>
-            <div className="setup-field-grid">
-              <label>SMTP 服务器<input type="text" name="smtpHost" placeholder="smtp.example.com" /></label>
-              <label>端口<input type="number" name="smtpPort" defaultValue={587} /></label>
-              <label>用户名<input type="text" name="smtpUser" autoComplete="off" /></label>
-              <label>密码 / 授权码<input type="password" name="smtpPass" autoComplete="new-password" /></label>
-              <label>发件人<input type="email" name="smtpFrom" placeholder="noreply@example.com" /></label>
-              <label>收件人<input type="text" name="smtpTo" placeholder="admin@example.com, team@example.com" /></label>
+          {initState?.ok && (
+            <div className="setup-summary">
+              <p><strong>初始化完成</strong></p>
+              <ul>
+                <li>数据表：{initState.tables} 张</li>
+                <li>新增彩种：{initState.games} 个（共 8 个）</li>
+                <li>新增设置项：{initState.settings} 个</li>
+                <li>新增采集计划：{initState.collectPlans} 条</li>
+                <li>新增训练计划：{initState.trainPlans} 条</li>
+              </ul>
+              <p className="muted">
+                下一步：到「后台 → 备份与迁移」导入开奖数据 ZIP（种子不含开奖历史），
+                然后「模型训练」训练一个模型即可开始使用。
+              </p>
             </div>
-          </fieldset>
-
-          {notifyState && !notifyState.ok && (
-            <p className="error" role="alert">
-              {notifyState.error === 'invalid_wecom' ? '企业微信 Webhook 地址无效' : '邮件配置无效'}
-            </p>
           )}
-          <div className="setup-actions">
-            <Submit label="保存并进入个人空间" />
-            <button type="submit" formAction={finishSetupAction} className="setup-skip">跳过，稍后配置</button>
-          </div>
-        </form>
+          {initState && !initState.ok && (
+            <p className="error" role="alert">{SETUP_ERRORS[initState.error] ?? SETUP_ERRORS.unknown}</p>
+          )}
+
+          <form action={initAction}>
+            <Submit label={initState?.ok ? '重新初始化（幂等）' : '开始初始化'} />
+          </form>
+
+          <form action={notifyAction}>
+            <fieldset>
+              <legend>可选：配置通知（可稍后在后台「通知与调度」里配）</legend>
+              <div className="setup-field-grid">
+                <label>企业微信 Webhook<input type="url" name="wecomUrl" placeholder="https://qyapi.weixin.qq.com/..." /></label>
+                <label>SMTP 服务器<input type="text" name="smtpHost" placeholder="smtp.example.com" /></label>
+                <label>SMTP 端口<input type="number" name="smtpPort" defaultValue={587} /></label>
+                <label>SMTP 用户名<input type="text" name="smtpUser" autoComplete="off" /></label>
+                <label>SMTP 密码 / 授权码<input type="password" name="smtpPass" autoComplete="new-password" /></label>
+                <label>发件人<input type="email" name="smtpFrom" placeholder="noreply@example.com" /></label>
+                <label>收件人<input type="text" name="smtpTo" placeholder="admin@example.com, team@example.com" /></label>
+              </div>
+              {notifyState && !notifyState.ok && (
+                <p className="error" role="alert">
+                  {notifyState.error === 'invalid_wecom' ? '企业微信 Webhook 地址无效' : '邮件配置无效'}
+                </p>
+              )}
+              <div className="setup-actions">
+                <button type="submit" className="setup-skip">
+                  保存通知配置
+                </button>
+                <button type="submit" formAction={finishSetupAction} className="setup-submit">
+                  进入个人空间
+                </button>
+              </div>
+            </fieldset>
+          </form>
+        </div>
       )}
     </div>
   );

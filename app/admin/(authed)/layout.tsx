@@ -1,6 +1,8 @@
 import type { ReactNode } from 'react';
 import { redirect } from 'next/navigation';
 import { getActiveSession } from '../../../src/lib/auth/session';
+import { pool } from '../../../src/lib/db/client';
+import { getSiteName } from '../../../src/lib/settings';
 import { AdminSidebar } from '../AdminSidebar';
 
 export const metadata = {
@@ -14,10 +16,12 @@ export default async function AdminLayout({ children }: { children: ReactNode })
   if (!session) redirect('/admin/login');
   if (session.role !== 'admin') redirect('/app?notice=admin_only');
 
+  const siteName = await getSiteName(pool);
+
   return (
     <div className="admin-shell">
       <a className="skip-link" href="#main-content">跳到主内容</a>
-      <AdminSidebar email={session.email} role={session.role} />
+      <AdminSidebar email={session.email} role={session.role} siteName={siteName} />
       <div className="admin-workspace">
         <main id="main-content" className="admin-main">{children}</main>
       </div>

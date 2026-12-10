@@ -4,7 +4,7 @@ import { NOTIFY_EVENTS } from './notify/types';
 
 export type SettingsKey =
   | 'schedule' | 'alerts' | 'poll' | 'last_triggered_date' | 'notify' | 'smtp'
-  | 'collect' | 'retention' | 'backup' | 'last_backup_date' | 'cpu';
+  | 'collect' | 'retention' | 'backup' | 'last_backup_date' | 'cpu' | 'site';
 
 export interface ScheduleConfig { fireAt: string }
 export interface AlertsConfig { enabled: boolean; webhookUrl: string | null }
@@ -33,6 +33,12 @@ export interface BackupScheduleConfig {
  */
 export interface CpuConfig {
   maxRatio: number;
+}
+
+/** 站点品牌：网站名称与一句话介绍（初始化向导第 ③ 页可改）。 */
+export interface SiteConfig {
+  name: string;
+  tagline: string;
 }
 
 /** 邮件通知通道配置。密码以明文存于 settings（与其他配置一致），UI 不回显。 */
@@ -64,6 +70,8 @@ export const DEFAULTS = {
   last_backup_date: null,
   // 训练进程的 CPU 占用上限（占空比）。0.9 = 给系统留 10%。
   cpu: { maxRatio: 0.9 } as CpuConfig,
+  // 站点品牌（初始化向导第 ③ 页可改；营销文案与配色不在此列）
+  site: { name: '洛书数洛', tagline: '九宫数理，洛书之美' } as SiteConfig,
   smtp: {
     enabled: false, host: '', port: 587, secure: false,
     user: '', pass: '', from: '', to: [], events: [],
@@ -224,6 +232,31 @@ export async function getCpuConfig(db: Db): Promise<CpuConfig> {
     if (!Number.isFinite(ratio) || ratio <= 0 || ratio > 1) throw new Error('bad maxRatio');
     return { maxRatio: ratio };
   });
+}
+
+/**
+ * 站点品牌配置。
+ *
+ * 数据库连不上时（初始化向导第 ① 页还没配好）回退到默认值 —— 品牌名不能
+ * 因为数据库暂时不可用就整个页面打不开。
+ */
+export async function getSiteConfig(db: Db): Promise<SiteConfig> {
+  try {
+    return await readSetting(db, 'site', DEFAULTS.site, (raw) => {
+      const j = JSON.parse(raw) as { name?: string; tagline?: string };
+      const name = typeof j.name === 'string' && j.name.trim() !== '' ? j.name.trim() : DEFAULTS.site.name;
+      const tagline = typeof j.tagline === 'string' ? j.tagline.trim() : DEFAULTS.site.tagline;
+      return { name, tagline };
+    });
+  } catch (error) {
+    console.error('[settings] 读取站点配置失败，用默认值：', error);
+    return DEFAULTS.site;
+  }
+}
+
+/** 只要网站名称（页面标题、品牌位用）。 */
+export async function getSiteName(db: Db): Promise<string> {
+  return (await getSiteConfig(db)).name;
 }
 
 export async function getLastBackupDate(db: Db): Promise<string | null> {

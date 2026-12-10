@@ -1,22 +1,87 @@
 'use server';
 
 import { redirect } from 'next/navigation';
-import { pool } from '../../src/lib/db/client';
+import { createPool } from 'mysql2/promise';
+import { pool, resetPool } from '../../src/lib/db/client';
+import { writeDbConfigFile } from '../../src/lib/db/setup-config';
 import { countUsers, registerUser } from '../../src/lib/auth/users';
 import { createSession } from '../../src/lib/auth/session';
-import { writeSetting } from '../../src/lib/settings';
+import { writeSetting, getSiteConfig } from '../../src/lib/settings';
 import { seedDatabase } from '../../src/lib/db/seed';
+import { ensureSchema } from '../../src/lib/db/client';
 import { checkRate, recordFailure, resetRate } from '../../src/lib/auth/rate-limit';
 import { clientIp } from '../../src/lib/auth/client-ip';
-import type { SetupResult, NotifySetupResult } from './action-types';
+import type {
+  SetupResult, NotifySetupResult, DbSetupResult, SiteSetupResult, InitSetupResult,
+} from './action-types';
 
-export type { SetupResult, NotifySetupResult } from './action-types';
+export type {
+  SetupResult, NotifySetupResult, DbSetupResult, SiteSetupResult, InitSetupResult,
+} from './action-types';
 
 function delay(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-/** 步骤 1：创建首个管理员账号并建立会话。 */
+/**
+ * 第 ① 页：配置数据库连接。
+ *
+ * 配置写进 data/db.json（环境变量优先），然后重建连接池 —— 不需要重启服务。
+ * 写完立刻试连一次：连不上就别让用户以为配好了。
+ */
+export async function setupDatabaseAction(
+  _prev: DbSetupResult | null,
+  formData: FormData,
+): Promise<DbSetupResult> {
+  const host = String(formData.get('host') ?? '').trim();
+  const port = Number(formData.get('port') ?? 3306);
+  const user = String(formData.get('user') ?? '').trim();
+  const password = String(formData.get('password') ?? '');
+  const database = String(formData.get('database') ?? '').trim();
+  const poolSize = Number(formData.get('poolSize') ?? 10);
+
+  if (!host) return { ok: false, error: 'invalid_host' };
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return { ok: false, error: 'invalid_port' };
+  if (!user) return { ok: false, error: 'invalid_user' };
+  if (!database) return { ok: false, error: 'invalid_database' };
+
+  // 用**填写的**配置单独试连 —— 不能走全局 pool：环境变量里的 MYSQL_* 优先级更高，
+  // 走 pool 的话测的其实是环境变量那份，用户填错了也照样「连接成功」。
+  const probe = createPool({
+    host,
+    port,
+    user,
+    password,
+    database,
+    connectionLimit: 1,
+    connectTimeout: 5000,
+  });
+  try {
+    const [rows] = await probe.query('SELECT DATABASE() AS db, VERSION() AS ver');
+    const info = (rows as Array<{ db: string; ver: string }>)[0];
+
+    // 连上了才落盘：连不上就别留下一个坏配置。
+    writeDbConfigFile({ host, port, user, password, database, poolSize: poolSize || 10 });
+    // 丢掉旧池，让下一次查询按新配置重建（不需要重启服务）。
+    resetPool();
+
+    return {
+      ok: true,
+      host,
+      port,
+      database: info?.db ?? database,
+    };
+  } catch (error) {
+    console.error('[setup] 数据库连接测试失败：', error);
+    return { ok: false, error: 'connect_failed' };
+  } finally {
+    void probe.end().catch(() => {
+      // 关不掉也没关系：进程退出时会回收。
+    });
+  }
+}
+
+/** 第 ② 页：创建首个管理员账号并建立会话。 */
 export async function setupAdminAction(
   _prev: SetupResult | null,
   formData: FormData,
@@ -32,7 +97,8 @@ export async function setupAdminAction(
 
   try {
     const user = await registerUser(pool, email, password);
-    // 初始化种子：8 个彩种 + 默认设置，保证进入系统后即可采集
+    // 种子：8 个彩种 + 默认设置，保证进入系统后即可采集。
+    // 建表（ensureSchema）在第 ④ 页统一做：那里才有「初始化」这个动作。
     await seedDatabase(pool);
     await createSession({
       userId: user.id,
@@ -53,7 +119,58 @@ export async function setupAdminAction(
   }
 }
 
-/** 步骤 2：可选通知配置；保存后进入个人空间。 */
+/** 第 ③ 页：网站名称与一句话介绍。 */
+export async function setupSiteAction(
+  _prev: SiteSetupResult | null,
+  formData: FormData,
+): Promise<SiteSetupResult> {
+  const name = String(formData.get('siteName') ?? '').trim();
+  const tagline = String(formData.get('siteTagline') ?? '').trim();
+  if (!name || name.length > 64) return { ok: false, error: 'invalid_name' };
+  if (tagline.length > 120) return { ok: false, error: 'invalid_name' };
+
+  try {
+    await writeSetting(pool, 'site', { name, tagline });
+    return { ok: true, name, tagline };
+  } catch (error) {
+    console.error('[setup] 保存站点设置失败：', error);
+    return { ok: false, error: 'unknown' };
+  }
+}
+
+/**
+ * 第 ④ 页：建表 + 播种。
+ *
+ * 建表（CREATE TABLE / 补列 / 补索引）与播种（彩种元数据、默认设置、
+ * 采集与训练计划）都是幂等的 —— 重复点「重新初始化」不会破坏已有数据。
+ */
+export async function setupInitAction(
+  _prev: InitSetupResult | null,
+  _formData: FormData,
+): Promise<InitSetupResult> {
+  try {
+    await ensureSchema();
+    const result = await seedDatabase(pool);
+    const [tables] = await pool.query('SHOW TABLES');
+    return {
+      ok: true,
+      games: result.gamesInserted,
+      settings: result.settingsInserted,
+      collectPlans: result.plansInserted,
+      trainPlans: result.trainPlansInserted,
+      tables: (tables as unknown[]).length,
+    };
+  } catch (error) {
+    console.error('[setup] 初始化失败：', error);
+    const message = error instanceof Error ? error.message : String(error);
+    if (/ECONNREFUSED|ER_ACCESS_DENIED|Cannot find module/i.test(message)) {
+      return { ok: false, error: 'db_unavailable' };
+    }
+    return { ok: false, error: 'unknown' };
+  }
+}
+
+/** 第 ④ 页可选：通知配置（也可以留到后台「通知与调度」里配）。 */
 export async function setupNotifyAction(
   _prev: NotifySetupResult | null,
   formData: FormData,
@@ -108,4 +225,9 @@ export async function finishSetupAction(): Promise<never> {
 
 export async function redirectToLoginAction(): Promise<never> {
   redirect('/admin/login');
+}
+
+/** 当前站点品牌（向导第 ③ 页预填用）。 */
+export async function currentSiteAction(): Promise<{ name: string; tagline: string }> {
+  return getSiteConfig(pool);
 }

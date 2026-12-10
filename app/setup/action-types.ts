@@ -5,3 +5,25 @@ export type SetupResult =
 export type NotifySetupResult =
   | { ok: true }
   | { ok: false; error: 'invalid_wecom' | 'invalid_smtp' | 'unknown' };
+
+/** 第 ① 页：数据库连接。 */
+export type DbSetupResult =
+  | { ok: true; host: string; port: number; database: string }
+  | { ok: false; error: 'invalid_host' | 'invalid_port' | 'invalid_user' | 'invalid_database' | 'connect_failed' | 'unknown' };
+
+/** 第 ③ 页：网站名称。 */
+export type SiteSetupResult =
+  | { ok: true; name: string; tagline: string }
+  | { ok: false; error: 'invalid_name' | 'unknown' };
+
+/** 第 ④ 页：初始化 + seeds 的结果摘要。 */
+export type InitSetupResult =
+  | {
+      ok: true;
+      games: number;
+      settings: number;
+      collectPlans: number;
+      trainPlans: number;
+      tables: number;
+    }
+  | { ok: false; error: 'db_unavailable' | 'unknown' };

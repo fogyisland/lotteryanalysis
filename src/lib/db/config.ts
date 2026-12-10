@@ -1,48 +1,82 @@
 import type { PoolOptions } from 'mysql2/promise';
+import { readDbConfigFile, type DbConnectionConfig } from './setup-config';
 
 const DEFAULT_MYSQL_PORT = 3306;
 const DEFAULT_POOL_SIZE = 10;
 
+/** 配置来源：环境变量 > 向导写入的配置文件 > 都没配。 */
+export type DbConfigSource = 'env' | 'file' | 'missing';
+
 /**
  * 从 process.env 读 MySQL 连接配置。
- * 缺关键值 (HOST / USER / PASSWORD / DATABASE) 时抛错，与 SESSION_SECRET 同模式 (fail-fast)。
- * 端口和连接池大小有默认值 (3306 / 10)。
  *
- * Task 1 范围：仅暴露配置 + 校验，不创建 pool (Task 3)。
+ * 缺关键值（HOST / USER / PASSWORD / DATABASE）时返回 null —— 不抛错。
+ *
+ * 为什么不��旧版那样直接抛：初始化向导第 ① 页就是「填数据库连接」，
+ * 那时还没有任何 MYSQL_* 环境变量。如果这里抛错，应用在 import 阶段就崩了，
+ * /setup 根本打不开。改成「缺了也不抛」，由
+ * `describeDbConfig()` 报告「未配置」，真正的查询会在那时失败并给出明确错误。
+ *
+ * 端口和连接池大小有默认值 (3306 / 10)。
  */
-export function getPoolConfig(): PoolOptions {
+export function readEnvDbConfig(): DbConnectionConfig | null {
   const host = process.env.MYSQL_HOST;
-  if (!host) {
-    throw new Error('MYSQL_HOST is required');
-  }
-
   const user = process.env.MYSQL_USER;
-  if (!user) {
-    throw new Error('MYSQL_USER is required');
-  }
-
   const password = process.env.MYSQL_PASSWORD;
-  if (password === undefined || password === '') {
-    // 空字符串视为缺失 — root 密码场景要求显式提供空字符串以外的占位？不，生产要求必填。
-    // 为对齐 SESSION_SECRET 模式：缺值抛错。
-    throw new Error('MYSQL_PASSWORD is required');
-  }
-
   const database = process.env.MYSQL_DATABASE;
-  if (!database) {
-    throw new Error('MYSQL_DATABASE is required');
-  }
-
-  const port = parsePort(process.env.MYSQL_PORT, DEFAULT_MYSQL_PORT);
-  const connectionLimit = parsePoolSize(process.env.MYSQL_POOL_SIZE, DEFAULT_POOL_SIZE);
+  if (!host || !user || !database || password === undefined || password === '') return null;
 
   return {
     host,
-    port,
+    port: parsePort(process.env.MYSQL_PORT, DEFAULT_MYSQL_PORT),
     user,
     password,
     database,
-    connectionLimit,
+    poolSize: parsePoolSize(process.env.MYSQL_POOL_SIZE, DEFAULT_POOL_SIZE),
+  };
+}
+
+/**
+ * 连接池配置。
+ *
+ * 优先级：环境变量 > 向导写入的 data/db.json > 占位值。
+ *
+ * 占位值只在「完全没配置」时出现（第一次访问 /setup）：此时任何查询都会失败，
+ * 但页面本身能正常渲染 —— 这正是向导第 ① 页需要的。
+ */
+export function getPoolConfig(): PoolOptions {
+  const config = readEnvDbConfig() ?? readDbConfigFile() ?? placeholderConfig();
+  return toPoolOptions(config);
+}
+
+/** 当前配置来源（用于提示与日志）。 */
+export function describeDbConfig(): { source: DbConfigSource; config: DbConnectionConfig | null } {
+  const env = readEnvDbConfig();
+  if (env) return { source: 'env', config: env };
+  const file = readDbConfigFile();
+  if (file) return { source: 'file', config: file };
+  return { source: 'missing', config: null };
+}
+
+function placeholderConfig(): DbConnectionConfig {
+  return {
+    host: '127.0.0.1',
+    port: DEFAULT_MYSQL_PORT,
+    user: '',
+    password: '',
+    database: '',
+    poolSize: DEFAULT_POOL_SIZE,
+  };
+}
+
+function toPoolOptions(config: DbConnectionConfig): PoolOptions {
+  return {
+    host: config.host,
+    port: config.port,
+    user: config.user,
+    password: config.password,
+    database: config.database,
+    connectionLimit: config.poolSize,
     waitForConnections: true,
     // Needed by `ensureSchema()` which runs the 7-statement SCHEMA via a single
     // `pool.query()`; mysql2 defaults to single-statement. Safe here because all

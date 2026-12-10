@@ -1,4 +1,4 @@
-'use client';
+﻿'use client';
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
@@ -7,6 +7,8 @@ import { usePathname } from 'next/navigation';
 interface AdminSidebarProps {
   email: string;
   role: 'admin' | 'member';
+  /** 网站名称（来自 settings.site，初始化向导第 ③ 页可改）。 */
+  siteName: string;
 }
 
 interface NavLink {
@@ -57,7 +59,7 @@ function isActive(pathname: string, link: NavLink): boolean {
   );
 }
 
-export function AdminSidebar({ email, role }: AdminSidebarProps) {
+export function AdminSidebar({ email, role, siteName }: AdminSidebarProps) {
   const pathname = usePathname();
   const [isOpen, setIsOpen] = useState(false);
 
@@ -83,7 +85,7 @@ export function AdminSidebar({ email, role }: AdminSidebarProps) {
         <Link href="/admin" className="admin-brand" aria-label="后台首页">
           <span className="admin-brand-mark" aria-hidden="true">洛</span>
           <span className="admin-brand-text">
-            <strong>洛书数洛</strong>
+            <strong>{siteName}</strong>
             <small>运营控制台</small>
           </span>
         </Link>
@@ -107,7 +109,7 @@ export function AdminSidebar({ email, role }: AdminSidebarProps) {
         <Link href="/admin" className="admin-sidebar-brand">
           <span className="admin-brand-mark" aria-hidden="true">洛</span>
           <span className="admin-brand-text">
-            <strong>洛书数洛</strong>
+            <strong>{siteName}</strong>
             <small>运营控制台</small>
           </span>
         </Link>

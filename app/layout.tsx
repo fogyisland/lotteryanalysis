@@ -1,5 +1,8 @@
 import type { ReactNode } from 'react';
+import type { Metadata } from 'next';
 import './globals.css';
+import { pool } from '../src/lib/db/client';
+import { getSiteConfig } from '../src/lib/settings';
 
 /**
  * 字体策略：使用系统字体栈而非 next/font/google。
@@ -8,24 +11,35 @@ import './globals.css';
  * 字体栈定义在 globals.css 的 --font-* 变量中，组件引用方式保持不变。
  */
 
-export const metadata = {
-  title: {
-    default: '洛书数洛 · 九宫数理，洛书之美',
-    template: '%s · 洛书数洛',
-  },
-  description: '开源彩票数据 + 数理预测平台，REST API + Web 控制台。贝叶斯、马尔可夫、LSTM 多模型融合预测。',
-  applicationName: '洛书数洛',
-  authors: [{ name: '洛书数洛' }],
-  keywords: ['彩票', '数据', '预测', 'LSTM', 'REST API', '开源'],
-  metadataBase: new URL('https://luoshu.dev'),
-  openGraph: {
-    type: 'website',
-    locale: 'zh_CN',
-    url: 'https://luoshu.dev',
-    siteName: '洛书数洛',
-  },
-  twitter: { card: 'summary_large_image' },
-};
+/**
+ * 站点元数据：网站名称与介绍来自 settings.site（初始化向导第 ③ 页可改）。
+ *
+ * 用 generateMetadata 而不是静态导出：名称是运行时配置，静态导出就固定住了。
+ * 数据库连不上时（还没初始化）回退到默认名，页面照常渲染。
+ */
+export async function generateMetadata(): Promise<Metadata> {
+  const site = await getSiteConfig(pool);
+  const name = site.name || '洛书数洛';
+  const tagline = site.tagline || '九宫数理，洛书之美';
+  return {
+    title: {
+      default: `${name} · ${tagline}`,
+      template: `%s · ${name}`,
+    },
+    description: '开源彩票数据 + 数理预测平台，REST API + Web 控制台。贝叶斯、马尔可夫、LSTM 多模型融合预测。',
+    applicationName: name,
+    authors: [{ name }],
+    keywords: ['彩票', '数据', '预测', 'LSTM', 'REST API', '开源'],
+    metadataBase: new URL('https://luoshu.dev'),
+    openGraph: {
+      type: 'website',
+      locale: 'zh_CN',
+      url: 'https://luoshu.dev',
+      siteName: name,
+    },
+    twitter: { card: 'summary_large_image' },
+  };
+}
 
 export const viewport = {
   themeColor: '#0a0a0f',

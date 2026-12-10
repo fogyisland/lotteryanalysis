@@ -105,7 +105,7 @@ describe('全新部署启动路径', () => {
 
       const seed = await seedDatabase(pool);
       expect(seed.gamesInserted).toBe(8);
-      expect(seed.settingsInserted).toBe(9);
+      expect(seed.settingsInserted).toBe(10);
       expect(seed.sourcesNormalized).toBe(0);
 
       const [games] = await pool.query(
@@ -144,7 +144,7 @@ describe('全新部署启动路径', () => {
       const [settings] = await pool.query('SELECT `key` FROM settings');
       const keys = (settings as Array<{ key: string }>).map((r) => r.key).sort();
       expect(keys).toEqual([
-        'alerts', 'backup', 'collect', 'cpu', 'notify', 'poll', 'retention', 'schedule', 'smtp',
+        'alerts', 'backup', 'collect', 'cpu', 'notify', 'poll', 'retention', 'schedule', 'site', 'smtp',
       ]);
     } finally {
       await pool.end();
@@ -165,7 +165,7 @@ describe('全新部署启动路径', () => {
       const [games] = await pool.query('SELECT code FROM games');
       expect(games).toHaveLength(8);
       const [settings] = await pool.query('SELECT `key` FROM settings');
-      expect(settings).toHaveLength(9);
+      expect(settings).toHaveLength(10);
     } finally {
       await pool.end();
     }
@@ -233,7 +233,7 @@ describe('全新部署启动路径', () => {
       );
 
       const inserted = await seedSettings(pool);
-      expect(inserted).toBe(8); // collect 已存在，其余 8 个补齐
+      expect(inserted).toBe(9); // collect 已存在，其余 9 个补齐
       const [rows] = await pool.query("SELECT value FROM settings WHERE `key` = 'collect'");
       expect(JSON.parse((rows as Array<{ value: string }>)[0]!.value)).toEqual({ recentDraws: 99 });
     } finally {
