@@ -8,6 +8,7 @@ import {
   seedDatabase,
   normalizeGameSources,
 } from '../../src/lib/db/seed';
+import { writeSetting } from '../../src/lib/settings';
 
 beforeEach(async () => {
   await truncateAllTables(getTestPool());
@@ -187,5 +188,75 @@ describe('seedDatabase', () => {
     expect(plans.daily).toBe('22:00');
     // 复采校验：所有彩种都过了宽限期 30 分钟，还缺数据就是真的坏了 → 告警
     expect(plans.verify).toBe('23:30');
+  }, 20_000);
+});
+
+describe('旧默认值迁移', () => {
+  it('仍然等于旧默认值的行会被升级到当前默认值', async () => {
+    const pool = getTestPool();
+    // 模拟一个老库：采集时间还是旧的 02:30，训练计划还没有周计划
+    await writeSetting(pool, 'schedule', { fireAt: '02:30' });
+    await pool.query(
+      `INSERT INTO collect_plans (code, name, enabled, fire_at, mode, recent_draws, games)
+       VALUES ('daily', '每日开奖抓取', 1, '02:30', 'recent', 3, '[]')`,
+    );
+    await pool.query(
+      `INSERT INTO train_plans (code, name, enabled, epochs, batch_size, scope, games, fire_at, fire_days)
+       VALUES ('daily', '日常训练', 1, 30, 32, 'single', '[]', '', NULL)`,
+    );
+
+    await seedDatabase(pool);
+
+    const [plans] = await pool.query(
+      `SELECT code, fire_at FROM collect_plans WHERE code = 'daily'`,
+    );
+    expect((plans as Array<{ fire_at: string }>)[0]!.fire_at).toBe('22:00');
+
+    const [settings] = await pool.query(
+      `SELECT value FROM settings WHERE \`key\` = 'schedule'`,
+    );
+    expect(JSON.parse((settings as Array<{ value: string }>)[0]!.value)).toEqual({ fireAt: '22:00' });
+
+    // 训练计划补上周计划
+    const [train] = await pool.query(
+      `SELECT fire_at, fire_days FROM train_plans WHERE code = 'daily'`,
+    );
+    const row = (train as Array<{ fire_at: string; fire_days: string | null }>)[0]!;
+    expect(row.fire_at).toBe('03:00');
+    expect(JSON.parse(row.fire_days ?? '[]')).toEqual([1]);
+  }, 20_000);
+
+  it('用户改过的值不会被默认值冲掉', async () => {
+    const pool = getTestPool();
+    await writeSetting(pool, 'schedule', { fireAt: '20:00' });
+    await pool.query(
+      `INSERT INTO collect_plans (code, name, enabled, fire_at, mode, recent_draws, games)
+       VALUES ('daily', '我自己改的', 1, '20:00', 'full', 9, '["ssq"]')`,
+    );
+    // 训练计划：用户改过轮数 → 不该被周计划迁移碰到
+    await pool.query(
+      `INSERT INTO train_plans (code, name, enabled, epochs, batch_size, scope, games, fire_at, fire_days)
+       VALUES ('daily', '我自己改的', 1, 55, 32, 'single', '[]', '', NULL)`,
+    );
+
+    await seedDatabase(pool);
+
+    const [plans] = await pool.query(
+      `SELECT fire_at, mode FROM collect_plans WHERE code = 'daily'`,
+    );
+    expect((plans as Array<{ fire_at: string; mode: string }>)[0]).toMatchObject({
+      fire_at: '20:00',
+      mode: 'full',
+    });
+
+    const [settings] = await pool.query(
+      `SELECT value FROM settings WHERE \`key\` = 'schedule'`,
+    );
+    expect(JSON.parse((settings as Array<{ value: string }>)[0]!.value)).toEqual({ fireAt: '20:00' });
+
+    const [train] = await pool.query(
+      `SELECT fire_at, fire_days FROM train_plans WHERE code = 'daily'`,
+    );
+    expect((train as Array<{ fire_at: string }>)[0]!.fire_at).toBe('');
   }, 20_000);
 });

@@ -155,6 +155,17 @@ export const VERIFY_COLLECT_PLAN_CODE = 'verify';
 export const VERIFY_COLLECT_FIRE_AT = '23:30';
 
 /**
+ * 旧版默认采集时间（2026-12 之前）。各彩种 21:15–21:30 开奖，
+ * 凌晨两点跑「抓当天」时所有彩种都还没开奖 → 当天新期号一次都抓不到。
+ *
+ * 只用于「迁移仍然等于旧默认值的行」，见 migrateLegacyDefaults。
+ */
+const LEGACY_COLLECT_FIRE_AT = '02:30';
+
+/** 当前默认采集时间（与 settings.DEFAULTS.schedule.fireAt 一致）。 */
+const DEFAULT_COLLECT_FIRE_AT: string = DEFAULTS.schedule.fireAt;
+
+/**
  * 播种默认采集计划（两条）。
  *
  * 1. `daily` —— 当天开奖后的首次抓取，fire_at 沿用 settings 里的
@@ -181,7 +192,7 @@ export async function seedCollectPlans(db: Db): Promise<number> {
     return 0;
   }
 
-  let fireAt = '22:00';
+  let fireAt = DEFAULT_COLLECT_FIRE_AT;
   const [schedRows] = await db.query(
     `SELECT value FROM settings WHERE \`key\` = 'schedule'`,
     [],
@@ -269,6 +280,82 @@ export async function seedTrainPlans(db: Db): Promise<number> {
   return inserted;
 }
 
+/**
+ * 把「代码默认值变更」同步到已有的行。
+ *
+ * 播种的规矩是「已存在的同名行不动 —— 用户改过的时间/范围不能被默认值冲掉」。
+ * 但这有个副作用：**代码改了默认值、而行还是上一次播种时写进去的默认值**时，
+ * 老环境会永远停在旧默认值上。比如采集时间从 02:30 改成 22:00，对一个已经
+ * 播过种的库是不生效的（播种不覆盖已有行），修复等于没修。
+ *
+ * 这里的做法是**只迁移仍然等于旧默认值的行**：
+ *   · 值不等于旧默认值 → 用户改过，不动；
+ *   · 值正好等于旧默认值 → 那它就是播种时写进去的，可以安全升级。
+ *
+ * 每条规则都写明「旧值」；以后再改默认值，就在这里补一条迁移。
+ * 返回被迁移的行数。
+ */
+export async function migrateLegacyDefaults(db: Db): Promise<number> {
+  let migrated = 0;
+
+  // ① 采集计划：旧的默认触发时刻 02:30 → 22:00
+  const [collectRows] = await db.query(
+    `SELECT id FROM collect_plans WHERE code = ? AND fire_at = ?`,
+    [DEFAULT_COLLECT_PLAN_CODE, LEGACY_COLLECT_FIRE_AT],
+  );
+  for (const row of collectRows as Array<{ id: number }>) {
+    await db.query(
+      `UPDATE collect_plans SET fire_at = ?, updated_at = NOW() WHERE id = ?`,
+      [DEFAULT_COLLECT_FIRE_AT, row.id],
+    );
+    migrated++;
+  }
+
+  // ② settings 里的 schedule：同一个旧默认值
+  const [schedRows] = await db.query(
+    `SELECT value FROM settings WHERE \`key\` = 'schedule'`,
+  );
+  const schedRaw = (schedRows as Array<{ value: string }>)[0]?.value;
+  if (schedRaw) {
+    try {
+      const parsed = JSON.parse(schedRaw) as { fireAt?: string } & Record<string, unknown>;
+      if (parsed.fireAt === LEGACY_COLLECT_FIRE_AT) {
+        await db.query(
+          `UPDATE settings SET value = ?, updated_at = NOW() WHERE \`key\` = 'schedule'`,
+          [JSON.stringify({ ...parsed, fireAt: DEFAULT_COLLECT_FIRE_AT })],
+        );
+        migrated++;
+      }
+    } catch {
+      // JSON 坏了就保持原样，交给 settings 的解析容错兜底。
+    }
+  }
+
+  // ③ 训练计划：老行没有 fire_at / fire_days（全是手动档），补上周计划。
+  //    只动「轮数与批大小都还是预设值」的行 —— 用户改过训练参数的不碰。
+  const presets = [
+    { code: 'daily', epochs: 30, batchSize: 32, fireAt: '03:00', fireDays: [1] },
+    { code: 'full', epochs: 100, batchSize: 32, fireAt: '03:00', fireDays: [6] },
+  ];
+  for (const preset of presets) {
+    const [rows] = await db.query(
+      `SELECT id FROM train_plans
+        WHERE code = ? AND epochs = ? AND batch_size = ?
+          AND (fire_at IS NULL OR fire_at = '') AND fire_days IS NULL`,
+      [preset.code, preset.epochs, preset.batchSize],
+    );
+    for (const row of rows as Array<{ id: number }>) {
+      await db.query(
+        `UPDATE train_plans SET fire_at = ?, fire_days = ?, updated_at = NOW() WHERE id = ?`,
+        [preset.fireAt, JSON.stringify(preset.fireDays), row.id],
+      );
+      migrated++;
+    }
+  }
+
+  return migrated;
+}
+
 /** 完整种子：彩种 + 设置 + 采集计划 + 训练计划 + 数据源去重。可重复调用。 */
 export async function seedDatabase(db: Db): Promise<SeedResult> {
   const [gamesInserted, settingsInserted] = await Promise.all([
@@ -278,5 +365,7 @@ export async function seedDatabase(db: Db): Promise<SeedResult> {
   const plansInserted = await seedCollectPlans(db);
   const trainPlansInserted = await seedTrainPlans(db);
   const sourcesNormalized = await normalizeGameSources(db);
+  // 老环境迁移：把「仍然是旧默认值」的行升级到当前默认值。
+  await migrateLegacyDefaults(db);
   return { gamesInserted, settingsInserted, plansInserted, trainPlansInserted, sourcesNormalized };
 }
