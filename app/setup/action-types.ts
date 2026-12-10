@@ -9,7 +9,17 @@ export type NotifySetupResult =
 /** 第 ① 页：数据库连接。 */
 export type DbSetupResult =
   | { ok: true; host: string; port: number; database: string }
-  | { ok: false; error: 'invalid_host' | 'invalid_port' | 'invalid_user' | 'invalid_database' | 'connect_failed' | 'unknown' };
+  | {
+      ok: false;
+      error:
+        | 'invalid_host'
+        | 'invalid_port'
+        | 'invalid_user'
+        | 'invalid_database'
+        | 'connect_failed'
+        | 'env_write_failed'
+        | 'unknown';
+    };
 
 /** 第 ③ 页：网站名称。 */
 export type SiteSetupResult =

@@ -3,7 +3,7 @@
 import { redirect } from 'next/navigation';
 import { createPool } from 'mysql2/promise';
 import { pool, resetPool } from '../../src/lib/db/client';
-import { updateEnvFile, dbEnvValues } from '../../src/lib/db/setup-config';
+import { updateEnvFile, dbEnvValues, envFilePath } from '../../src/lib/db/setup-config';
 import { setDbConnectionOverride } from '../../src/lib/db/config';
 import { countUsers, registerUser } from '../../src/lib/auth/users';
 import { createSession } from '../../src/lib/auth/session';
@@ -65,7 +65,17 @@ export async function setupDatabaseAction(
 
     // 连上了才落盘：连不上就别在 .env 里留下一个坏配置。
     // 只改 MYSQL_* 这几个键，.env 里其它内容（SECRET / MCP_TOKEN…）原样保留。
-    updateEnvFile(dbEnvValues(config));
+    try {
+      const strategy = updateEnvFile(dbEnvValues(config));
+      console.log(`[setup] 数据库连接已写入 ${envFilePath()}（${strategy === 'atomic' ? '原子替换' : '就地覆写'}）`);
+    } catch (writeError) {
+      // 写不进去（比如 systemd 的 ProtectSystem=strict 没放开 .env）：
+      // 连接本身是通的，配置仍然对当前进程生效，但**重启后会丢** —— 必须说清楚。
+      console.error('[setup] 写入 .env 失败：', writeError);
+      setDbConnectionOverride(config);
+      resetPool();
+      return { ok: false, error: 'env_write_failed' };
+    }
     // 当前进程立刻生效（环境变量是启动时读的，改 .env 不会自动刷新），
     // 下次重启则由 systemd 的 EnvironmentFile 读同一份 .env。
     setDbConnectionOverride(config);

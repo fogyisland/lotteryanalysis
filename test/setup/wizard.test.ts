@@ -89,6 +89,22 @@ describe('第 ① 页：数据库连接', () => {
     // 写进 .env 后，进程内立刻生效（环境变量是启动时读的）
     expect(describeDbConfig().source).toBe('override');
   });
+
+  it('.env 写不进去 → env_write_failed（连接通了，但重启后会丢配置）', async () => {
+    const { setupDatabaseAction } = await import('../../app/setup/actions');
+    // 指向一个不存在的目录 → 原子写与就地覆写都会 ENOENT
+    process.env.LOTTERY_ENV_FILE = join(tmpEnv, 'no-such-dir', '.env');
+
+    const env = readEnvDbConfig()!;
+    const r = await setupDatabaseAction(null, fd({
+      host: env.host, port: String(env.port), user: env.user,
+      password: env.password, database: env.database, poolSize: '10',
+    }));
+
+    expect(r).toEqual({ ok: false, error: 'env_write_failed' });
+    // 写失败也要让当前进程用上新配置（否则用户得手动重启）
+    expect(describeDbConfig().source).toBe('override');
+  });
 });
 
 describe('.env 解析与更新', () => {
@@ -133,6 +149,22 @@ describe('.env 解析与更新', () => {
 });
 
 describe('数据库配置的优先级', () => {
+  it('MYSQL_PORT 非法 → 描述用的接口不抛，取连接参数的接口抛', () => {
+    const saved = process.env.MYSQL_PORT;
+    process.env.MYSQL_PORT = 'abc';
+    try {
+      // 页面要显示当前配置 —— 不能因为一个错别字就 500
+      expect(() => describeDbConfig()).not.toThrow();
+      expect(describeDbConfig().source).toBe('env');
+      expect(describeDbConfig().config?.port).toBe(3306);
+      // 真正建连接池时仍然要炸（fail-fast）
+      expect(() => getPoolConfig()).toThrow(/MYSQL_PORT/);
+    } finally {
+      if (saved === undefined) delete process.env.MYSQL_PORT;
+      else process.env.MYSQL_PORT = saved;
+    }
+  });
+
   it('进程内覆盖 > 环境变量 > .env 文件 > 都没配', async () => {
     const env = readEnvDbConfig()!;
     // 环境变量在测试里是有的 → source = env

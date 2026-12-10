@@ -13,7 +13,7 @@
 //
 // 安全性：.env 里有 SESSION_SECRET 与数据库密码 → 写入时按 600 权限落盘。
 
-import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export interface DbConnectionConfig {
@@ -25,16 +25,50 @@ export interface DbConnectionConfig {
   poolSize: number;
 }
 
+/** 同一条警告只打一次（envFilePath 会被反复调用）。 */
+const warned = new Set<string>();
+
+function warnOnce(key: string, message: string): void {
+  if (warned.has(key)) return;
+  warned.add(key);
+  console.warn(message);
+}
+
+/**
+ * 是否运行在 Next 的 standalone 产物里。
+ *
+ * standalone 的 server.js 里有 `process.chdir(__dirname)` —— 于是
+ * `process.cwd()` 变成 `.next/standalone/`，而不是项目根目录。
+ *
+ * 这个差异是致命的：生产部署里 `.env` 在 `/opt/lottery/.env`（systemd 的
+ * `EnvironmentFile` 读的那一份），而 standalone 模式下默认路径会指向
+ * `.next/standalone/.env` —— 写进去的配置 systemd 读不到，**重启就丢**。
+ * 所以生产必须显式设 `LOTTERY_ENV_FILE=/opt/lottery/.env`（systemd 单元里已配）。
+ */
+export function isStandaloneRuntime(): boolean {
+  return typeof process.env.__NEXT_PRIVATE_STANDALONE_CONFIG === 'string';
+}
+
 /**
  * .env 文件路径。
  *
- * 默认 `<应用目录>/.env`；`LOTTERY_ENV_FILE` 可以改（测试用它指向临时文件，
- * 免得写到仓库真实的 .env 上）。
+ * 优先级：`LOTTERY_ENV_FILE`（生产由 systemd 单元指定）> `<当前工作目录>/.env`。
+ *
+ * 测试用 `LOTTERY_ENV_FILE` 指向临时文件，免得写到仓库真实的 .env 上。
  */
 export function envFilePath(): string {
   const override = process.env.LOTTERY_ENV_FILE;
   if (override && override.trim() !== '') {
     return override.trim();
+  }
+  if (isStandaloneRuntime()) {
+    warnOnce(
+      'standalone-env-path',
+      '[env-config] 警告：运行在 standalone 产物里，但未设置 LOTTERY_ENV_FILE。' +
+        `写入的 .env 会落在 ${join(process.cwd(), '.env')}（standalone 目录），` +
+        'systemd 的 EnvironmentFile 读不到它 —— 重启后配置会丢失。' +
+        '请在 systemd 单元里加：Environment=LOTTERY_ENV_FILE=/opt/lottery/.env',
+    );
   }
   return join(process.cwd(), '.env');
 }
@@ -95,10 +129,12 @@ export function dbEnvValues(config: DbConnectionConfig): Record<string, string> 
 /**
  * 更新 .env 里的若干键，**保留文件里其它内容**（SESSION_SECRET、MCP_TOKEN 等）。
  *
- * 写法：先在内存里按行替换掉同名的键，再原子落盘（写临时文件 + rename），
- * 避免写到一半进程挂掉把 .env 弄坏。
+ * 写法：先在内存里按行替换掉同名的键，再落盘（优先原子替换，父目录只读时
+ * 退化为就地覆写），避免写到一半进程挂掉把 .env 弄坏。
+ *
+ * 返回实际用的落盘方式，便于调用方记录日志。
  */
-export function updateEnvFile(values: Record<string, string>): void {
+export function updateEnvFile(values: Record<string, string>): EnvWriteStrategy {
   const path = envFilePath();
   let content = '';
   try {
@@ -139,18 +175,58 @@ export function updateEnvFile(values: Record<string, string>): void {
   }
 
   const next = `${outLines.join('\n').replace(/\n+$/, '')}\n`;
+  return writeEnvContent(path, next);
+}
+
+/** 落盘方式：atomic = 临时文件 + rename（原子替换）；in-place = 就地覆写。 */
+export type EnvWriteStrategy = 'atomic' | 'in-place';
+
+/**
+ * 把内容写进 .env。
+ *
+ * 首选「临时文件 + rename」的原子替换：写到一半进程挂掉也不会把 .env 弄坏。
+ *
+ * 但生产环境有个例外：systemd 的 `ProtectSystem=strict` 只放开 `.env`
+ * **文件本身**（`ReadWritePaths=/opt/lottery/.env`），父目录 `/opt/lottery`
+ * 仍然是只读的 → 建不了临时文件。这种情况下退化为「就地覆写」：
+ * 文件本身可写就能写成功（只是失去了原子性）。
+ *
+ * 两种方式都失败 → 抛错，向上层报告（绝不静默吞掉）。
+ */
+function writeEnvContent(path: string, content: string): EnvWriteStrategy {
   const tmpPath = `${path}.tmp`;
-  writeFileSync(tmpPath, next, 'utf8');
   try {
-    chmodSync(tmpPath, 0o600);
-  } catch {
-    // 权限设置失败不阻断（Windows 上也只改只读标记）。
-  }
-  renameSync(tmpPath, path);
-  try {
-    chmodSync(path, 0o600);
-  } catch {
-    // 同上。
+    writeFileSync(tmpPath, content, 'utf8');
+    try {
+      chmodSync(tmpPath, 0o600);
+    } catch {
+      // 权限设置失败不阻断（Windows 上也只改只读标记）。
+    }
+    renameSync(tmpPath, path);
+    try {
+      chmodSync(path, 0o600);
+    } catch {
+      // 同上。
+    }
+    return 'atomic';
+  } catch (error) {
+    // 原子写失败：清掉半截临时文件，退化为就地覆写。
+    try {
+      if (existsSync(tmpPath)) rmSync(tmpPath, { force: true });
+    } catch {
+      // 清理失败不阻断（下一步会报真正的错误）。
+    }
+    console.warn(
+      '[env-config] 原子写入 .env 失败，退化为就地覆写（父目录只读时属正常情况）：',
+      error,
+    );
+    writeFileSync(path, content, 'utf8');
+    try {
+      chmodSync(path, 0o600);
+    } catch {
+      // 同上。
+    }
+    return 'in-place';
   }
 }
 

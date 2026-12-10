@@ -3,6 +3,8 @@ import { pool } from '../../src/lib/db/client';
 import { countUsers } from '../../src/lib/auth/users';
 import { getSiteConfig } from '../../src/lib/settings';
 import { DEFAULTS } from '../../src/lib/settings';
+import { describeDbConfig } from '../../src/lib/db/config';
+import { envFilePath } from '../../src/lib/db/setup-config';
 import { SetupWizard } from './SetupWizard';
 
 export const dynamic = 'force-dynamic';
@@ -26,6 +28,17 @@ export default async function SetupPage() {
 
   const site = await getSiteConfig(pool);
 
+  // 当前生效的数据库配置：来源 + 各项值（预填进第 ① 页，省得用户重打一遍）。
+  // 密码不取 —— 任何地方都不回显密码。
+  const { source, config } = describeDbConfig();
+  const dbDefaults = {
+    host: config?.host ?? '127.0.0.1',
+    port: config?.port ?? 3306,
+    user: config?.user ?? '',
+    database: config?.database ?? '',
+    poolSize: config?.poolSize ?? 10,
+  };
+
   return (
     <main className="setup-shell">
       <div className="setup-card">
@@ -39,6 +52,9 @@ export default async function SetupPage() {
         <SetupWizard
           defaultSiteName={site.name || DEFAULTS.site.name}
           defaultTagline={site.tagline || DEFAULTS.site.tagline}
+          dbSource={source}
+          dbDefaults={dbDefaults}
+          envPath={envFilePath()}
         />
         <p className="setup-footnote">初始化完成后，你可以随时在管理后台修改这些设置。</p>
       </div>

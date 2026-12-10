@@ -21,6 +21,7 @@ const SETUP_ERRORS: Record<string, string> = {
   invalid_user: '请填写数据库用户名',
   invalid_database: '请填写数据库名',
   connect_failed: '连接失败：请检查地址、端口、账号与密码',
+  env_write_failed: '连接成功，但 .env 写入失败（文件不可写）：当前进程已生效，重启后会丢失',
   invalid_name: '网站名称不能为空（不超过 64 字）',
   db_unavailable: '数据库还连不上，请回到第一步确认连接配置',
   unknown: '操作失败，请重试',
@@ -44,7 +45,36 @@ const STEPS = [
 
 type Step = 1 | 2 | 3 | 4;
 
-export function SetupWizard({ defaultSiteName, defaultTagline }: { defaultSiteName: string; defaultTagline: string }) {
+/** 配置来源的中文说明（与 src/lib/db/config.ts 的 DbConfigSource 对应）。 */
+const SOURCE_LABEL: Record<string, string> = {
+  override: '进程内覆盖（向导刚写入的配置）',
+  env: '进程环境变量（systemd EnvironmentFile 或 shell export）',
+  file: '.env 文件',
+  missing: '尚未配置',
+};
+
+/** 第 ① 页表单的预填值（不含密码 —— 密码永远不回显）。 */
+export interface DbDefaults {
+  host: string;
+  port: number;
+  user: string;
+  database: string;
+  poolSize: number;
+}
+
+export function SetupWizard({
+  defaultSiteName,
+  defaultTagline,
+  dbSource,
+  dbDefaults,
+  envPath,
+}: {
+  defaultSiteName: string;
+  defaultTagline: string;
+  dbSource: string;
+  dbDefaults: DbDefaults;
+  envPath: string;
+}) {
   const [step, setStep] = useState<Step>(1);
   const [dbState, dbAction] = useActionState<DbSetupResult | null, FormData>(setupDatabaseAction, null);
   const [adminState, adminAction] = useActionState<SetupResult | null, FormData>(setupAdminAction, null);
@@ -77,19 +107,24 @@ export function SetupWizard({ defaultSiteName, defaultTagline }: { defaultSiteNa
         <form action={dbAction} className="setup-form">
           <h2>连接数据库</h2>
           <p className="muted">
-            填写 MySQL 连接信息。保存后会写入部署目录下的 <code>.env</code>
+            填写 MySQL 连接信息。保存后会写入 <code>{envPath}</code>
             （只改 MYSQL_* 这几行，SECRET / MCP_TOKEN 等原样保留），并立即重连生效
-            —— 不需要重启服务。若部署时已在 <code>.env</code> 里配过 MYSQL_*，
-            这里填的内容会覆盖同一份文件里的同名键。
+            —— 不需要重启服务。若部署时已在同一份文件里配过 MYSQL_*，
+            这里填的内容会覆盖同名键。
+          </p>
+          <p className="muted">
+            当前生效的配置来源：<strong>{SOURCE_LABEL[dbSource] ?? dbSource}</strong>
+            {dbSource === 'env' && '（环境变量优先于文件 —— 改了文件也要改环境变量才生效）'}
+            {dbSource === 'missing' && '（下面填完点「测试连接并继续」即可）'}
           </p>
 
           <div className="setup-field-grid">
-            <label>主机地址<input type="text" name="host" defaultValue="127.0.0.1" required /></label>
-            <label>端口<input type="number" name="port" defaultValue={3306} min={1} max={65535} required /></label>
-            <label>用户名<input type="text" name="user" required autoComplete="off" /></label>
+            <label>主机地址<input type="text" name="host" defaultValue={dbDefaults.host} required /></label>
+            <label>端口<input type="number" name="port" defaultValue={dbDefaults.port} min={1} max={65535} required /></label>
+            <label>用户名<input type="text" name="user" defaultValue={dbDefaults.user} required autoComplete="off" /></label>
             <label>密码<input type="password" name="password" autoComplete="new-password" /></label>
-            <label>数据库名<input type="text" name="database" required /></label>
-            <label>连接池大小<input type="number" name="poolSize" defaultValue={10} min={1} max={100} /></label>
+            <label>数据库名<input type="text" name="database" defaultValue={dbDefaults.database} required /></label>
+            <label>连接池大小<input type="number" name="poolSize" defaultValue={dbDefaults.poolSize} min={1} max={100} /></label>
           </div>
 
           {dbState && !dbState.ok && (

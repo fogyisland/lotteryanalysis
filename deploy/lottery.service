@@ -9,6 +9,14 @@ User=lottery
 Group=lottery
 WorkingDirectory=/opt/lottery
 EnvironmentFile=/opt/lottery/.env
+
+# 初始化向导（/setup 第 ① 页）要把数据库连接写回 .env。
+# standalone 产物的 process.cwd() 是 .next/standalone/（server.js 会 chdir），
+# 不显式指过去的话向导会写到 standalone 目录里，而 systemd 读的是
+# /opt/lottery/.env —— 重启后配置就丢了。这行把「向导写哪」和「systemd 读哪」
+# 钉成同一个文件。
+Environment=LOTTERY_ENV_FILE=/opt/lottery/.env
+
 ExecStart=/usr/bin/node /opt/lottery/.next/standalone/server.js
 Restart=always
 RestartSec=5
@@ -23,7 +31,11 @@ CPUQuota=90%
 # /opt/lottery 在 ProtectSystem=strict 下是只读的，但模型导入（后台「模型迁移」）
 # 与定时备份都要往 <cwd>/data/ 写文件 —— 必须显式放开 data/ 这一棵，
 # 否则导入模型会 EROFS 失败、备份归档也写不出来。
-ReadWritePaths=/var/lib/lottery /opt/lottery/data
+#
+# 末尾的 /opt/lottery/.env 是**单个文件**：只有它可写（父目录仍只读），
+# 供初始化向导写入数据库连接。systemd 不支持对单个文件做原子 rename，
+# 所以应用侧会自动退化为「就地覆写」（见 src/lib/db/setup-config.ts）。
+ReadWritePaths=/var/lib/lottery /opt/lottery/data /opt/lottery/.env
 
 # 安全加固
 NoNewPrivileges=true

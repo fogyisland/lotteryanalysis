@@ -92,6 +92,7 @@ sudo -u lottery npm ci
 ```bash
 sudo -u lottery cp .env.example /opt/lottery/.env
 sudo -u lottery nano /opt/lottery/.env
+sudo chmod 600 /opt/lottery/.env
 ```
 
 `.env` 必须包含：
@@ -116,6 +117,15 @@ MYSQL_POOL_SIZE=10
 ```bash
 openssl rand -base64 48
 ```
+
+> ⚠ **不要在值后面写行尾注释**（`MYSQL_HOST=1.2.3.4 # 生产库`）。
+> systemd 的 `EnvironmentFile` 解析器**不剥离行尾注释**，会把整段当成值 ——
+> 结果是数据库地址变成 `1.2.3.4 # 生产库`，连接报「unknown host」。
+> 注释必须单独占一行（`.env.example` 已经按这个规则写）。
+>
+> 同一份 `.env` 会被两套解析器读：systemd（启动时读）与应用自己
+> （`src/lib/db/setup-config.ts`，会剥行尾注释）。所以只有 systemd 那条路
+> 对格式挑剔，注释一律另起一行最省事。
 
 ### 3. 初始化数据目录
 
@@ -207,21 +217,48 @@ sudo systemctl status lottery.service
 
 三件事需要知道：
 
-- **配置只有一份，就是 `.env`**。第 ① 页写的是部署目录下的 `.env`
+- **配置只有一份，就是 `.env`**。第 ① 页写的是 `/opt/lottery/.env`
   （systemd 单元里是 `EnvironmentFile=/opt/lottery/.env`，同一份文件）：只替换
-  `MYSQL_*` 这几个键，`SESSION_SECRET` / `MCP_TOKEN` 等原样保留；写入是原子的
-  （临时文件 + rename），权限 600。**当前进程立刻生效**（连接池懒创建 + 可重置，
-  不用重启服务），下次重启由 systemd 读同一份 `.env`。
+  `MYSQL_*` 这几个键，`SESSION_SECRET` / `MCP_TOKEN` 等原样保留；权限 600。
+  **当前进程立刻生效**（连接池懒创建 + 可重置，不用重启服务），下次重启由
+  systemd 读同一份 `.env`。
 - **优先级**：进程内覆盖（向导刚写的）> 进程环境变量 > `.env` 文件。
   进程环境变量优先，是因为 systemd 的 `EnvironmentFile` 已经在启动时读了
   `.env`；直接 `node .next/standalone/server.js` 启动（standalone 不会自动读
-  `.env`）时，才由运行时去读文件。
+  `.env`）时，才由运行时去读文件。第 ① 页顶部会显示**当前生效的来源**，
+  免得改了文件却不生效。
 - **第 ④ 页是幂等的**：建表（缺表补表 / 缺列补列 / 缺索引补索引）与播种（彩种
   元数据、默认设置、采集与训练计划）重复执行都不会破坏已有数据。
 
-> ⚠ `.env.local` 优先级高于 `.env`（Next 的规则）。如果服务器上同时存在
-> `.env.local` 且里面有 `MYSQL_*`，第 ① 页写进 `.env` 的值会被它盖住 ——
-> 遇到这种部署，两处一起改。
+第 ① 页要写 `.env`，所以 systemd 单元里有两处配套设置（`deploy/lottery.service`）：
+
+```ini
+Environment=LOTTERY_ENV_FILE=/opt/lottery/.env
+ReadWritePaths=/var/lib/lottery /opt/lottery/data /opt/lottery/.env
+```
+
+- `ProtectSystem=strict` 让 `/opt/lottery` 整个目录只读，第 ① 页会写失败 ——
+  `ReadWritePaths` 里加上 `/opt/lottery/.env` 才放开**这一个文件**（父目录仍只读，
+  代码依然不可篡改）。
+- standalone 的 `server.js` 会 `process.chdir(__dirname)`，于是 `process.cwd()`
+  是 `.next/standalone/` 而不是项目根。不设 `LOTTERY_ENV_FILE` 的话，向导会把
+  配置写进 `.next/standalone/.env` —— systemd 读不到，**重启就丢**。
+- 只放开单个文件意味着不能靠 rename 做原子替换，应用会自动退化为「就地覆写」
+  （文件本身可写就行），并在日志里记一笔。
+
+> 三个坑，按出现顺序：
+>
+> 1. **`.env` 必须存在**，否则 systemd 起不来：`EnvironmentFile=` 指向的文件
+>    缺失会加载失败，`ReadWritePaths=` 指向的文件缺失会设挂载命名空间失败。
+>    `scripts/install-systemd.sh` 会在缺文件时从 `.env.example` 复制一份（600）。
+> 2. **`.env.local` 优先级高于 `.env`**（Next 的规则）。如果服务器上同时存在
+>    `.env.local` 且里面有 `MYSQL_*`，第 ① 页写进 `.env` 的值会被它盖住 ——
+>    遇到这种部署，两处一起改。
+> 3. **构建产物里有一份 `.env` 副本**：Next 16 会把 `.env` 拷进
+>    `.next/standalone/`（`next/dist/build/index.js` 里的固定行为）。它**不会**
+>    被 standalone 运行时读取（运行时只认 systemd 的 `EnvironmentFile`），但确实
+>    是第二份密钥副本 —— 权限随源文件（`copyFile` 保留 mode），别把 `.next/`
+>    打进 tar 包到处传。
 
 > **种子不含开奖历史**。第 ④ 页完成后，到「后台 → 备份与迁移」导入开奖数据 ZIP，
 > 否则所有分析页都是空的。导入只补缺失期号，不覆盖已有数据。
@@ -445,6 +482,9 @@ npx tsx --env-file=.env src/scripts/collect.ts --replay
 | MySQL 连接错误（`ETIMEDOUT` / `ECONNREFUSED`） | `MYSQL_HOST` / `MYSQL_PORT`；`systemctl status mysql` 或 `mysqladmin ping` |
 | `ER_ACCESS_DENIED_ERROR` | `.env` 里 `MYSQL_USER` / `MYSQL_PASSWORD` 与 MySQL 用户匹配 |
 | `ER_BAD_DB_ERROR`（database doesn't exist） | `MYSQL_DATABASE` 库未建；`mysql -e "CREATE DATABASE lottery DEFAULT CHARSET utf8mb4 COLLATE utf8mb4_unicode_ci;"` |
+| 启动报 `Failed to set up mount namespacing: /opt/lottery/.env` | `.env` 不存在 → `cp .env.example /opt/lottery/.env && chmod 600 /opt/lottery/.env` |
+| 数据库地址变成 `1.2.3.4 # 生产库` | `.env` 里写了行尾注释 —— systemd 的 `EnvironmentFile` 不剥注释，注释另起一行 |
+| 向导提示「`.env` 写入失败」 | systemd 单元缺 `ReadWritePaths=… /opt/lottery/.env`（`ProtectSystem=strict` 下目录只读） |
 | `ER_TRUNCATED_WRONG_VALUE` for DATETIME | 见下方「MySQL 部署 → 已知问题」 |
 | `npm test` 4 个 e2e 失败 | `test/auth/e2e.test.ts` 的 4 个 — pre-existing，与本次迁移无关 |
 | `npm run typecheck` 33 errors | `app/admin/*` / `app/game/*` / `src/lib/jobs/log-stream.ts` 内的 pre-existing 类型错误，与本次迁移无关 |
