@@ -108,7 +108,7 @@ export function SetupWizard({
           <h2>连接数据库</h2>
           <p className="muted">
             填写 MySQL 连接信息。保存后会写入 <code>{envPath}</code>
-            （只改 MYSQL_* 这几行，SECRET / MCP_TOKEN 等原样保留），并立即重连生效
+            （只改 MYSQL_* 这几行，SECRET 等原样保留），并立即重连生效
             —— 不需要重启服务。若部署时已在同一份文件里配过 MYSQL_*，
             这里填的内容会覆盖同名键。
           </p>

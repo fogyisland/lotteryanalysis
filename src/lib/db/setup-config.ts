@@ -127,7 +127,7 @@ export function dbEnvValues(config: DbConnectionConfig): Record<string, string> 
 }
 
 /**
- * 更新 .env 里的若干键，**保留文件里其它内容**（SESSION_SECRET、MCP_TOKEN 等）。
+ * 更新 .env 里的若干键，**保留文件里其它内容**（SESSION_SECRET 等）。
  *
  * 写法：先在内存里按行替换掉同名的键，再落盘（优先原子替换，父目录只读时
  * 退化为就地覆写），避免写到一半进程挂掉把 .env 弄坏。

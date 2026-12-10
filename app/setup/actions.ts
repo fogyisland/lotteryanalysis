@@ -64,7 +64,7 @@ export async function setupDatabaseAction(
     const info = (rows as Array<{ db: string; ver: string }>)[0];
 
     // 连上了才落盘：连不上就别在 .env 里留下一个坏配置。
-    // 只改 MYSQL_* 这几个键，.env 里其它内容（SECRET / MCP_TOKEN…）原样保留。
+    // 只改 MYSQL_* 这几个键，.env 里其它内容（SECRET…）原样保留。
     try {
       const strategy = updateEnvFile(dbEnvValues(config));
       console.log(`[setup] 数据库连接已写入 ${envFilePath()}（${strategy === 'atomic' ? '原子替换' : '就地覆写'}）`);
