@@ -158,7 +158,7 @@
   ⇒ 权重逐字节相同，差异出现就一定是数据或参数变了。
 - **CPU 配额**：训练是唯一能吃满 CPU 的进程，占空比被压在 90%（默认给系统留
   10%），并在 POSIX 上降调度优先级；systemd 另有 `CPUQuota` 硬上限。
-  上限用 `LOTTERY_CPU_MAX_RATIO` 调整。
+  可在「通知与调度 → CPU 配额」里改（环境变量 `LOTTERY_CPU_MAX_RATIO` 优先）。
 
 ## 通知通道
 

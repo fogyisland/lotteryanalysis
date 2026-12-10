@@ -38,7 +38,7 @@ export type RetentionSaveResult =
 
 export type BackupSaveResult =
   | { ok: true }
-  | { ok: false; error: SettingsGuardError | 'invalid_schedule' | 'unknown' };
+  | { ok: false; error: SettingsGuardError | 'invalid_schedule' | 'invalid_cpu_ratio' | 'unknown' };
 
 export type CleanupResult =
   | { ok: true; loginAttempts: number; logFiles: number; jobs: number; freedBytes: number }

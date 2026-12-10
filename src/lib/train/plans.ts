@@ -232,9 +232,17 @@ export async function runTrainPlan(
   const jobUuids: string[] = [];
   const skippedGames: string[] = [];
 
-  const targets = plan.scope === 'all'
-    ? (plan.games.length > 0 ? plan.games : allGameCodes())
-    : [opts.gameCode ?? plan.games[0]].filter((g): g is string => Boolean(g));
+  // 目标彩种的确定顺序：
+  //   1. 调用方指定了彩种（手动「按预设启动」）→ 就训它；
+  //   2. 计划限定了彩种 → 训这些（勾选多个 = 都训）；
+  //   3. 都没限定 → 全部彩种。
+  //
+  // 早先 scope='single' 且 games 为空时算出空列表，直接抛「训练计划没有指定彩种」
+  // —— 而播种的三个预设正是这个形状，于是**周计划自动训练从来没跑起来过**
+  // （每到点就抛错告警）。
+  const targets = opts.gameCode
+    ? [opts.gameCode]
+    : (plan.games.length > 0 ? plan.games : allGameCodes());
 
   if (targets.length === 0) {
     throw new Error('训练计划没有指定彩种');

@@ -28,6 +28,8 @@ export interface TrainPlanView {
 }
 
 const EPOCH_OPTIONS = [10, 30, 50, 100, 200];
+/** 超过这个轮数就二次确认（纯 JS 后端下 200 轮已经要几小时）。 */
+const LONG_RUN_EPOCHS = 200;
 const POLL_MS = 5000;
 
 const ERROR_MESSAGES: Record<TrainActionError, string> = {
@@ -92,6 +94,21 @@ export function TrainPanel({
 
   const onStart = async (game: TrainGameView): Promise<void> => {
     if (pendingGame !== null || game.runningJobUuid !== null) return;
+
+    // 高轮数会长时间占用 CPU（虽然有配额兜底），先确认一次。
+    const effectiveEpochs = planCode
+      ? (plans.find((plan) => plan.code === planCode)?.epochs ?? epochs)
+      : epochs;
+    if (effectiveEpochs > LONG_RUN_EPOCHS) {
+      const confirmed = confirm(
+        `训练轮数较高（${effectiveEpochs} 轮）。\n\n`
+        + '纯 JS 后端下单轮约 1 分钟量级，训练会持续占用 CPU 数小时'
+        + '（已受 CPU 配额限制，但仍会拖慢同机的页面与采集）。\n\n'
+        + '确定继续？',
+      );
+      if (!confirmed) return;
+    }
+
     if (game.modelExists) {
       const confirmed = confirm(
         `重新训练 ${game.name} 会覆盖现有模型文件。\n\n`
@@ -120,7 +137,6 @@ export function TrainPanel({
       setPendingGame(null);
     }
   };
-
   const onCancel = async (job: TrainJob): Promise<void> => {
     if (pendingCancel !== null) return;
     if (!confirm(`确认取消 ${job.gameCode} 的训练任务？已产生的临时文件会被清理。`)) return;

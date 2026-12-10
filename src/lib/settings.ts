@@ -4,7 +4,7 @@ import { NOTIFY_EVENTS } from './notify/types';
 
 export type SettingsKey =
   | 'schedule' | 'alerts' | 'poll' | 'last_triggered_date' | 'notify' | 'smtp'
-  | 'collect' | 'retention' | 'backup' | 'last_backup_date';
+  | 'collect' | 'retention' | 'backup' | 'last_backup_date' | 'cpu';
 
 export interface ScheduleConfig { fireAt: string }
 export interface AlertsConfig { enabled: boolean; webhookUrl: string | null }
@@ -25,6 +25,14 @@ export interface BackupScheduleConfig {
   enabled: boolean;
   fireAt: string;
   keep: number;
+}
+
+/**
+ * CPU 配额：训练进程允许占用的最大比例（占空比）。
+ * 0.9 = 给系统留 10%。1 = 不限速。
+ */
+export interface CpuConfig {
+  maxRatio: number;
 }
 
 /** 邮件通知通道配置。密码以明文存于 settings（与其他配置一致），UI 不回显。 */
@@ -54,6 +62,8 @@ export const DEFAULTS = {
   retention: { loginAttemptDays: 30, logDays: 30, jobDays: 90 } as RetentionConfig,
   backup: { enabled: false, fireAt: '03:30', keep: 7 } as BackupScheduleConfig,
   last_backup_date: null,
+  // 训练进程的 CPU 占用上限（占空比）。0.9 = 给系统留 10%。
+  cpu: { maxRatio: 0.9 } as CpuConfig,
   smtp: {
     enabled: false, host: '', port: 587, secure: false,
     user: '', pass: '', from: '', to: [], events: [],
@@ -204,6 +214,16 @@ export async function getRetentionConfig(db: Db): Promise<RetentionConfig> {
 
 export async function getBackupConfig(db: Db): Promise<BackupScheduleConfig> {
   return readSetting(db, 'backup', DEFAULTS.backup, parseBackup);
+}
+
+/** CPU 配额配置（训练进程的占空比上限）。 */
+export async function getCpuConfig(db: Db): Promise<CpuConfig> {
+  return readSetting(db, 'cpu', DEFAULTS.cpu, (raw) => {
+    const j = JSON.parse(raw) as { maxRatio?: number };
+    const ratio = Number(j.maxRatio);
+    if (!Number.isFinite(ratio) || ratio <= 0 || ratio > 1) throw new Error('bad maxRatio');
+    return { maxRatio: ratio };
+  });
 }
 
 export async function getLastBackupDate(db: Db): Promise<string | null> {

@@ -181,7 +181,8 @@ export async function saveTrainPlanAction(input: TrainPlanInput): Promise<SavePl
       enabled: input.enabled,
       epochs: input.epochs,
       batchSize: input.batchSize,
-      scope: games.length > 0 ? 'single' : 'all',
+      // 勾选彩种 = 这些都训；不勾 = 全部彩种。
+      scope: 'all',
       games,
       fireAt,
       fireDays,

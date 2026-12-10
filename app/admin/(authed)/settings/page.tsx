@@ -1,7 +1,7 @@
 import { pool } from '../../../../src/lib/db/client';
 import {
   getScheduleTime, getAlertsConfig, getPollIntervals, getNotifyConfig, getSmtpConfig,
-  getCollectConfig, getRetentionConfig, getBackupConfig, getLastBackupDate,
+  getCollectConfig, getRetentionConfig, getBackupConfig, getLastBackupDate, getCpuConfig,
 } from '../../../../src/lib/settings';
 import { SettingsForm } from './SettingsForm';
 import { RunNowButton } from './RunNowButton';
@@ -11,7 +11,7 @@ import { SmtpConfigPanel } from './SmtpConfigPanel';
 import { AutomationPanels } from './AutomationPanels';
 
 export default async function SettingsPage() {
-  const [sched, alerts, poll, notify, smtp, collect, retention, backup, lastBackup] = await Promise.all([
+  const [sched, alerts, poll, notify, smtp, collect, retention, backup, lastBackup, cpu] = await Promise.all([
     getScheduleTime(pool),
     getAlertsConfig(pool),
     getPollIntervals(pool),
@@ -21,6 +21,7 @@ export default async function SettingsPage() {
     getRetentionConfig(pool),
     getBackupConfig(pool),
     getLastBackupDate(pool),
+    getCpuConfig(pool),
   ]);
 
   return (
@@ -49,7 +50,7 @@ export default async function SettingsPage() {
           <p>控制每次抓取期数，以及登录记录、日志与任务的清理和定时备份</p>
         </div>
       </div>
-      <AutomationPanels collect={collect} retention={retention} backup={backup} />
+      <AutomationPanels collect={collect} retention={retention} backup={backup} cpu={cpu} />
       {lastBackup && (
         <p className="admin-hint-note">
           <span aria-hidden="true">ⓘ</span>

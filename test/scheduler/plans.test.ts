@@ -2,7 +2,7 @@
 //
 // 采集计划：播种、CRUD、到点判定。
 import '../_lib/mock-client.js';
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { getTestPool } from '../setup.js';
 import { truncateAllTables } from '../_lib/truncate.js';
 import { writeSetting } from '../../src/lib/settings';
@@ -22,6 +22,8 @@ import {
   parseHhmm,
   ymd,
 } from '../../src/lib/scheduler/plans';
+import { runTrainPlan, type TrainPlan } from '../../src/lib/train/plans';
+import * as runner from '../../src/lib/train/runner';
 
 beforeEach(async () => {
   await truncateAllTables(getTestPool());
@@ -183,6 +185,43 @@ describe('计划覆盖的彩种', () => {
       mode: 'recent' as const, recentDraws: 3, games: ['ssq'], lastRunDate: null,
     };
     expect(planGames(plan)).toEqual(['ssq']);
+  });
+});
+
+describe('按计划启动训练的目标彩种', () => {
+  function plan(overrides: Partial<TrainPlan> = {}): TrainPlan {
+    return {
+      id: 1, code: 'daily', name: '日常训练', enabled: true, epochs: 30, batchSize: 32,
+      scope: 'single', games: [], fireAt: '03:00', fireDays: [1], lastRunDate: null,
+      ...overrides,
+    };
+  }
+
+  it('没有限定彩种时训全部彩种（回归：早先算成空列表直接抛错，周计划从未跑起来）', async () => {
+    const spawn = vi.spyOn(runner, 'spawnTrain').mockResolvedValue({
+      jobUuid: 'job-1', pid: 1, logPath: '/x',
+    });
+    const result = await runTrainPlan(getTestPool(), plan());
+    expect(result.jobUuids).toHaveLength(8);
+    expect(spawn).toHaveBeenCalledTimes(8);
+  });
+
+  it('限定了彩种时只训这些（勾选多个 = 都训）', async () => {
+    const spawn = vi.spyOn(runner, 'spawnTrain').mockResolvedValue({
+      jobUuid: 'job-1', pid: 1, logPath: '/x',
+    });
+    const result = await runTrainPlan(getTestPool(), plan({ games: ['ssq', 'dlt'] }));
+    expect(result.jobUuids).toHaveLength(2);
+    expect(spawn).toHaveBeenCalledTimes(2);
+  });
+
+  it('手动指定彩种时只训它', async () => {
+    const spawn = vi.spyOn(runner, 'spawnTrain').mockResolvedValue({
+      jobUuid: 'job-1', pid: 1, logPath: '/x',
+    });
+    const result = await runTrainPlan(getTestPool(), plan(), { gameCode: 'kl8' });
+    expect(result.jobUuids).toHaveLength(1);
+    expect(spawn).toHaveBeenCalledWith(expect.objectContaining({ gameCode: 'kl8' }));
   });
 });
 

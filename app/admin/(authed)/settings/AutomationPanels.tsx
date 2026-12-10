@@ -3,11 +3,11 @@
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import type {
-  BackupScheduleConfig, CollectConfig, RetentionConfig,
+  BackupScheduleConfig, CollectConfig, CpuConfig, RetentionConfig,
 } from '../../../../src/lib/settings';
 import {
   backupNowAction, cleanupNowAction, saveBackupScheduleAction,
-  saveCollectRangeAction, saveRetentionAction,
+  saveCollectRangeAction, saveCpuQuotaAction, saveRetentionAction,
 } from './actions';
 
 const ERROR_LABELS: Record<string, string> = {
@@ -16,6 +16,7 @@ const ERROR_LABELS: Record<string, string> = {
   invalid_range: '采集期数需为 1–100 的整数',
   invalid_retention: '保留天数需为 0–3650 的整数（0 表示不清理）',
   invalid_schedule: '备份时间或保留份数不合法',
+  invalid_cpu_ratio: 'CPU 占用上限需为 10–100 之间的百分比',
   backup_failed: '备份生成失败，请查看服务端日志',
   unknown: '操作失败，请稍后重试',
 };
@@ -36,16 +37,19 @@ export function AutomationPanels({
   collect,
   retention,
   backup,
+  cpu,
 }: {
   collect: CollectConfig;
   retention: RetentionConfig;
   backup: BackupScheduleConfig;
+  cpu: CpuConfig;
 }) {
   return (
     <div className="settings-sections">
       <CollectRangePanel defaults={collect} />
       <RetentionPanel defaults={retention} />
       <BackupSchedulePanel defaults={backup} />
+      <CpuQuotaPanel defaults={cpu} />
     </div>
   );
 }
@@ -318,6 +322,67 @@ function BackupSchedulePanel({ defaults }: { defaults: BackupScheduleConfig }) {
         </button>
         <button type="button" className="btn" onClick={onBackupNow} disabled={isBackingUp}>
           {isBackingUp ? '生成中…' : '立即生成备份'}
+        </button>
+      </div>
+      <Feedback error={error} notice={notice} />
+    </section>
+  );
+}
+
+/**
+ * CPU 配额：限制训练进程占用的 CPU 比例，给系统留余量。
+ */
+function CpuQuotaPanel({ defaults }: { defaults: CpuConfig }) {
+  const router = useRouter();
+  const [percent, setPercent] = useState(String(Math.round(defaults.maxRatio * 100)));
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [isPending, startTransition] = useTransition();
+
+  const onSave = () => {
+    const value = Number(percent);
+    if (!Number.isFinite(value) || value < 10 || value > 100) {
+      setError('CPU 占用上限需为 10–100 之间的百分比');
+      return;
+    }
+    setError(null);
+    setNotice(null);
+    startTransition(async () => {
+      const result = await saveCpuQuotaAction(value / 100);
+      if (!result.ok) {
+        setError(ERROR_LABELS[result.error] ?? ERROR_LABELS.unknown ?? '操作失败，请稍后重试');
+        return;
+      }
+      setNotice(`已保存：训练进程 CPU 占用上限 ${value}%（下次训练生效）。`);
+      router.refresh();
+    });
+  };
+
+  return (
+    <section className="settings-card" aria-labelledby="cpu-quota-heading">
+      <div className="settings-card-head">
+        <div>
+          <h3 id="cpu-quota-heading">CPU 配额</h3>
+          <p className="muted">
+            训练是唯一能吃满 CPU 的进程。这里限制它能占用的比例，给网页服务、
+            采集与备份留出余量：填 90 就是最多用 90%，每跑 9 分钟让出 1 分钟。
+            环境变量 <code>LOTTERY_CPU_MAX_RATIO</code> 优先级更高（便于临时覆盖）。
+          </p>
+        </div>
+      </div>
+      <div className="settings-inline-form">
+        <label className="admin-filter-field">
+          <span>训练进程 CPU 占用上限（%）</span>
+          <input
+            type="number"
+            min={10}
+            max={100}
+            value={percent}
+            onChange={(event) => setPercent(event.target.value)}
+          />
+        </label>
+        <button type="button" className="btn" onClick={onSave} disabled={isPending}>
+          {isPending ? '保存中…' : '保存 CPU 配额'}
         </button>
       </div>
       <Feedback error={error} notice={notice} />

@@ -347,6 +347,39 @@ export async function saveBackupScheduleAction(input: BackupScheduleConfig): Pro
 }
 
 /**
+ * CPU 配额：训练进程允许占用的最大比例（占空比）。
+ *
+ * 0.9 = 给系统留 10%。写进 settings，训练脚本启动时读取；
+ * 环境变量 LOTTERY_CPU_MAX_RATIO 优先级更高（临时覆盖用）。
+ */
+export async function saveCpuQuotaAction(maxRatio: number): Promise<BackupSaveResult> {
+  const guard = await requireAdminAction();
+  if (!guard.ok) return { ok: false, error: guard.error };
+  if (typeof maxRatio !== 'number' || !Number.isFinite(maxRatio)
+    || maxRatio < 0.1 || maxRatio > 1) {
+    return { ok: false, error: 'invalid_cpu_ratio' };
+  }
+
+  try {
+    await writeSetting(pool, 'cpu', { maxRatio });
+    await writeAudit(pool, {
+      actorId: guard.session.userId,
+      actorEmail: guard.session.email,
+      action: 'settings.save',
+      targetType: 'settings',
+      targetId: 'cpu',
+      detail: `训练进程 CPU 占用上限 ${Math.round(maxRatio * 100)}%`,
+      ip: guard.ip,
+    });
+    revalidatePath('/admin/settings');
+    return { ok: true };
+  } catch (e) {
+    console.error('[settings] saveCpuQuota failed:', e);
+    return { ok: false, error: 'unknown' };
+  }
+}
+
+/**
  * 立即按保留策略清理：登录记录、日志文件、已结束任务。
  * 保留天数取当前设置；返回各表删除数量，便于在界面上反馈。
  */

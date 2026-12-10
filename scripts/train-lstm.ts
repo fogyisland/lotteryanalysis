@@ -230,8 +230,9 @@ export async function trainOne(
   const jobId = options.jobId ?? null;
 
   // CPU 配额：训练是唯一能吃满 CPU 的进程，占空比压到上限之下（默认 90%），
-  // 给同机的 Web 服务和采集留出余量。上限可用 LOTTERY_CPU_MAX_RATIO 调整。
-  const cpuMaxRatio = maxCpuRatioFromEnv();
+  // 给同机的 Web 服务和采集留出余量。
+  // 优先级：环境变量 > 数据库设置（后台可改）> 默认值。
+  const cpuMaxRatio = await resolveMaxCpuRatio(pool);
   const cpuGuard = new CpuGuard({ maxRatio: cpuMaxRatio });
 
   // 调度优先级：nice +10 —— 有别的进程要跑时让它们先跑（POSIX only）。
@@ -408,6 +409,27 @@ export async function trainAll(options: TrainOneOptions = {}): Promise<{ failed:
     }
   }
   return { failed };
+}
+
+/**
+ * 解析 CPU 占用率上限。
+ *
+ * 优先级：环境变量 LOTTERY_CPU_MAX_RATIO > 数据库设置（后台「通知与调度」可改）
+ * > 默认 0.9（给系统留 10%）。环境变量排最前，方便临时覆盖与排障。
+ */
+async function resolveMaxCpuRatio(db: Db): Promise<number> {
+  const fromEnv = process.env.LOTTERY_CPU_MAX_RATIO;
+  if (fromEnv !== undefined && fromEnv.trim() !== '') {
+    return maxCpuRatioFromEnv(fromEnv);
+  }
+  try {
+    const { getCpuConfig } = await import('../src/lib/settings');
+    const config = await getCpuConfig(db);
+    return config.maxRatio;
+  } catch (error) {
+    console.error('[train-lstm] 读取 CPU 配额设置失败，用默认值：', error);
+    return maxCpuRatioFromEnv(undefined);
+  }
 }
 
 async function main(): Promise<void> {
