@@ -144,11 +144,36 @@ sudo -u lottery cp -r .next/static .next/standalone/.next/
 > 结果是无样式、未 hydrate 的页面。本项目没有 `public/` 目录，
 > 所以只需要复制 `static`。每次重新 build 后都要重复这一步。
 
+> **不要在 dev server 运行时 build。** 两者共用 `.next/`，dev 生成的
+> `.next/dev/types/*.d.ts` 会被 build 的类型检查读到，构建会报一堆
+> `TS1109: Expression expected` 然后失败。打包脚本
+> （`scripts/copy-to-up.py`）检测到 dev server 在跑会直接拒绝打包，
+> 就是为了避免这个坑。
+
+构建产物的体积：`.next/standalone/` 里 `node_modules` 占大头（约 280 MB，
+standalone 会把运行时依赖复制进去）。`data/`（采集存档、模型、备份）、
+`test/`（测试夹具）、`Up/`（交付包目录）**不**进产物 —— 这是
+`next.config.ts` 里 `outputFileTracingExcludes` 显式排除的：不排除的话，
+本地构建会把几十 MB 的 `data/raw` 复制进产物，服务器每次重新构建都再胀一圈。
+这三个目录都是运行时状态（模型靠「模型迁移 ZIP」导入，其余由程序自建），
+排除后不影响运行。
+
 ### 6. 安装 systemd 服务
 
 ```bash
 sudo scripts/install-systemd.sh
 ```
+
+单元里 `ProtectSystem=strict` 会把 `/opt/lottery` 变成只读，但**模型导入**
+（后台「模型迁移」）和**定时备份归档**都要往 `<cwd>/data/` 写文件，所以
+`ReadWritePaths` 必须同时放开 `/opt/lottery/data`：
+
+```ini
+ReadWritePaths=/var/lib/lottery /opt/lottery/data
+```
+
+少了这一条，导入模型会 EROFS 失败、备份归档也写不出来（服务本身照常启动，
+只有这两个功能报错，容易漏掉）。
 
 ### 7. 启动
 
@@ -518,7 +543,7 @@ match the inference-side filename.
 两个计划表，各自带自己的时间表：
 
 - `collect_plans` —— 抓取计划（触发时刻、模式、覆盖彩种）。默认播种一条
-  `daily`（沿用原 `settings.schedule.fireAt`，02:30）。**有启用的计划时按计划
+  `daily`（沿用原 `settings.schedule.fireAt`，**22:00**）。**有启用的计划时按计划
   触发**，全部停用才回退到旧的全局开关。
 - `train_plans` —— 训练预设（轮数、批大小、范围）+ **周计划**
   （`fire_at` + `fire_days`，0=周日）。默认播种三档：
@@ -630,6 +655,10 @@ npx tsx scripts/compare-models.ts qxc <版本A> <版本B>       # 两个历史�
 
 注意：Brier 与命中个数都只说明「这批样本上的表现」，**不代表中奖概率**——
 每期开奖独立随机，模型再准也不能提高中奖率。
+
+排行榜（`/admin/train`）可按**彩种**切换，也可用三个排序键切换：
+校准分 Brier（默认）、主号平均命中、样本数。没有概率分布的老记录
+（`brier` 为 NULL）在 Brier 排序里排最后。
 
 `model_predictions` 的 `probabilities` / `brier` 两列由 `applyMigrations()`
 幂等补齐，老库直接部署即可（老记录没有概率分布，排行榜里排在有校准分的版本

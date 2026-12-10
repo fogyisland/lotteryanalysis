@@ -151,6 +151,26 @@ describe('collect.ts CLI flags + jobs', () => {
     expect(content).toMatch(/pl3|数据库/);
   }, 30000);
 
+  it('生产环境忽略 LOTTERY_NOW（避免误设改变空响应判定）', async () => {
+    const dbPath = join(tmp, 't.db');
+    mkdirSync(join('data', 'raw', 'pl3'), { recursive: true });
+    writeFileSync(join('data', 'raw', 'pl3', '1.json'), JSON.stringify({ value: { list: [] } }));
+
+    // LOTTERY_NOW 只在开发/测试环境生效；生产构建（NODE_ENV=production）直接忽略。
+    // 断言那行提示即可 —— 退出码取决于真实时间，不适合写死。
+    const env: NodeJS.ProcessEnv = {
+      ...childEnv(NOW_AFTER_GRACE),
+      NODE_ENV: 'production',
+    };
+    proc = spawn('npx', ['tsx', COLLECT, '--game=pl3', '--replay', `--db=${dbPath}`], { stdio: 'pipe', shell: IS_WIN, env });
+    const childLog: string[] = [];
+    proc.stdout!.on('data', (d) => childLog.push(d.toString()));
+    proc.stderr!.on('data', (d) => childLog.push(`[stderr] ${d.toString()}`));
+    await waitForExit(proc!, 20000);
+
+    expect(childLog.join('')).toMatch(/生产环境忽略 LOTTERY_NOW/);
+  }, 30000);
+
   it('--job-id 指向的 jobs 行在退出时被更新为 failed (空响应)', async () => {
     const dbPath = join(tmp, 't.db');
     const pool = getTestPool();

@@ -19,7 +19,7 @@ vi.mock('../../src/lib/settings', async () => {
   const actual = await vi.importActual<typeof import('../../src/lib/settings')>('../../src/lib/settings');
   return {
     ...actual,
-    getScheduleTime: vi.fn(async () => ({ fireAt: '02:30' })),
+    getScheduleTime: vi.fn(async () => ({ fireAt: '22:00' })),
     getAlertsConfig: vi.fn(async () => ({ enabled: false, webhookUrl: null })),
     getPollIntervals: vi.fn(async () => ({ logPollMs: 250, heartbeatMs: 15000 })),
     getNotifyConfig: vi.fn(async () => ({ channels: [] })),
@@ -83,7 +83,7 @@ describe('/admin/settings SSR', () => {
     const { default: Page } = await import('../../app/admin/(authed)/settings/page');
     const out = html(await Page());
     expect(out).toMatch(/name="fireAt"/);
-    expect(out).toMatch(/value="02:30"/);
+    expect(out).toMatch(/value="22:00"/);
     expect(out).toMatch(/name="webhookUrl"/);
     expect(out).toMatch(/name="logPollMs"/);
     expect(out).toMatch(/value="250"/);

@@ -244,6 +244,34 @@ describe('模型版本评测', () => {
     expect(board.map((r) => r.version)).toEqual(['v-new', 'v-old']);
   });
 
+  it('排序键可切换：命中数 / 样本数', async () => {
+    const pool = getTestPool();
+    const { getModelLeaderboard } = await import('../../src/lib/predict/version-eval');
+
+    // v-a：命中多但只有 1 个样本；v-b：命中少但有 2 个样本
+    await pool.query(
+      `INSERT INTO model_predictions
+         (game_code, version, predicted_at, top_combos, hits, brier, scored_at)
+       VALUES('ssq', 'v-a', '2026-01-01 00:00:00', ?, 5, 0.30, NOW())`,
+      [JSON.stringify([[1, 2, 3, 4, 5, 6]])],
+    );
+    for (const day of ['2026-01-01', '2026-01-02']) {
+      await pool.query(
+        `INSERT INTO model_predictions
+           (game_code, version, predicted_at, top_combos, hits, brier, scored_at)
+         VALUES('ssq', 'v-b', ?, ?, 1, 0.05, NOW())`,
+        [day, JSON.stringify([[1, 2, 3, 4, 5, 6]])],
+      );
+    }
+
+    // 默认（Brier）→ v-b 校准更好，排前面
+    expect((await getModelLeaderboard(pool, 'ssq')).map((r) => r.version)).toEqual(['v-b', 'v-a']);
+    // 按命中数 → v-a 命中多，排前面
+    expect((await getModelLeaderboard(pool, 'ssq', 'hits')).map((r) => r.version)).toEqual(['v-a', 'v-b']);
+    // 按样本数 → v-b 样本多，排前面
+    expect((await getModelLeaderboard(pool, 'ssq', 'samples')).map((r) => r.version)).toEqual(['v-b', 'v-a']);
+  });
+
   it('记录预测：当前模型直接复用已算好的 logits', async () => {
     const pool = getTestPool();
     const { recordVersionPredictions } = await import('../../src/lib/predict/version-eval');

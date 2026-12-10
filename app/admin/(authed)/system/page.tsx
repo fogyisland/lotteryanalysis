@@ -45,7 +45,7 @@ export default async function SystemPage() {
   const fallbackInfo: DatabaseInfo = { version: '—', schemaName: '—' };
   let info: DatabaseInfo = fallbackInfo;
   let jobCounts: JobStatusCount[] = [];
-  let schedule: ScheduleConfig = { fireAt: '02:30' };
+  let schedule: ScheduleConfig = { fireAt: '22:00' };
   let poll: PollConfig = { logPollMs: 250, heartbeatMs: 15000 };
   let alerts: AlertsConfig = { enabled: false, webhookUrl: null };
   let notify: NotifyConfig = { channels: [] };

@@ -14,7 +14,10 @@ Restart=always
 RestartSec=5
 
 # 持久数据目录
-ReadWritePaths=/var/lib/lottery
+# /opt/lottery 在 ProtectSystem=strict 下是只读的，但模型导入（后台「模型迁移」）
+# 与定时备份都要往 <cwd>/data/ 写文件 —— 必须显式放开 data/ 这一棵，
+# 否则导入模型会 EROFS 失败、备份归档也写不出来。
+ReadWritePaths=/var/lib/lottery /opt/lottery/data
 
 # 安全加固
 NoNewPrivileges=true

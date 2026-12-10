@@ -171,4 +171,15 @@ describe('seedDatabase', () => {
     expect(second.settingsInserted).toBe(0);
     expect(second.plansInserted).toBe(0);
   }, 20_000);
+
+  it('默认采集计划排在开奖之后（22:00）', async () => {
+    const pool = getTestPool();
+    await seedDatabase(pool);
+    const [rows] = await pool.query(
+      `SELECT fire_at FROM collect_plans WHERE code = 'daily'`,
+    );
+    // 各彩种 21:15–21:30 开奖 —— 早先的 02:30 意味着「凌晨两点抓当天数据」，
+    // 那时所有彩种都还没开奖，任务必然落进 no_data。
+    expect((rows as Array<{ fire_at: string }>)[0]!.fire_at).toBe('22:00');
+  }, 20_000);
 });

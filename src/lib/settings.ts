@@ -42,7 +42,10 @@ export interface SmtpConfig {
 }
 
 export const DEFAULTS = {
-  schedule: { fireAt: '02:30' },
+  // 22:00 —— 各彩种的开奖时间都在 20:00–22:00 之间（双色球 21:15、大乐透 21:25、
+  // 快乐8 21:30）。早先的 02:30 意味着「凌晨两点去抓当天数据」——那时所有彩种
+  // 都还没开奖，任务必然落进 no_data，永远抓不到当天的新期号。
+  schedule: { fireAt: '22:00' },
   alerts: { enabled: false, webhookUrl: null },
   poll: { logPollMs: 250, heartbeatMs: 15_000 },
   last_triggered_date: null,

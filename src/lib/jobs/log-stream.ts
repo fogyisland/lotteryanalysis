@@ -6,7 +6,9 @@ import { getPollIntervals, type PollConfig } from '../settings';
 const RAW_ROOT = resolve(process.cwd(), 'data/raw') + sep;
 
 export function assertLogPathSafe(path: string): void {
-  const abs = resolve(process.cwd(), path);
+  // turbopackIgnore：data/raw 是运行时数据目录，不在构建产物里。
+  // 不加这个注释，Turbopack 会因为这里的动态路径把整个项目 trace 进产物。
+  const abs = resolve(/*turbopackIgnore: true*/ process.cwd(), path);
   if (!(abs + sep).startsWith(RAW_ROOT) && abs !== RAW_ROOT.slice(0, -1)) {
     throw new Error(`log path escapes data/raw/: ${path}`);
   }

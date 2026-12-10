@@ -1,16 +1,20 @@
 import * as fs from 'node:fs';
-import { GAMES } from '../../../lib/games';
+import { GAMES, type GameCode } from '../../../lib/games';
 import { modelPath, weightsPath } from '../../../../src/lib/predict/model-paths';
 import {
   countTrainJobsByStatus, listRecentTrainJobs, listRunningTrainJobs, reapDeadTrainJobs,
 } from '../../../../src/lib/train/db';
 import { listTrainPlans } from '../../../../src/lib/train/plans';
-import { getModelLeaderboard } from '../../../../src/lib/predict/version-eval';
+import { getModelLeaderboard, isLeaderboardSort } from '../../../../src/lib/predict/version-eval';
 import { pool } from '../../../../src/lib/db/client';
 import { TrainPanel, type TrainGameView, type TrainPlanView } from './TrainPanel';
 import { ModelImportPanel } from './ModelImportPanel';
 
 export const dynamic = 'force-dynamic';
+
+interface TrainPageProps {
+  searchParams: Promise<{ game?: string; sort?: string }>;
+}
 
 interface ArtifactInfo {
   exists: boolean;
@@ -34,9 +38,17 @@ function formatDateTime(value: string | null): string {
   return date.toLocaleString('zh-CN', { hour12: false });
 }
 
-export default async function TrainPage() {
+export default async function TrainPage({ searchParams }: TrainPageProps) {
   // 先修复僵尸任务，避免已崩溃的进程一直显示「训练中」并挡住再次训练。
   await reapDeadTrainJobs();
+
+  const params = await searchParams;
+  // 排行可以按彩种和排序键切换；非法参数回退到默认值，不报错。
+  // GAMES 里的 code 全部来自彩票目录，校验通过即可当作 LotteryGameCode 用。
+  const gameCode = (
+    GAMES.some((game) => game.code === params.game) ? params.game : 'ssq'
+  ) as GameCode;
+  const sort = isLeaderboardSort(params.sort) ? params.sort : 'brier';
 
   const [runningJobs, recentJobs, stats, trainPlans] = await Promise.all([
     listRunningTrainJobs(),
@@ -45,8 +57,9 @@ export default async function TrainPage() {
     listTrainPlans(pool),
   ]);
 
-  // 模型版本排行：哪个版本在真实开奖上命中更多。
-  const leaderboard = await getModelLeaderboard(pool, 'ssq');
+  // 模型版本排行：哪个版本在真实开奖上表现更好（可切彩种、可切排序键）。
+  const leaderboard = await getModelLeaderboard(pool, gameCode, sort);
+  const leaderboardGame = GAMES.find((game) => game.code === gameCode) ?? GAMES[0]!;
 
   const plans: TrainPlanView[] = trainPlans
     .filter((plan) => plan.enabled)
@@ -139,9 +152,32 @@ export default async function TrainPage() {
         </div>
       </div>
 
+      <div className="admin-filter-bar">
+        <form method="get" className="admin-filter-actions">
+          <label className="admin-filter-field">
+            <span>彩种</span>
+            <select name="game" defaultValue={gameCode}>
+              {GAMES.map((game) => (
+                <option key={game.code} value={game.code}>{game.name}</option>
+              ))}
+            </select>
+          </label>
+          <label className="admin-filter-field">
+            <span>排序</span>
+            <select name="sort" defaultValue={sort}>
+              <option value="brier">校准分 Brier（越小越准）</option>
+              <option value="hits">主号平均命中（越大越好）</option>
+              <option value="samples">样本数（越多越可信）</option>
+            </select>
+          </label>
+          <button type="submit" className="btn">应用</button>
+        </form>
+      </div>
+
       {leaderboard.length === 0 ? (
         <div className="empty">
-          还没有可比较的记录。生成一次号码分析、且对应期开奖后，这里会出现各版本的评测结果。
+          {leaderboardGame.name}还没有可比较的记录。生成一次号码分析、且对应期开奖后，
+          这里会出现各版本的评测结果。
         </div>
       ) : (
         <div className="table-wrap">

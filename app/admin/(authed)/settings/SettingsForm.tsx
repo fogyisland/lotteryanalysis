@@ -35,7 +35,7 @@ export function SettingsForm({ defaults }: SettingsFormProps) {
         <label>
           每日采集时间
           <input type="text" name="fireAt" defaultValue={defaults.fireAt} pattern="\d{2}:\d{2}" required />
-          <span className="field-hint">使用 24 小时制，例如 02:30。</span>
+          <span className="field-hint">使用 24 小时制，例如 22:00（各彩种 21:15–21:30 开奖，抓当天数据要等开奖之后）。</span>
         </label>
       </fieldset>
 

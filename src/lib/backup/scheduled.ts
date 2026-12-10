@@ -41,7 +41,7 @@ export async function createBackupArchive(
 /** 列出定时备份归档，按修改时间倒序。 */
 export function listBackupArchives(): BackupArchiveInfo[] {
   if (!existsSync(BACKUP_DIR)) return [];
-  return readdirSync(BACKUP_DIR, { withFileTypes: true })
+  return readdirSync(/*turbopackIgnore: true*/ BACKUP_DIR, { withFileTypes: true })
     .filter((entry) => entry.isFile() && ARCHIVE_RE.test(entry.name))
     .map((entry) => {
       const stat = statSync(join(BACKUP_DIR, entry.name));

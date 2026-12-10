@@ -36,7 +36,9 @@ export function loadEnvFiles(cwd: string = process.cwd()): void {
   for (const f of ['.env.local', '.env']) {
     const p = join(cwd, f);
     if (!existsSync(p)) continue;
-    const parsed = parseEnvContent(readFileSync(p, 'utf8'));
+    // turbopackIgnore：cwd 是动态参数，Turbopack 无法静态判断它指向哪里，
+    // 于是会把**整个项目**（含 data/raw 存档、测试夹具）trace 进构建产物。
+    const parsed = parseEnvContent(readFileSync(/*turbopackIgnore: true*/ p, 'utf8'));
     for (const [key, val] of Object.entries(parsed)) {
       if (!(key in process.env)) process.env[key] = val;
     }

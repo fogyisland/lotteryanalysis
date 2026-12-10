@@ -153,8 +153,9 @@ export const DEFAULT_COLLECT_PLAN_CODE = 'daily';
 /**
  * 播种默认采集计划。
  *
- * fire_at 沿用 settings 里的 schedule.fireAt（默认 02:30），这样老环境升级后
- * 抓取时机不变；最近期数沿用 collect.recentDraws。
+ * fire_at 沿用 settings 里的 schedule.fireAt（默认 22:00 —— 各彩种 21:15–21:30
+ * 开奖，抓「当天」要等开奖之后），这样老环境升级后抓取时机不变；
+ * 最近期数沿用 collect.recentDraws。
  * 已经存在的同名计划不动——用户改过的时间/范围不能被默认值冲掉。
  */
 export async function seedCollectPlans(db: Db): Promise<number> {
@@ -164,7 +165,7 @@ export async function seedCollectPlans(db: Db): Promise<number> {
   );
   if ((existing as unknown[]).length > 0) return 0;
 
-  let fireAt = '02:30';
+  let fireAt = '22:00';
   const [schedRows] = await db.query(
     `SELECT value FROM settings WHERE \`key\` = 'schedule'`,
     [],
@@ -211,7 +212,7 @@ export async function seedCollectPlans(db: Db): Promise<number> {
  * 训练时间几乎完全由 epochs 决定：纯 JS 后端下 100 轮要 2–3 小时，10 轮只要
  * 十几分钟。所以给三档预设：
  *   quick  快速验证（10 轮 / 大 batch）——先看能不能收敛，默认不自动跑
- *   daily  日常训练（30 轮）——每周一 03:00 自动跑（跟在周一 02:30 的采集之后）
+ *   daily  日常训练（30 轮）——每周一 03:00 自动跑（用前一天 22:00 采到的数据）
  *   full   完整重训（100 轮）——每周六 03:00 自动跑
  *
  * 已经存在的同名计划不动——用户改过的轮数不能被默认值冲掉。

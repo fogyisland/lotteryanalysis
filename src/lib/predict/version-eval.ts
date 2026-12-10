@@ -358,18 +358,40 @@ export async function selectVersionsToKeep(
   return { keep: kept, remove: versions.filter((v) => !keptSet.has(v)) };
 }
 
+/** 排行榜的排序键。 */
+export type LeaderboardSort = 'brier' | 'hits' | 'samples';
+
+const LEADERBOARD_SORTS: LeaderboardSort[] = ['brier', 'hits', 'samples'];
+
+/** 判断外部传入的排序键是否合法（页面 query 参数用）。 */
+export function isLeaderboardSort(raw: string | undefined): raw is LeaderboardSort {
+  return raw !== undefined && (LEADERBOARD_SORTS as string[]).includes(raw);
+}
+
 /**
  * 模型版本排行榜：按版本聚合历史评测结果。
  *
- * 主排序是 Brier 校准分（越小越准）；没有校准分的老记录排在后面，
- * 内部按平均命中个数排。
+ * 排序键：
+ *   · `brier`   —— 主排序。Brier 校准分越小越准；没有校准分的老记录排在后面，
+ *                   内部再按平均命中个数排。
+ *   · `hits`    —— 按主号平均命中个数排（大的在前）；命中相同时看校准分。
+ *   · `samples` —— 按样本数排（多的在前）；样本相同时看校准分。
  *
- * 两个指标都只说明这批样本上的表现，不是中奖概率。
+ * 三个指标都只说明这批样本上的表现，不是中奖概率。
  */
 export async function getModelLeaderboard(
   db: Db,
   gameCode: GameCode,
+  sort: LeaderboardSort = 'brier',
 ): Promise<ModelLeaderboardRow[]> {
+  // MySQL 不允许在 ORDER BY 里对聚合别名做表达式（"reference to group function"），
+  // 所以每种排序都直接写聚合表达式本身。
+  const orderBy: Record<LeaderboardSort, string> = {
+    brier: '(AVG(brier) IS NULL) ASC, AVG(brier) ASC, AVG(hits) DESC, COUNT(*) DESC',
+    hits: 'AVG(hits) DESC, (AVG(brier) IS NULL) ASC, AVG(brier) ASC, COUNT(*) DESC',
+    samples: 'COUNT(*) DESC, (AVG(brier) IS NULL) ASC, AVG(brier) ASC, AVG(hits) DESC',
+  };
+
   const [rows] = await db.query(
     `SELECT version, is_current, COUNT(*) AS samples, AVG(hits) AS avg_hits,
             AVG(brier) AS avg_brier,
@@ -377,7 +399,7 @@ export async function getModelLeaderboard(
        FROM model_predictions
       WHERE game_code = ? AND hits IS NOT NULL
       GROUP BY version, is_current
-      ORDER BY (AVG(brier) IS NULL) ASC, AVG(brier) ASC, AVG(hits) DESC, COUNT(*) DESC`,
+      ORDER BY ${orderBy[sort]}`,
     [gameCode],
   );
 

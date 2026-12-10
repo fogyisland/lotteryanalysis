@@ -24,11 +24,18 @@ function fmt(n: number): string {
  * 用的钩子：空响应的三态判定依赖开奖时间表，不固定时钟的话结论会随运行时刻
  * 变化——同一个用例在 21:25 之前跑是「尚未开奖」，之后跑就是「抓取失败」。
  *
+ * 生产构建（NODE_ENV=production）直接忽略这个变量：它在服务器上没有任何用处，
+ * 却可能被误设或误传，进而改变空响应的判定。开发和测试环境才认。
+ *
  * 只影响三态判定，不影响任务记录里的时间戳（那些要写真实时间）。
  */
 function judgementNow(): Date {
   const override = process.env.LOTTERY_NOW;
   if (!override) return new Date();
+  if (process.env.NODE_ENV === 'production') {
+    console.error('[collect] 生产环境忽略 LOTTERY_NOW（该变量只用于测试与排障）');
+    return new Date();
+  }
   const parsed = new Date(override);
   if (Number.isNaN(parsed.getTime())) {
     console.error(`[collect] LOTTERY_NOW 不是合法时间：${override}，改用真实时间`);

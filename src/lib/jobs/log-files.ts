@@ -25,12 +25,14 @@ function isSafeGame(code: string): boolean {
 export function listLogFiles(): LogFileInfo[] {
   if (!existsSync(RAW_ROOT)) return [];
 
+  // turbopackIgnore：data/raw 是**运行时**数据目录（采集产物），不该被打进构建产物。
+  // 不加这个注释，Turbopack 会把整个 data/raw（本地可能几百 MB）trace 进 standalone。
   const files: LogFileInfo[] = [];
-  for (const entry of readdirSync(RAW_ROOT, { withFileTypes: true })) {
+  for (const entry of readdirSync(/*turbopackIgnore: true*/ RAW_ROOT, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
     const logDir = join(RAW_ROOT, entry.name, '.log');
     if (!existsSync(logDir)) continue;
-    for (const file of readdirSync(logDir, { withFileTypes: true })) {
+    for (const file of readdirSync(/*turbopackIgnore: true*/ logDir, { withFileTypes: true })) {
       if (!file.isFile() || !isSafeName(file.name)) continue;
       try {
         const stat = statSync(join(logDir, file.name));
@@ -72,11 +74,11 @@ export function deleteOldLogFiles(olderThanDays: number): { deleted: number; fre
   let deleted = 0;
   let freedBytes = 0;
 
-  for (const entry of readdirSync(RAW_ROOT, { withFileTypes: true })) {
+  for (const entry of readdirSync(/*turbopackIgnore: true*/ RAW_ROOT, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
     const logDir = join(RAW_ROOT, entry.name, '.log');
     if (!existsSync(logDir)) continue;
-    for (const file of readdirSync(logDir, { withFileTypes: true })) {
+    for (const file of readdirSync(/*turbopackIgnore: true*/ logDir, { withFileTypes: true })) {
       if (!file.isFile() || !isSafeName(file.name)) continue;
       const path = join(logDir, file.name);
       try {

@@ -48,7 +48,9 @@ export function listModelVersions(gameCode: string): string[] {
   const dir = path.join(MODELS_HISTORY_DIR, gameCode);
   try {
     return fs
-      .readdirSync(dir)
+      // turbopackIgnore：模型产物由「模型迁移 ZIP」在服务器上单独导入，
+      // 不该被打进构建产物（每个权重文件上百 KB，历史版本会攒到几 MB）。
+      .readdirSync(/*turbopackIgnore: true*/ dir)
       .filter((name) => name.endsWith('-model.json'))
       .map((name) => name.slice(0, -'-model.json'.length))
       .sort()

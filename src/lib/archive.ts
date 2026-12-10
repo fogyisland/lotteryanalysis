@@ -40,7 +40,8 @@ export function loadRaw(
 ): unknown | null {
   const path = pagePath(gameCode, page, opts);
   if (!existsSync(path)) return null;
-  return JSON.parse(readFileSync(path, 'utf8'));
+  // turbopackIgnore：data/raw 是运行时数据目录，不该被打进构建产物。
+  return JSON.parse(readFileSync(/*turbopackIgnore: true*/ path, 'utf8'));
 }
 
 export function rawRef(

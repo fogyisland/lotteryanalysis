@@ -12,9 +12,9 @@ beforeEach(async () => {
 });
 
 describe('settings 表与默认值', () => {
-  it('空表 → getScheduleTime 返回默认 02:30', async () => {
+  it('空表 → getScheduleTime 返回默认 22:00', async () => {
     const pool = getTestPool();
-    expect(await getScheduleTime(pool)).toEqual({ fireAt: '02:30' });
+    expect(await getScheduleTime(pool)).toEqual({ fireAt: '22:00' });
   });
 
   it('空表 → getAlertsConfig 返回 enabled:false, webhookUrl:null', async () => {
