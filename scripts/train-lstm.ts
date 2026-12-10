@@ -20,12 +20,14 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { createWriteStream, type WriteStream } from 'node:fs';
+import { setPriority } from 'node:os';
 import { loadEnvFiles } from '../src/lib/mcp/load-env';
 import { GAME_META } from '../src/lib/predict/game-meta';
 import { MODELS_DIR, MODELS_HISTORY_DIR, modelPath, weightsPath } from '../src/lib/predict/model-paths';
 import { makeVersion, deleteModelVersion, MAX_MODEL_VERSIONS } from '../src/lib/predict/model-versions';
 import { loadTf, saveModelToDir } from '../src/lib/predict/tf';
 import { deriveSeed, withSeededRandom } from '../src/lib/train/reproducible';
+import { CpuGuard, maxCpuRatioFromEnv } from '../src/lib/train/cpu-guard';
 import type { Db } from '../src/lib/db/client';
 import {
   DEFAULT_BATCH_SIZE, DEFAULT_EPOCHS, TrainArgsError, parseTrainArgs, type TrainArgs,
@@ -227,6 +229,20 @@ export async function trainOne(
   const metrics: { finalLoss: number | null } = { finalLoss: null };
   const jobId = options.jobId ?? null;
 
+  // CPU 配额：训练是唯一能吃满 CPU 的进程，占空比压到上限之下（默认 90%），
+  // 给同机的 Web 服务和采集留出余量。上限可用 LOTTERY_CPU_MAX_RATIO 调整。
+  const cpuMaxRatio = maxCpuRatioFromEnv();
+  const cpuGuard = new CpuGuard({ maxRatio: cpuMaxRatio });
+
+  // 调度优先级：nice +10 —— 有别的进程要跑时让它们先跑（POSIX only）。
+  if (process.platform !== 'win32') {
+    try {
+      setPriority(0, 10);
+    } catch (error) {
+      console.error('[train-lstm] 调整进程优先级失败（继续训练）：', error);
+    }
+  }
+
   const model = await withSeededRandom(seed, () => {
     // 模型：LSTM(64) → Dense(maxNum+1, sigmoid)。
     const m = tf.sequential();
@@ -253,10 +269,17 @@ export async function trainOne(
             const loss = logs?.loss;
             if (typeof loss === 'number' && Number.isFinite(loss)) metrics.finalLoss = loss;
             const step = epoch + 1;
+
+            // 占空比检查：超上限就同步补睡（不占 CPU），把整体占用压回上限内。
+            const sleptMs = cpuGuard.pace();
+
             if (step === 1 || step % 10 === 0 || step === epochs) {
               console.log(
                 `[train-lstm] ${gameCode}: epoch ${step}/${epochs}`
-                + (typeof loss === 'number' && Number.isFinite(loss) ? ` loss=${loss.toFixed(4)}` : ''),
+                + (typeof loss === 'number' && Number.isFinite(loss) ? ` loss=${loss.toFixed(4)}` : '')
+                + (sleptMs > 0
+                  ? `  [CPU 让出 ${sleptMs}ms，占用率上限 ${Math.round(cpuMaxRatio * 100)}%]`
+                  : ''),
               );
             }
           },

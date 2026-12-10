@@ -569,6 +569,31 @@ or re-run `npm run train:lstm -- <gameCode>`. The script builds deterministic
 artifacts from MySQL data and rewrites `weightsManifest` so the saved weights
 match the inference-side filename.
 
+### CPU 配额（避免系统过载）
+
+训练是**唯一**能吃满 CPU 的进程：纯 JS 后端下 LSTM 单线程就能占满一整个核，
+30 轮约 45 分钟、100 轮约 2–3 小时。它和 Web 服务跑在同一台机器上，训练一跑起来
+页面响应、采集、备份都要排队。三层防护：
+
+| 层 | 机制 | 位置 |
+| --- | --- | --- |
+| 占空比 | 每轮训练后检查「累计 CPU / 累计墙钟」，超 90% 就**同步补睡**（真睡，不占 CPU），把整体占用压回上限 | `src/lib/train/cpu-guard.ts` |
+| 调度优先级 | 训练进程 `nice +10`，有别的进程要跑时让它们先跑（POSIX） | `scripts/train-lstm.ts` |
+| 硬上限 | systemd `CPUQuota` —— 安装脚本按 `nproc` 自动写成「核数 × 90%」 | `deploy/lottery.service` |
+
+上限可用环境变量调整：
+
+```bash
+LOTTERY_CPU_MAX_RATIO=0.5   # 只用 50%，留一半给系统（0..1，默认 0.9；设 1 = 不限）
+```
+
+实测（真忙等压测）：连续满负荷 2s → 守卫补睡 65–134ms → 累计占用率稳定在
+**0.898–0.900**。
+
+> systemd 的 `CPUQuota` 以「一个核的 100%」为单位。多核机器上如果只写 `90%`，
+> Web 服务和训练会一起被限在一个核的九成 —— 所以 `scripts/install-systemd.sh`
+> 会用 `nproc` 改写成 `核数 × 90%`。手动安装 unit 文件时按核数自行调整。
+
 ### 采集计划与训练计划
 
 两个计划表，各自带自己的时间表：

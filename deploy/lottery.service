@@ -13,6 +13,12 @@ ExecStart=/usr/bin/node /opt/lottery/.next/standalone/server.js
 Restart=always
 RestartSec=5
 
+# CPU 硬上限：给系统留 10% 余量，避免训练把机器打满。
+# systemd 的 CPUQuota 以「一个核的 100%」为单位：多核机器上这个值太小会
+# 连 Web 服务一起限住 —— scripts/install-systemd.sh 会按 nproc 自动改写成
+# 核数 × 90%。手动安装本文件时按机器核数自行调整。
+CPUQuota=90%
+
 # 持久数据目录
 # /opt/lottery 在 ProtectSystem=strict 下是只读的，但模型导入（后台「模型迁移」）
 # 与定时备份都要往 <cwd>/data/ 写文件 —— 必须显式放开 data/ 这一棵，
