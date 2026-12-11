@@ -46,9 +46,17 @@ score(j) = 平均_k T_k[最近一期第 k 位][j]
   `softmax(logits / T)`。
 - 模型文件：`data/models/<gameCode>-model.json` + `data/models/<gameCode>-weights.bin`
   （`model.json` 的 `weightsManifest` 指向同名权重文件，两者必须成对）。
+- **模型自带训练元数据**：`model.json` 里有 `trainingMeta` 字段（彩种、版本号、
+  训练时间、轮数、批大小、最终 loss、训练用到的数据快照）。它跟着模型文件走 ——
+  「当前生效的模型是哪次训练出来的、收敛到什么程度、数据到哪一期」永远说得清，
+  模型迁移（导入 ZIP）也会把它一起带走。训练脚本写入、推理端读取
+  （`tf.ts` 的 `withTrainingMeta` / `parseTrainingMeta`）；老模型没有这个字段，
+  读不到就当「不知道出处」，不影响加载。
 - 训练入口：管理员 `/admin/train` 点击「开始训练」，或命令行
   `npm run train:lstm -- <gameCode>`。训练在独立进程执行，同一彩种单飞；
   完成后下一次预测自动加载新模型，无需重启。
+- **训练只在服务器上跑**：没有 tfjs-node 原生后端时脚本默认拒绝（退出码 2），
+  避免在开发机上误跑几小时的纯 JS 训练。
 - 运行时优先 `@tensorflow/tfjs-node` 原生后端；平台没有可用 binding 时
   （如 Windows + Node 25）自动退回纯 JS `@tensorflow/tfjs`，功能一致但更慢。
 - 模型迁移：`npm run model:bundle -- <gameCode>` 把本地产物打包成 ZIP，

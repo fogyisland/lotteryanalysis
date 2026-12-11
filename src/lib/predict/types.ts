@@ -21,6 +21,37 @@ export interface ScoringInput {
 export interface ScoringProvider {
   readonly name: ProviderName;
   score(input: ScoringInput): Promise<number[]>;
+  /**
+   * 模型自带的训练元数据（写在 model.json 里）。
+   *
+   * 只有模型型 provider（深度学习）有；没有模型文件或不是模型型 provider
+   * 时返回 null。前端用它说明「这次预测用的是哪个模型、那模型训得怎么样」。
+   */
+  trainingMeta?(): ModelTrainingMeta | null;
+}
+
+/**
+ * 模型自带的训练元数据。
+ *
+ * 它写在 model.json 里、跟着模型文件走 —— 这样「当前生效的模型是哪次训练
+ * 出来的、收敛到什么程度、用的数据到哪一期」永远跟着模型本身，不会因为
+ * 训练任务记录被清理而丢失；模型迁移（导入 ZIP）也会把它一起带走。
+ */
+export interface ModelTrainingMeta {
+  /** 彩种 code。 */
+  gameCode: string;
+  /** 版本号（与 data/models/history/<彩种>/<版本>-* 的文件名一致）。 */
+  version: string;
+  /** 训练完成时间（ISO 字符串）。 */
+  trainedAt: string;
+  /** 训练轮数。 */
+  epochs: number;
+  /** 批大小。 */
+  batchSize: number;
+  /** 训练结束时的损失（二元交叉熵）；没记到时为 null。 */
+  finalLoss: number | null;
+  /** 训练用到的数据快照（最后一期期号@日期）；用来判断模型是否过时。 */
+  dataSnapshot: string | null;
 }
 
 export type WeightMode = 'manual' | 'adaptive';
@@ -188,6 +219,13 @@ export interface PredictResult {
   computedAt: string;
   /** 本次预测针对的期号与预计开奖日；算不出时为 null（如该彩种还没采过数据）。 */
   target: PredictTarget | null;
+  /**
+   * 本次预测实际用到的深度学习模型及其训练出处。
+   *
+   * null = 模型没加载成功（深度学习分支按均匀分布参与融合）。
+   * 前端据此说明「结果来自哪次训练、那模型收敛到什么程度、数据到哪一期」。
+   */
+  dlModel: ModelTrainingMeta | null;
 }
 
 export type PredictError =

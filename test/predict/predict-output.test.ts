@@ -22,6 +22,7 @@ function baseResult(overrides: Partial<PredictResult> = {}): PredictResult {
     providerVersions: { bayes: 'v1', markov: 'v1', dl: 'v1' },
     computedAt: '2026-12-11T00:00:00.000Z',
     target: null,
+    dlModel: null,
     ...overrides,
   };
 }

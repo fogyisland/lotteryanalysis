@@ -33,6 +33,12 @@ export interface TrainJob {
   exitCode: number | null;
   error: string | null;
   options: TrainJobOptions;
+  /** 训练结束时的损失（二元交叉熵）；没记到时为 null。 */
+  finalLoss: number | null;
+  /** 产出的模型版本号（data/models/history/<彩种>/<版本>-*）。 */
+  artifactVersion: string | null;
+  /** 训练用到的数据快照（最后一期期号@日期）—— 判断模型是否过时。 */
+  dataSnapshot: string | null;
 }
 
 export interface TrainJobInsert {
@@ -68,6 +74,9 @@ interface TrainJobRow {
   exit_code: number | null;
   error: string | null;
   options: string;
+  final_loss: number | string | null;
+  artifact_version: string | null;
+  data_snapshot: string | null;
 }
 
 const COLUMN_MAP: Record<keyof TrainStatusUpdate, string> = {
@@ -85,6 +94,10 @@ function rowToTrainJob(row: TrainJobRow): TrainJob {
   } catch {
     options = {};
   }
+  // MySQL 的 DOUBLE 可能以字符串返回（取决于驱动与列定义），统一转 number。
+  const loss = row.final_loss === null || row.final_loss === undefined
+    ? null
+    : Number(row.final_loss);
   return {
     id: row.id,
     jobUuid: row.job_uuid,
@@ -99,6 +112,9 @@ function rowToTrainJob(row: TrainJobRow): TrainJob {
     exitCode: row.exit_code,
     error: row.error,
     options,
+    finalLoss: loss !== null && Number.isFinite(loss) ? loss : null,
+    artifactVersion: row.artifact_version,
+    dataSnapshot: row.data_snapshot,
   };
 }
 
@@ -225,6 +241,27 @@ export async function listRecentTrainJobs(limit = 20): Promise<TrainJob[]> {
   const [rows] = await pool.query(
     `SELECT * FROM model_train_jobs ORDER BY started_at DESC, id DESC LIMIT ?`,
     [limit],
+  );
+  return (rows as TrainJobRow[]).map(rowToTrainJob);
+}
+
+/**
+ * 某个彩种最近的训练任务（按开始时间倒序）。
+ *
+ * 前端「模型与训练记录」用它展示该彩种的训练历史 —— 用户能直接看到
+ * 「训了几次、最后一次 loss 多少、用的数据到哪一期」。
+ */
+export async function listTrainJobsForGame(
+  gameCode: string,
+  limit = 10,
+  db: Db = pool,
+): Promise<TrainJob[]> {
+  const [rows] = await db.query(
+    `SELECT * FROM model_train_jobs
+      WHERE game_code = ?
+      ORDER BY started_at DESC, id DESC
+      LIMIT ?`,
+    [gameCode, limit],
   );
   return (rows as TrainJobRow[]).map(rowToTrainJob);
 }

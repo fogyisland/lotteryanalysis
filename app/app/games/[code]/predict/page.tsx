@@ -4,11 +4,18 @@ import { getGameMeta } from '@/app/lib/games';
 import Disclaimer from '@/app/game/[code]/predict/Disclaimer';
 import PredictClient from '@/app/game/[code]/predict/PredictClient';
 import AlgorithmNotes from '@/app/game/[code]/predict/AlgorithmNotes';
+import ModelTrainingCard from '@/app/components/ModelTrainingCard';
+import { getModelStatus } from '@/src/lib/predict/model-status';
+import { listTrainJobsForGame } from '@/src/lib/train/db';
 
 export default async function PredictPage({ params }: { params: Promise<{ code: string }> }) {
   const { code } = await params;
   const meta = getGameMeta(code);
   if (!meta) notFound();
+
+  // 当前生效的模型（本地文件）+ 该彩种的训练记录（数据库）
+  const status = getModelStatus(code);
+  const jobs = await listTrainJobsForGame(code, 10);
 
   return (
     <>
@@ -33,6 +40,12 @@ export default async function PredictPage({ params }: { params: Promise<{ code: 
       </header>
       <PredictClient gameCode={code} />
       <AlgorithmNotes gameCode={code} />
+      <ModelTrainingCard
+        gameCode={code}
+        gameName={meta.name}
+        current={status.meta}
+        jobs={jobs}
+      />
     </>
   );
 }

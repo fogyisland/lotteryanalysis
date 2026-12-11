@@ -97,6 +97,16 @@ export default function PredictOutput({
             {special.label}权重：贝叶斯 {special.weightsUsed.bayes.toFixed(2)} · 马尔可夫 {special.weightsUsed.markov.toFixed(2)}
           </span>
         )}
+        {result.dlModel ? (
+          <span title="本次预测使用的深度学习模型，及其训练出处">
+            深度学习模型：{result.dlModel.version}
+            （{result.dlModel.epochs} 轮
+            {result.dlModel.finalLoss !== null ? ` · loss ${result.dlModel.finalLoss.toFixed(4)}` : ''}
+            {result.dlModel.dataSnapshot ? ` · 数据到 ${result.dlModel.dataSnapshot.split('@')[0]} 期` : ''}）
+          </span>
+        ) : (
+          <span>深度学习模型：未加载（该分支按均匀分布参与融合）</span>
+        )}
       </div>
 
       <div className="section-heading">

@@ -14,6 +14,7 @@ import * as path from 'node:path';
 import { createRequire } from 'node:module';
 import type { LayersModel } from '@tensorflow/tfjs';
 import { toFileUrl } from './model-paths';
+import type { ModelTrainingMeta } from './types';
 
 export type TfModule = typeof import('@tensorflow/tfjs');
 
@@ -192,6 +193,75 @@ function readModelJson(filePath: string): ParsedModelJson {
     throw new Error(`模型文件格式不合法：${filePath}`);
   }
   return raw as ParsedModelJson;
+}
+
+/**
+ * 把训练元数据写进 model.json 原文。
+ *
+ * 纯函数（不碰文件系统），方便单测。返回新的 JSON 字符串。
+ * 解析失败时原样返回 —— 宁可少一段元数据，也不能把模型文件写坏。
+ */
+export function withTrainingMeta(modelJsonRaw: string, meta: ModelTrainingMeta): string {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(modelJsonRaw);
+  } catch {
+    return modelJsonRaw;
+  }
+  if (typeof parsed !== 'object' || parsed === null) return modelJsonRaw;
+  return JSON.stringify({ ...(parsed as Record<string, unknown>), trainingMeta: meta });
+}
+
+/**
+ * 从 model.json 原文里读训练元数据；没有或格式不对时返回 null。
+ *
+ * 老模型（训练时还没写元数据）没有这个字段 —— 读不到就当「不知道出处」，
+ * 不能因此让模型加载失败。
+ */
+export function parseTrainingMeta(modelJsonRaw: string): ModelTrainingMeta | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(modelJsonRaw);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== 'object' || parsed === null) return null;
+  const meta = (parsed as { trainingMeta?: unknown }).trainingMeta;
+  if (typeof meta !== 'object' || meta === null) return null;
+
+  const record = meta as Record<string, unknown>;
+  const str = (key: string): string | null =>
+    typeof record[key] === 'string' ? (record[key] as string) : null;
+  const num = (key: string): number | null =>
+    typeof record[key] === 'number' && Number.isFinite(record[key]) ? (record[key] as number) : null;
+
+  const gameCode = str('gameCode');
+  const version = str('version');
+  const trainedAt = str('trainedAt');
+  const epochs = num('epochs');
+  const batchSize = num('batchSize');
+  // 必填字段缺一不可：宁可返回 null，也不要拼出一个半残的「出处」。
+  if (!gameCode || !version || !trainedAt || epochs === null || batchSize === null) return null;
+
+  return {
+    gameCode,
+    version,
+    trainedAt,
+    epochs,
+    batchSize,
+    finalLoss: num('finalLoss'),
+    dataSnapshot: str('dataSnapshot'),
+  };
+}
+
+/** 从模型文件里读训练元数据；文件不存在或读不到时返回 null。 */
+export function readTrainingMeta(modelFilePath: string): ModelTrainingMeta | null {
+  try {
+    if (!fs.existsSync(modelFilePath)) return null;
+    return parseTrainingMeta(fs.readFileSync(modelFilePath, 'utf8'));
+  } catch {
+    return null;
+  }
 }
 
 /**

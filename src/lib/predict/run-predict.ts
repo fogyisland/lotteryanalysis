@@ -263,6 +263,8 @@ export async function runPredict(
       },
       computedAt: new Date().toISOString(),
       target,
+      // 模型没加载成功时为 null —— 前端据此说明 DL 分支是均匀分布替补。
+      dlModel: providers.dl.trainingMeta?.() ?? null,
     };
   } catch (e) {
     console.error('runPredict error:', e);

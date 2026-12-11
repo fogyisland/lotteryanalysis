@@ -1,9 +1,9 @@
 import * as fs from 'node:fs';
 import * as crypto from 'node:crypto';
 import type { Tensor } from '@tensorflow/tfjs';
-import { loadLayersModelFromFile, loadTf } from '../tf';
+import { loadLayersModelFromFile, loadTf, readTrainingMeta } from '../tf';
 import { weightsPathForModel } from '../model-paths';
-import type { ScoringInput, ScoringProvider } from '../types';
+import type { ModelTrainingMeta, ScoringInput, ScoringProvider } from '../types';
 
 export interface DlProviderOptions {
   modelPath: string; // path to model.json (e.g., data/models/ssq-model.json)
@@ -18,6 +18,7 @@ export class DlProvider implements ScoringProvider {
   readonly name = 'dl' as const;
   private model: LoadedModel | null = null;
   private modelVersion: string = 'fallback';
+  private meta: ModelTrainingMeta | null = null;
 
   constructor(
     private readonly gameCode: string,
@@ -74,6 +75,16 @@ export class DlProvider implements ScoringProvider {
     return this.modelVersion;
   }
 
+  /**
+   * 当前加载的模型自带的训练元数据。
+   *
+   * 模型没加载成功（文件缺失 / 推理报错）时返回 null —— 前端据此说明
+   * 「深度学习分支按均匀分布参与」，而不是显示一个来路不明的版本号。
+   */
+  trainingMeta(): ModelTrainingMeta | null {
+    return this.model ? this.meta : null;
+  }
+
   private uniformFallback(N: number): number[] {
     return new Array(N).fill(1 / N);
   }
@@ -100,6 +111,7 @@ export class DlProvider implements ScoringProvider {
       dispose: () => model.dispose(),
     };
     this.model = wrapped;
+    this.meta = readTrainingMeta(this.opts.modelPath);
 
     // Compute version hash from model.json + weights.bin
     this.modelVersion = this.computeVersionHash();

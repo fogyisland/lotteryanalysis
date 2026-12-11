@@ -26,11 +26,12 @@ import { GAME_META } from '../src/lib/predict/game-meta';
 import { getTrustedHistoryFrom } from '../src/lib/lottery/catalog';
 import { MODELS_DIR, MODELS_HISTORY_DIR, modelPath, weightsPath } from '../src/lib/predict/model-paths';
 import { makeVersion, deleteModelVersion, MAX_MODEL_VERSIONS } from '../src/lib/predict/model-versions';
-import { loadTf, saveModelToDir } from '../src/lib/predict/tf';
+import { loadTf, saveModelToDir, withTrainingMeta } from '../src/lib/predict/tf';
 import { deriveSeed, withSeededRandom } from '../src/lib/train/reproducible';
 import { CpuGuard, maxCpuRatioFromEnv } from '../src/lib/train/cpu-guard';
 import { checkTrainingBackend, SLOW_BACKEND_NOTICE } from '../src/lib/train/backend';
 import type { Db } from '../src/lib/db/client';
+import type { ModelTrainingMeta } from '../src/lib/predict/types';
 import {
   DEFAULT_BATCH_SIZE, DEFAULT_EPOCHS, TrainArgsError, parseTrainArgs, type TrainArgs,
 } from '../src/lib/train/args';
@@ -330,7 +331,13 @@ export async function trainOne(
         throw new Error(`tfjs 保存产物不完整：${tmpDir}`);
       }
 
-      // 把 weightsManifest 的相对路径改成推理端约定的 <gameCode>-weights.bin。
+      // 版本号带时间戳前缀（按名字即可排序）+ jobUuid。
+      // 提前算：它要写进 model.json 的 trainingMeta，模型才自带出处。
+      const version = makeVersion(jobId, new Date());
+
+      // 把 weightsManifest 的相对路径改成推理端约定的 <gameCode>-weights.bin，
+      // 同时把训练元数据写进 model.json —— 模型自带出处，前端才能说清
+      // 「这次预测用的是哪个模型、那模型训得怎么样、用的数据到哪一期」。
       const weightFileName = `${gameCode}-weights.bin`;
       const raw: unknown = JSON.parse(fs.readFileSync(tmpModelJsonPath, 'utf8'));
       const manifest = (raw as { weightsManifest?: Array<{ paths?: string[] }> }).weightsManifest;
@@ -341,7 +348,20 @@ export async function trainOne(
           }
         }
       }
-      fs.writeFileSync(tmpModelJsonPath, JSON.stringify(raw), 'utf8');
+      const meta: ModelTrainingMeta = {
+        gameCode,
+        version,
+        trainedAt: new Date().toISOString(),
+        epochs,
+        batchSize,
+        finalLoss: metrics.finalLoss,
+        dataSnapshot: snapshot,
+      };
+      fs.writeFileSync(
+        tmpModelJsonPath,
+        withTrainingMeta(JSON.stringify(raw), meta),
+        'utf8',
+      );
 
       // Windows 下目标文件可能被正在推理的进程短暂占用；先删后改名。
       fs.rmSync(modelPath(gameCode), { force: true });
@@ -350,8 +370,6 @@ export async function trainOne(
       fs.renameSync(tmpModelJsonPath, modelPath(gameCode));
 
       // 存历史版本：每次训练的产物都留一份，历史模型才能对比。
-      // 版本号带时间戳前缀（按名字即可排序）+ jobUuid。
-      const version = makeVersion(jobId, new Date());
       const historyDir = path.join(MODELS_HISTORY_DIR, gameCode);
       fs.mkdirSync(historyDir, { recursive: true });
       const historyRaw: unknown = JSON.parse(fs.readFileSync(modelPath(gameCode), 'utf8'));
