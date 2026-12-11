@@ -1,0 +1,212 @@
+/* 关于页（/about）—— 与帮助页同一套视觉语言。 */
+
+.hero {
+  padding: 72px 0 44px;
+  border-bottom: 1px solid var(--border);
+  background:
+    radial-gradient(1200px 380px at 50% -140px, color-mix(in srgb, var(--gold) 12%, transparent), transparent),
+    var(--bg);
+}
+.eyebrow {
+  display: inline-block;
+  margin-bottom: 14px;
+  color: var(--gold);
+  font-size: .78rem;
+  letter-spacing: .18em;
+  text-transform: uppercase;
+}
+.title {
+  margin: 0 0 16px;
+  max-width: 22ch;
+  font-family: var(--font-serif);
+  font-size: clamp(1.9rem, 4.2vw, 2.9rem);
+  line-height: 1.32;
+  color: var(--fg);
+}
+.lead {
+  margin: 0 0 14px;
+  max-width: 62ch;
+  color: var(--muted);
+  line-height: 1.8;
+}
+.disclaimer {
+  margin: 0;
+  max-width: 62ch;
+  padding: 12px 16px;
+  border-left: 2px solid var(--gold);
+  background: color-mix(in srgb, var(--gold) 8%, transparent);
+  border-radius: 0 6px 6px 0;
+  color: var(--muted);
+  font-size: .84rem;
+  line-height: 1.75;
+}
+.disclaimer strong { color: var(--fg); }
+
+.section { padding: 56px 0; }
+.heading {
+  text-align: center;
+  margin: 0 0 10px;
+  font-family: var(--font-serif);
+  font-size: clamp(1.35rem, 2.6vw, 1.8rem);
+  color: var(--fg);
+}
+.sectionLead {
+  text-align: center;
+  margin: 0 0 32px;
+  color: var(--muted);
+}
+
+/* 键值表 */
+.facts {
+  max-width: 780px;
+  margin: 0 auto;
+}
+.fact {
+  display: grid;
+  grid-template-columns: 120px 1fr;
+  gap: 18px;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--border);
+}
+.fact:last-child { border-bottom: none; }
+.factLabel {
+  color: var(--muted);
+  font-size: .84rem;
+  letter-spacing: .04em;
+}
+.factValue {
+  margin: 0;
+  color: var(--fg);
+  font-size: .95rem;
+  line-height: 1.7;
+}
+.factNote {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: .82rem;
+}
+
+/* 技术栈 */
+.stack {
+  list-style: none;
+  margin: 0 auto;
+  padding: 0;
+  max-width: 780px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 16px;
+}
+.stackItem {
+  padding: 18px 20px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.stackName {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--jade);
+  font-size: .95rem;
+}
+.stackRole {
+  display: block;
+  color: var(--muted);
+  font-size: .84rem;
+  line-height: 1.7;
+}
+
+/* 作者与致谢 */
+.people {
+  max-width: 900px;
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 24px;
+}
+.colTitle {
+  margin: 0 0 14px;
+  color: var(--fg);
+  font-size: .95rem;
+  letter-spacing: .04em;
+}
+.peopleList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.person {
+  padding: 14px 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.personName {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--fg);
+  font-size: .92rem;
+}
+.personRole {
+  display: block;
+  color: var(--muted);
+  font-size: .83rem;
+  line-height: 1.7;
+}
+
+/* 结尾 CTA */
+.cta {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 30px 32px;
+  text-align: center;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.ctaTitle {
+  margin: 0 0 10px;
+  font-family: var(--font-serif);
+  font-size: 1.3rem;
+  color: var(--fg);
+}
+.ctaBody {
+  margin: 0 0 20px;
+  color: var(--muted);
+  font-size: .88rem;
+  line-height: 1.75;
+}
+.ctaActions {
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.ctaPrimary,
+.ctaSecondary {
+  padding: 10px 20px;
+  border-radius: 8px;
+  font-size: .86rem;
+  text-decoration: none;
+  transition: border-color .15s, background .15s;
+}
+.ctaPrimary {
+  background: var(--jade);
+  color: #0b1011;
+  font-weight: 600;
+}
+.ctaPrimary:hover { background: var(--jade-dark); }
+.ctaSecondary {
+  border: 1px solid var(--border-strong);
+  color: var(--fg);
+}
+.ctaSecondary:hover { border-color: var(--jade); }
+
+@media (max-width: 640px) {
+  .hero { padding: 48px 0 30px; }
+  .section { padding: 40px 0; }
+  .fact { grid-template-columns: 1fr; gap: 6px; }
+}

@@ -5,16 +5,32 @@
 ## 阶段一：公开首页（`/`）
 
 - 路由组：`app/(marketing)/`
-- 导航：`MarketingNav`（首页 / 数据中心 / API 示例 / 主题 / 进入个人空间）
-- 页脚：`MarketingFooter`
+- 导航：`MarketingNav`（首页 / 数据中心 / API 示例 / 帮助 / 关于 / 主题 / 进入个人空间）
+- 页脚：`MarketingFooter`（产品 / 支持 / 资源三栏）
 - 访客可访问，介绍项目、能力、MCP 接入与开源信息。
 - 数据访问入口统一指向个人区；未登录点击会先到登录页。
+
+### 公开子页：`/help`（使用帮助）与 `/about`（关于）
+
+- 路由：`app/(marketing)/help/page.tsx`、`app/(marketing)/about/page.tsx`
+  （同属营销布局，共享导航与页脚；`dynamic = 'force-dynamic'`）
+- 文案与数据分别在 `src/lib/marketing/help.ts`、`src/lib/marketing/about.ts`
+  （与 `Features.tsx` 等营销组件同样把内容写在 TS 里 —— 现有 markdown 解析器
+  `src/lib/marketing/content.ts` 只支持一层数组，装不下「章节 → 条目」两层结构）。
+- **帮助页**：快速开始三步 → 功能地图（六大模块 + 入口）→ 使用指引
+  （看数据 / 跑预测 / 接入 MCP / 账号权限）→ 复用 `content/faq.md` 的常见问题 → CTA。
+  预测相关章节必须带「仅供数据分析与娱乐」免责说明（有测试守着）。
+- **关于页**：项目简介 → 技术栈 → 数据来源与更新机制 → 作者与致谢 → 开源 CTA。
+  顶部固定挂免责声明（「不涉及任何投注、支付或中奖承诺」）。
+- 两个页面都挂在三处菜单：营销导航、营销页脚「支持」栏、个人空间导航
+  （`PersonalNav` 末两项）。
 
 ## 阶段二：个人空间（`/app`，需登录）
 
 - 路由：`app/app/`
 - 布局：`app/app/layout.tsx`（服务端 `getSession()` 二次校验）
-- 导航：`PersonalNav`（概览 / 数据中心 / 后台入口 <admin> / 用户邮箱 / 退出）
+- 导航：`PersonalNav`（概览 / 数据中心 / 预测历史 / MCP 令牌 / 帮助 / 关于 /
+  后台入口 <admin> / 用户邮箱 / 退出）
 - 页面：
   - `/app` 个人概览（欢迎页、数据指标、快捷入口）
   - `/app/games` 数据中心（彩种搜索与卡片）
@@ -22,6 +38,8 @@
   - `/app/games/[code]/numbers` 号码冷热与多维分析
   - `/app/games/[code]/trend` 年度销量与奖池趋势
   - `/app/games/[code]/predict` 模型预测实验
+  - `/app/predictions` 预测历史（按人隔离）
+  - `/app/mcp` MCP 令牌（生成 / 吊销自己的令牌）
 - 任何已登录用户（admin / member）均可进入。
 - 原 `/game/*` 旧链接通过 `app/game/layout.tsx` 重定向到 `/app/games`，组件与 server action 保留复用。
 

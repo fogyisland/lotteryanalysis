@@ -20,6 +20,8 @@ export default function MarketingNav() {
           <nav className={styles.links} aria-label="主导航">
             <Link href="/app" className={styles.link}>数据中心</Link>
             <Link href="/#api" className={`${styles.link} ${styles.desktopOnly}`}>API 示例</Link>
+            <Link href="/help" className={styles.link}>帮助</Link>
+            <Link href="/about" className={styles.link}>关于</Link>
           </nav>
           <div className={styles.auth}>
             <ThemeToggle />

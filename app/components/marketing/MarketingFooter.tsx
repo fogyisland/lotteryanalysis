@@ -18,6 +18,13 @@ export default function MarketingFooter() {
             </ul>
           </div>
           <div>
+            <h4 className={styles.heading}>支持</h4>
+            <ul className={styles.list}>
+              <li><Link href="/help">使用帮助</Link></li>
+              <li><Link href="/about">关于本项目</Link></li>
+            </ul>
+          </div>
+          <div>
             <h4 className={styles.heading}>资源</h4>
             <ul className={styles.list}>
               <li><a href={SITE.github} target="_blank" rel="noopener noreferrer">GitHub</a></li>
