@@ -1,5 +1,6 @@
 // src/lib/analysis/frequency.ts
 import type { Db } from '../db/client';
+import { getTrustedHistoryFrom } from '../lottery/catalog';
 
 export interface NumberFrequency {
   number: string;
@@ -29,9 +30,14 @@ async function numberFrequency(
   min: number,
   max: number,
 ): Promise<NumberFrequency[]> {
+  // 彩种目录里标了「可信历史起点」的（大乐透 2014-01-01），更早的开奖数据
+  // 已知有系统性号码偏差 —— 把它算进频次，会让「冷热」结论失真。
+  const trustedFrom = getTrustedHistoryFrom(code);
   const [rows] = await db.query(
-    `SELECT ${column} AS nums, draw_date FROM draws WHERE game_code = ? ORDER BY draw_date DESC`,
-    [code],
+    `SELECT ${column} AS nums, draw_date FROM draws
+      WHERE game_code = ?${trustedFrom ? ' AND draw_date >= ?' : ''}
+      ORDER BY draw_date DESC`,
+    trustedFrom ? [code, trustedFrom] : [code],
   );
   const rowArr = rows as Array<{ nums: string; draw_date: string }>;
 

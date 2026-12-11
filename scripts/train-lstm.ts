@@ -23,6 +23,7 @@ import { createWriteStream, type WriteStream } from 'node:fs';
 import { setPriority } from 'node:os';
 import { loadEnvFiles } from '../src/lib/mcp/load-env';
 import { GAME_META } from '../src/lib/predict/game-meta';
+import { getTrustedHistoryFrom } from '../src/lib/lottery/catalog';
 import { MODELS_DIR, MODELS_HISTORY_DIR, modelPath, weightsPath } from '../src/lib/predict/model-paths';
 import { makeVersion, deleteModelVersion, MAX_MODEL_VERSIONS } from '../src/lib/predict/model-versions';
 import { loadTf, saveModelToDir } from '../src/lib/predict/tf';
@@ -159,16 +160,20 @@ export async function trainOne(
   const { pool } = await import('../src/lib/db/client');
 
   // 取最近 5000 期，外层按时间正序：LSTM 的序列方向必须是「旧 → 新」。
+  //
+  // 目录里标了「可信历史起点」的彩种（大乐透 2014-01-01）要**剔除**更早的期次：
+  // 那段上游历史数据已知有系统性号码偏差，拿它训练等于让模型去拟合一段脏数据。
+  const trustedFrom = getTrustedHistoryFrom(gameCode);
   const [rows] = await pool.query(
     `SELECT numbers_main FROM (
        SELECT numbers_main, draw_date
        FROM draws
-       WHERE game_code = ?
+       WHERE game_code = ?${trustedFrom ? ' AND draw_date >= ?' : ''}
        ORDER BY draw_date DESC
        LIMIT 5000
      ) recent
      ORDER BY draw_date ASC`,
-    [gameCode],
+    trustedFrom ? [gameCode, trustedFrom] : [gameCode],
   );
   const draws = (rows as Array<{ numbers_main: string }>).map((row) => {
     try {

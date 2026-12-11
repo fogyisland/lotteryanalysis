@@ -8,6 +8,7 @@ import Numbers from '@/app/game/[code]/Numbers';
 import AnalysisTabs from '@/app/components/AnalysisTabs';
 import RandomnessCard from '@/app/components/RandomnessCard';
 import { getRandomnessReport } from '@/src/lib/lottery/randomness';
+import { getTrustedHistoryFrom } from '@/src/lib/lottery/catalog';
 import { pool } from '@/src/lib/db/client';
 
 export default async function NumbersPage({ params }: { params: Promise<{ code: string }> }) {
@@ -23,6 +24,7 @@ export default async function NumbersPage({ params }: { params: Promise<{ code: 
   const draws = await recentDraws(code, 50);
   // 随机性体检：只看本彩种的数据（各彩种号码范围与玩法都不同，不能混算）
   const randomness = await getRandomnessReport(pool, meta.code);
+  const trustedFrom = getTrustedHistoryFrom(meta.code);
 
   const numberCount = meta.mainMax - meta.mainMin + 1;
   const totalOccurrences = freq.reduce((s, r) => s + r.count, 0); // 每个号码被开出的次数之和
@@ -97,7 +99,11 @@ export default async function NumbersPage({ params }: { params: Promise<{ code: 
           <div className="chart-head">
             <div>
               <h3 className="chart-title">历史主号码出现次数</h3>
-              <p className="chart-sub">统计区间覆盖全部已收录开奖，柱高为该号码作为主号开出的总次数。</p>
+              <p className="chart-sub">
+                {trustedFrom
+                  ? `统计区间为 ${trustedFrom} 之后的开奖（更早的公开历史数据已知有系统性号码偏差），柱高为该号码作为主号开出的总次数。`
+                  : '统计区间覆盖全部已收录开奖，柱高为该号码作为主号开出的总次数。'}
+              </p>
             </div>
             <span className="chart-legend-item">共 {numberCount} 个号码</span>
           </div>

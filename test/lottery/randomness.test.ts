@@ -52,9 +52,9 @@ describe('均匀性检验', () => {
     expect(result.note).toContain('样本不足');
   });
 
-  it('判定用的是「实际幅度」而不是只看 p 值（大样本下小偏离也算一致）', () => {
+  it('判定只看 p 值：系统性偏移一定会被检出（哪怕每个号只偏 3 个标准差）', () => {
     // 33 个号各偏离约 3 个标准差（正负抵消，总数不变）：
-    // χ² 很大 → p 极小，但每个号的偏离都在正常抽样波动范围内 → 不该报警
+    // 每个号都偏一点点 = 系统性偏移，不是抽样噪声 → 必须报出来
     const counts = new Array<number>(33).fill(0);
     for (let i = 0; i < 33; i++) {
       counts[i] = 600 + (i % 2 === 0 ? 73 : -73);
@@ -62,8 +62,40 @@ describe('均匀性检验', () => {
     const result = chiSquareAgainstUniform(counts, 3300, 6);
     expect(result.pValue).toBeLessThan(0.001);
     expect(result.maxSigma).toBeLessThan(5);
+    expect(result.verdict).toBe('deviates');
+    expect(result.severity).toBe('mild');
+    expect(result.note).toContain('统计显著差异');
+  });
+
+  it('偏离幅度分级：≥5σ 显著、≥3σ 明显、更小为轻微（仅对已判定为偏离的结果分级）', () => {
+    // 造一个「整体显著偏离」的频次：把若干个号同时平移 ±k 个标准差
+    const build = (sigma: number, cells: number): number[] => {
+      const counts = new Array<number>(33).fill(600);
+      const delta = Math.round(sigma * Math.sqrt(600));
+      for (let i = 0; i < cells; i += 1) {
+        counts[i] = 600 + delta;
+        counts[33 - 1 - i] = 600 - delta;
+      }
+      return counts;
+    };
+    // 6σ × 3 对号码 → χ² 极大 → p ≈ 0，幅度 ≥5σ
+    expect(chiSquareAgainstUniform(build(6, 3), 3300, 6).severity).toBe('severe');
+    // 3.5σ × 8 对号码 → 同样显著，幅度落在 3–5σ
+    expect(chiSquareAgainstUniform(build(3.5, 8), 3300, 6).severity).toBe('clear');
+    // 只是两个号偏 3.5σ：整体检验并不显著（p 很大）→ 判为一致
+    expect(chiSquareAgainstUniform(build(3.5, 1), 3300, 6).severity).toBe('none');
+    expect(chiSquareAgainstUniform(build(3.5, 1), 3300, 6).verdict).toBe('consistent');
+  });
+
+  it('样本够大也不会把微小噪声判成偏离（p 值不随样本量变大而变小）', () => {
+    // 10000 期、33 个号，每个号只比期望多 1 次 —— 绝对偏差一样，
+    // 但相对期望微不足道 → χ² 很小 → p 很大
+    const counts = new Array<number>(33).fill(0);
+    for (let i = 0; i < 33; i++) counts[i] = 1818 + (i % 2 === 0 ? 1 : -1);
+    const result = chiSquareAgainstUniform(counts, 10000, 6);
+    expect(result.pValue).toBeGreaterThan(0.001);
     expect(result.verdict).toBe('consistent');
-    expect(result.note).toContain('无显著差异');
+    expect(result.severity).toBe('none');
   });
 
   it('说明文字里带上归一化统计量与最大偏离', () => {

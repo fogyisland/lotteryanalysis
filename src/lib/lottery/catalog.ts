@@ -84,6 +84,20 @@ export interface LotteryGameDefinition {
   baguaApplicable: boolean;
   /** 开奖时间表：用来判断「今天这一期开没开」。 */
   drawSchedule: LotteryDrawSchedule;
+  /**
+   * 已知可信的历史数据起点（YYYY-MM-DD）。缺省表示全历史都可信。
+   *
+   * 存在的唯一理由是**大乐透**：2014-01-01 之前的公开历史数据（上游来源，
+   * 2007-05-30 ~ 2013-12-31 共 1014 期）主号分布系统性偏离均匀分布 ——
+   * 实测 χ²/df ≈ 7.6、p ≈ 1e-22、最大偏离 5.5σ（29–35 号整体偏高，
+   * 4 / 15 / 16 号偏低）；2014-01-01 之后的 1945 期 χ²/df = 0.986，
+   * 与均匀分布一致。对照组：其余 7 个彩种全历史逐年检验都没有触发显著偏离。
+   *
+   * 因此**统计检验、频次分析、模型训练都从这个日期起算** ——
+   * 否则会把「历史数据口径问题」当成「开奖机制问题」，
+   * 也会让模型去拟合一段已知有偏的数据。
+   */
+  trustedHistoryFrom?: string;
 }
 
 /**
@@ -172,6 +186,8 @@ export const CATALOG: LotteryGameDefinition[] = [
     },
     baguaApplicable: false,
     drawSchedule: { drawTime: '21:25', drawDays: [1, 3, 6] },
+    // 2014-01-01 之前的公开历史数据主号分布系统性偏离均匀分布（见字段注释）。
+    trustedHistoryFrom: '2014-01-01',
   },
   {
     code: 'pl3',
@@ -217,6 +233,17 @@ export const CATALOG: LotteryGameDefinition[] = [
 /** 按代码取彩种定义；未知代码返回 undefined。 */
 export function getGameDefinition(code: string): LotteryGameDefinition | undefined {
   return CATALOG.find((def) => def.code === code);
+}
+
+/**
+ * 该彩种「已知可信」的历史数据起点（YYYY-MM-DD）；null = 全历史都可信。
+ *
+ * 统计检验、频次分析、模型训练都应当从这一天起算，理由见
+ * `LotteryGameDefinition.trustedHistoryFrom` 的注释（大乐透 2014 年前的
+ * 公开历史数据有系统性偏差）。
+ */
+export function getTrustedHistoryFrom(code: string): string | null {
+  return getGameDefinition(code)?.trustedHistoryFrom ?? null;
 }
 
 /**

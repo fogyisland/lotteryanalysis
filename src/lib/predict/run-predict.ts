@@ -7,6 +7,7 @@
 
 import type { Db } from '../db/client';
 import { GAME_META } from './game-meta';
+import { getTrustedHistoryFrom } from '../lottery/catalog';
 import { modelPath } from './model-paths';
 import { BayesProvider } from './providers/BayesProvider';
 import { MarkovProvider } from './providers/MarkovProvider';
@@ -105,16 +106,20 @@ export async function runPredict(
     if (!meta) return { ok: false, error: 'invalid_params' };
 
     // 1. Load draws：最近 1000 期，外层正序（旧 → 新）
+    //
+    // 目录里标了「可信历史起点」的彩种（大乐透 2014-01-01）要剔除更早的期次：
+    // 那段上游历史数据已知有系统性号码偏差，不该进模型。
+    const trustedFrom = getTrustedHistoryFrom(gameCode);
     const [rows] = await db.query(
       `SELECT numbers_main, numbers_special FROM (
          SELECT numbers_main, numbers_special, draw_date
          FROM draws
-         WHERE game_code = ?
+         WHERE game_code = ?${trustedFrom ? ' AND draw_date >= ?' : ''}
          ORDER BY draw_date DESC
          LIMIT ?
        ) recent
        ORDER BY draw_date ASC`,
-      [gameCode, MAX_HISTORY_DRAWS],
+      trustedFrom ? [gameCode, trustedFrom, MAX_HISTORY_DRAWS] : [gameCode, MAX_HISTORY_DRAWS],
     );
 
     const rowArr = rows as Array<{ numbers_main: string; numbers_special: string }>;

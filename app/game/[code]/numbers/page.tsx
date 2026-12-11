@@ -7,6 +7,7 @@ import Numbers from '../Numbers';
 import AnalysisTabs from '../../../components/AnalysisTabs';
 import RandomnessCard from '../../../components/RandomnessCard';
 import { getRandomnessReport } from '../../../../src/lib/lottery/randomness';
+import { getTrustedHistoryFrom } from '../../../../src/lib/lottery/catalog';
 import { pool } from '../../../../src/lib/db/client';
 
 export default async function NumbersPage({ params }: { params: Promise<{ code: string }> }) {
@@ -22,6 +23,7 @@ export default async function NumbersPage({ params }: { params: Promise<{ code: 
   const draws = await recentDraws(code, 50);
   // 随机性体检：只看本彩种的数据（各彩种号码范围与玩法都不同，不能混算）
   const randomness = await getRandomnessReport(pool, code);
+  const trustedFrom = getTrustedHistoryFrom(code);
 
   const numberCount = meta.mainMax - meta.mainMin + 1;
   const totalOccurrences = freq.reduce((s, r) => s + r.count, 0);
@@ -63,6 +65,13 @@ export default async function NumbersPage({ params }: { params: Promise<{ code: 
         </div>
       )}
 
+      {trustedFrom && (
+        <p className="muted" style={{ marginTop: '0.5rem' }}>
+          频次统计只计入 <strong>{trustedFrom}</strong> 之后的开奖数据 ——
+          更早的公开历史数据已知有系统性号码偏差，计入会让冷热结论失真。
+        </p>
+      )}
+
       <div className="section-heading">
         <div>
           <h2>多维分析</h2>
@@ -74,6 +83,8 @@ export default async function NumbersPage({ params }: { params: Promise<{ code: 
       ) : (
         <AnalysisTabs data={analysis} />
       )}
+
+      <RandomnessCard report={randomness} />
 
       <div className="section-heading">
         <div><h2>近 50 期号码</h2><p>朱红表示主号码，玉青表示特别号码。</p></div>

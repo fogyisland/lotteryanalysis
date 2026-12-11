@@ -10,14 +10,23 @@
 //   自由度 df = 号码总数 - 1
 //   p 值 = P(χ²_df ≥ 观测值)
 //
-// p 值大（> 0.05）→ 与均匀分布没有显著差异 → 数据与「随机」一致。
-// p 值极小 → 存在显著偏离 → 需要警惕数据采集错误或设备异常。
+// 怎么读这个检验：
 //
-// 注意：样本量极大时（几千期）即使极小的偏离也会显著，所以
-// 「显著」不等于「有问题」—— 看的是偏离的**实际幅度**（χ²/df ≈ 1 附近即为正常）。
+//   · **p 值回答「能不能拒绝均匀」**。卡方拟合优度检验在 H0 下 p 值服从
+//     均匀分布，与样本量无关 —— 样本越多，检验力越强（轻微的**系统性**
+//     偏离也会被检出），但纯粹的抽样噪声不会让 p 值变小。
+//     所以「几千期样本 p 值天然很小」是**误解**，本模块不使用这个说法。
+//   · **幅度回答「偏得有多厉害」**：χ²/df 越接近 1 越均匀（原假设下它的
+//     期望就是 1），最大偏离（几个标准差）说的是最离谱的那个号码偏了多少。
+//   · 两个都要报。只给 p 值会把「统计显著但幅度极小」说成开奖有问题；
+//     只给幅度又会漏掉「每个号码都偏一点点」的��统性偏移。
+//
+// **结论只针对历史数据本身**。偏离可能是开奖机制异常，也可能是数据采集
+// 口径问题（大乐透 2014 年前的公开历史数据就是后者）—— 所以本模块额外
+// 输出「可信历史起点」之后的分段结果，用来把两者分开。
 
 import type { Db } from '../db/client';
-import { getGameDefinition } from './catalog';
+import { getGameDefinition, getTrustedHistoryFrom } from './catalog';
 
 export interface ChiSquareResult {
   /** 卡方统计量。 */
@@ -32,18 +41,26 @@ export interface ChiSquareResult {
    * 最大偏离（以标准差为单位）：最偏离的那个号码的出现频数
    * 偏离期望值多少个标准差（频数的标准差 ≈ √期望）。
    *
-   * 这是「实际幅度」的度量 —— 大样本下 p 值几乎必然很小，
-   * 只有这个数才能说明偏离是否值得担心。
+   * 这是「实际幅度」的度量 —— 统计显著说明不了「偏得有多离谱」，
+   * 只有这个数能。
    */
   maxSigma: number;
   /** 结论。 */
   verdict: 'consistent' | 'deviates';
+  /** 偏离幅度分级（仅 verdict = 'deviates' 时有意义）。 */
+  severity: 'none' | 'mild' | 'clear' | 'severe';
   /** 中文说明（直接展示给用户）。 */
   note: string;
 }
 
-/** 偏离多少个标准差才提示「可能有问题」。 */
-export const MAX_SIGMA_ALERT = 5;
+/**
+ * 偏离多少个标准差算「明显」「显著」。
+ *
+ * 注意这几个阈值**不参与判定**，只用来给已经判定为偏离的结果分级：
+ * 判定看的是 p 值（能不能拒绝均匀），分级看的是幅度（偏得有多离谱）。
+ */
+export const SIGMA_CLEAR = 3;
+export const SIGMA_SEVERE = 5;
 
 /**
  * 标准正态分布的累积分布函数 Φ(z)（近似，Abramowitz & Stegun 7.1.26 式的
@@ -109,7 +126,7 @@ export function chiSquareAgainstUniform(
   if (cells < 2 || totalDraws <= 0) {
     return {
       chiSquare: 0, dof: 0, pValue: 1, normalized: 0, maxSigma: 0,
-      verdict: 'consistent', note: '样本不足，无法检验',
+      verdict: 'consistent', severity: 'none', note: '样本不足，无法检验',
     };
   }
 
@@ -127,13 +144,29 @@ export function chiSquareAgainstUniform(
   const pValue = chiSquareSurvival(chiSquare, dof);
   const normalized = chiSquare / dof;
 
-  // 判定：p 值足够小（统计显著）**且**实际幅度够大（偏离若干个标准差）才算异常。
-  // 只看 p 值在大样本下几乎必然「显著」，那说明不了任何问题；
-  // 只看幅度则可能漏掉真实异常 —— 两个都要。
-  const deviates = pValue < 0.001 && maxSigma > MAX_SIGMA_ALERT;
-  const note = deviates
-    ? `最偏离的号码偏离期望 ${maxSigma.toFixed(1)} 个标准差，χ²/df = ${normalized.toFixed(3)}，p = ${pValue.toExponential(2)}：与均匀分布有显著差异，建议核对数据采集`
-    : `χ²/df = ${normalized.toFixed(3)}（越接近 1 越均匀），最大偏离 ${maxSigma.toFixed(1)} 个标准差，p = ${pValue.toFixed(4)}：与均匀分布无显著差异，符合随机过程的预期`;
+  // 判定只看 p 值：卡方拟合优度检验在 H0 下 p 值服从均匀分布，样本量再大
+  // 也不会让「抽样噪声」变显著。显著的**系统性**偏移一定会被检出 ——
+  // 这正是本模块要抓的东西。
+  // 幅度单独用 severity 表达，不参与判定。
+  const deviates = pValue < 0.001;
+  const severity: ChiSquareResult['severity'] = !deviates
+    ? 'none'
+    : maxSigma >= SIGMA_SEVERE
+      ? 'severe'
+      : maxSigma >= SIGMA_CLEAR
+        ? 'clear'
+        : 'mild';
+
+  const stats = `χ²/df = ${normalized.toFixed(3)}，最大偏离 ${maxSigma.toFixed(1)} 个标准差，p = ${
+    pValue < 1e-4 ? pValue.toExponential(2) : pValue.toFixed(4)
+  }`;
+  const note = !deviates
+    ? `${stats}：与均匀分布无显著差异，符合随机过程的预期`
+    : severity === 'severe'
+      ? `${stats}：与均匀分布有显著差异（偏离幅度大），建议核对数据采集`
+      : severity === 'clear'
+        ? `${stats}：与均匀分布有明显差异，建议核对数据采集`
+        : `${stats}：与均匀分布存在统计显著差异，但偏离幅度不大`;
 
   return {
     chiSquare,
@@ -142,8 +175,25 @@ export function chiSquareAgainstUniform(
     normalized,
     maxSigma,
     verdict: deviates ? 'deviates' : 'consistent',
+    severity,
     note,
   };
+}
+
+/** 一段历史区间的检验结果（按年分段，或「可信历史起点」之后的整段）。 */
+export interface RandomnessSegment {
+  /** 分段标签：按年时是年份，否则是自定义描述。 */
+  label: string;
+  /** 段内起始日期（含）。 */
+  from: string;
+  /** 段内结束日期（含）；null = 至今。 */
+  to: string | null;
+  /** 段内期数。 */
+  draws: number;
+  /** 主号检验。 */
+  main: ChiSquareResult;
+  /** 特别号检验（无特别号的彩种为 null）。 */
+  special: ChiSquareResult | null;
 }
 
 /** 单个彩种的随机性体检结果。 */
@@ -155,9 +205,9 @@ export interface RandomnessReport {
   pickPerDraw: number;
   /** 参与统计的期数。 */
   totalDraws: number;
-  /** 主号检验。 */
+  /** 主号检验（全历史）。 */
   main: ChiSquareResult;
-  /** 特别号检验（无特别号的彩种为 null）。 */
+  /** 特别号检验（全历史；无特别号的彩种为 null）。 */
   special: ChiSquareResult | null;
   /** 号码区间的分界（展示用）。 */
   mainMin: number;
@@ -165,6 +215,73 @@ export interface RandomnessReport {
   /** 特别号区间的分界。 */
   specialMin: number | null;
   specialMax: number | null;
+  /**
+   * 分年明细（从早到晚）。用来定位偏离出现在哪一段时间 ——
+   * 「整体偏离」和「某几年偏离」是完全不同的两件事。
+   */
+  years: RandomnessSegment[];
+  /**
+   * 已知可信的历史起点（来自彩种目录）；null = 全历史都可信。
+   * 存在这个字段的彩种，其更早的历史数据已知有系统性偏差。
+   */
+  trustedFrom: string | null;
+  /** 可信区段（trustedFrom 之后）的检验结果；null = 未定义可信区段或样本不足。 */
+  trusted: RandomnessSegment | null;
+  /**
+   * 偏离是否**只**出现在可信起点之前的旧历史里。
+   *
+   * true → 是历史数据口径问题，不是开奖机制问题（结论要按这个口径说）。
+   */
+  legacyOnly: boolean;
+}
+
+/** 参与分段检验的最少期数：低于这个数，卡方检验的 p 值没有意义。 */
+export const MIN_DRAWS_PER_SEGMENT = 60;
+
+/** 一期开奖的号码（已解析成数字）。 */
+interface ParsedDraw {
+  draw_date: string;
+  main: number[];
+  special: number[];
+}
+
+/**
+ * 对一组开奖做均匀性检验（主号 + 特别号）。
+ */
+function testSegment(
+  draws: ParsedDraw[],
+  mainMin: number,
+  mainMax: number,
+  mainPick: number,
+  specialMin: number | null,
+  specialMax: number | null,
+  specialPick: number | null,
+): { main: ChiSquareResult; special: ChiSquareResult | null } {
+  const mainCells = mainMax - mainMin + 1;
+  const specialCells = specialMin !== null && specialMax !== null ? specialMax - specialMin + 1 : 0;
+
+  const mainCounts = new Array<number>(mainCells).fill(0);
+  const specialCounts = new Array<number>(Math.max(0, specialCells)).fill(0);
+
+  for (const draw of draws) {
+    for (const n of draw.main) {
+      const index = n - mainMin;
+      if (index >= 0 && index < mainCounts.length) mainCounts[index]! += 1;
+    }
+    if (specialCounts.length > 0 && specialMin !== null) {
+      for (const n of draw.special) {
+        const index = n - specialMin;
+        if (index >= 0 && index < specialCounts.length) specialCounts[index]! += 1;
+      }
+    }
+  }
+
+  const main = chiSquareAgainstUniform(mainCounts, draws.length, mainPick);
+  const special =
+    specialCounts.length > 1 && specialPick !== null
+      ? chiSquareAgainstUniform(specialCounts, draws.length, specialPick)
+      : null;
+  return { main, special };
 }
 
 /**
@@ -173,7 +290,10 @@ export interface RandomnessReport {
  * **严格逐彩种**：号码范围、每期取号个数、特别号规则都取自该彩种自己的目录定义，
  * 查询也只取该彩种的期数 —— 8 个彩种混在一起算毫无意义。
  *
- * 用该彩种最近的 lastIssues 期（上限 5000，避免极端长历史下的慢查询）。
+ * 用该彩种最近的 lastIssues 期（上限 5000，避免极端长历史下的慢查询），
+ * 同时给出**分年明细**：整体检验只能告诉你「有没有偏离」，
+ * 分年才能告诉你「偏离在哪一段时间」——
+ * 大乐透就是靠这个才分清「数据口径问题」和「开奖机制问题」。
  */
 export async function getRandomnessReport(
   db: Db,
@@ -189,14 +309,12 @@ export async function getRandomnessReport(
   const specialMin = def.special?.min ?? null;
   const specialMax = def.special?.max ?? null;
   const specialPick = def.special?.count ?? null;
-
-  const mainCells = mainMax - mainMin + 1;
-  const specialCells = specialMin !== null && specialMax !== null ? specialMax - specialMin + 1 : 0;
+  const trustedFrom = getTrustedHistoryFrom(gameCode);
 
   const [rows] = await db.query(
-    `SELECT numbers_main, numbers_special
+    `SELECT draw_date, numbers_main, numbers_special
        FROM (
-         SELECT numbers_main, numbers_special
+         SELECT draw_date, numbers_main, numbers_special
            FROM draws
           WHERE game_code = ?
           ORDER BY draw_date DESC
@@ -204,35 +322,71 @@ export async function getRandomnessReport(
        ) recent`,
     [gameCode, lastIssues],
   );
-  const draws = rows as Array<{ numbers_main: string; numbers_special: string }>;
+  const draws = (rows as Array<{ draw_date: string; numbers_main: string; numbers_special: string }>)
+    .map((row) => ({
+      draw_date: row.draw_date,
+      main: parseNumbers(row.numbers_main),
+      special: parseNumbers(row.numbers_special),
+    }))
+    .sort((a, b) => a.draw_date.localeCompare(b.draw_date));
   if (draws.length < 100) return null;
 
-  const mainCounts = new Array<number>(mainCells).fill(0);
-  const specialCounts = new Array<number>(Math.max(0, specialCells)).fill(0);
+  const { main, special } = testSegment(
+    draws, mainMin, mainMax, mainPick, specialMin, specialMax, specialPick,
+  );
 
+  // 分年明细：从早到晚。
+  const byYear = new Map<string, ParsedDraw[]>();
   for (const draw of draws) {
-    for (const n of parseNumbers(draw.numbers_main)) {
-      const index = n - mainMin;
-      if (index >= 0 && index < mainCounts.length) mainCounts[index]! += 1;
-    }
-    if (specialCounts.length > 0 && specialMin !== null) {
-      for (const n of parseNumbers(draw.numbers_special)) {
-        const index = n - specialMin;
-        if (index >= 0 && index < specialCounts.length) specialCounts[index]! += 1;
-      }
+    const year = draw.draw_date.slice(0, 4);
+    const bucket = byYear.get(year);
+    if (bucket) bucket.push(draw);
+    else byYear.set(year, [draw]);
+  }
+  const years: RandomnessSegment[] = [];
+  for (const [year, bucket] of [...byYear.entries()].sort()) {
+    if (bucket.length < MIN_DRAWS_PER_SEGMENT) continue;
+    const seg = testSegment(
+      bucket, mainMin, mainMax, mainPick, specialMin, specialMax, specialPick,
+    );
+    years.push({
+      label: year,
+      from: `${year}-01-01`,
+      to: `${year}-12-31`,
+      draws: bucket.length,
+      main: seg.main,
+      special: seg.special,
+    });
+  }
+
+  // 可信区段：目录里标了 trustedHistoryFrom 的彩种才需要。
+  let trusted: RandomnessSegment | null = null;
+  if (trustedFrom) {
+    const bucket = draws.filter((d) => d.draw_date >= trustedFrom);
+    if (bucket.length >= MIN_DRAWS_PER_SEGMENT) {
+      const seg = testSegment(
+        bucket, mainMin, mainMax, mainPick, specialMin, specialMax, specialPick,
+      );
+      trusted = {
+        label: `${trustedFrom} 起`,
+        from: trustedFrom,
+        to: null,
+        draws: bucket.length,
+        main: seg.main,
+        special: seg.special,
+      };
     }
   }
 
-  const main = chiSquareAgainstUniform(mainCounts, draws.length, mainPick);
-
-  let special: ChiSquareResult | null = null;
-  if (specialCounts.length > 1 && specialPick !== null) {
-    special = chiSquareAgainstUniform(specialCounts, draws.length, specialPick);
-  }
+  const overallDeviates = main.verdict === 'deviates' || (special?.verdict === 'deviates');
+  const trustedClean =
+    trusted !== null &&
+    trusted.main.verdict === 'consistent' &&
+    (trusted.special === null || trusted.special.verdict === 'consistent');
 
   return {
     gameCode,
-    cells: mainCells,
+    cells: mainMax - mainMin + 1,
     pickPerDraw: mainPick,
     totalDraws: draws.length,
     main,
@@ -241,6 +395,10 @@ export async function getRandomnessReport(
     mainMax,
     specialMin,
     specialMax,
+    years,
+    trustedFrom,
+    trusted,
+    legacyOnly: overallDeviates && trustedClean,
   };
 }
 
