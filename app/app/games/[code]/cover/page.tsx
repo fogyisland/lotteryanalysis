@@ -40,7 +40,7 @@ export default async function CoverPage({ params }: { params: Promise<{ code: st
       <p className="admin-hint-note">
         <span aria-hidden="true">ⓘ</span>
         彩票开奖是独立同分布的随机过程，任何模型都不能提高单期中奖概率。
-        覆盖矩阵的价值在于<strong>压缩达到某个命中保证所需的注数</strong>，
+        覆盖矩阵<strong>不提高中奖率</strong>，它省的是「达到某个命中保证所需的注数」，
         而不是让号码更容易开出来。
       </p>
     </>
