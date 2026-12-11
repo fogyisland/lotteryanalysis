@@ -39,9 +39,20 @@ export function parseEnvContent(content: string): Record<string, string> {
 }
 
 /**
+ * 平台部署约定的生产配置文件位置。
+ *
+ * systemd 单元用它（`EnvironmentFile` + `Environment=LOTTERY_ENV_FILE`），
+ * 手工跑命令行脚本时环境里通常没有 `LOTTERY_ENV_FILE` —— 所以把它作为
+ * 最后的兜底候选，服务器上不用额外设环境变量也能读到同一份配置。
+ * 开发机上这个路径不存在，直接跳过。
+ */
+export const PLATFORM_ENV_FILE = '/var/lib/lottery/lottery.env';
+
+/**
  * 加载环境变量文件，不覆盖已存在的变量。
  *
- * 依次尝试：`<cwd>/.env.local` → `LOTTERY_ENV_FILE` 指向的文件 → `<cwd>/.env`。
+ * 依次尝试：`<cwd>/.env.local` → `LOTTERY_ENV_FILE` 指向的文件 → `<cwd>/.env`
+ * → 平台部署约定位置（`/var/lib/lottery/lottery.env`）。
  * 变量已存在于 process.env 的一律不覆盖（shell / systemd 注入的优先）。
  */
 export function loadEnvFiles(cwd: string = process.cwd()): void {
@@ -49,6 +60,7 @@ export function loadEnvFiles(cwd: string = process.cwd()): void {
   const override = process.env.LOTTERY_ENV_FILE;
   if (override && override.trim() !== '') candidates.push(override);
   candidates.push(join(cwd, '.env'));
+  candidates.push(PLATFORM_ENV_FILE);
 
   for (const p of candidates) {
     if (!existsSync(p)) continue;

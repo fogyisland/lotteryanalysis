@@ -21,7 +21,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { createWriteStream, type WriteStream } from 'node:fs';
 import { setPriority } from 'node:os';
-import { loadEnvFiles } from '../src/lib/mcp/load-env';
+import { loadEnvFiles, PLATFORM_ENV_FILE } from '../src/lib/mcp/load-env';
 import { GAME_META } from '../src/lib/predict/game-meta';
 import { getTrustedHistoryFrom } from '../src/lib/lottery/catalog';
 import { MODELS_DIR, MODELS_HISTORY_DIR, modelPath, weightsPath } from '../src/lib/predict/model-paths';
@@ -187,17 +187,36 @@ export async function trainOne(
   // 目录里标了「可信历史起点」的彩种（大乐透 2014-01-01）要**剔除**更早的期次：
   // 那段上游历史数据已知有系统性号码偏差，拿它训练等于让模型去拟合一段脏数据。
   const trustedFrom = getTrustedHistoryFrom(gameCode);
-  const [rows] = await pool.query(
-    `SELECT numbers_main FROM (
-       SELECT numbers_main, draw_date
-       FROM draws
-       WHERE game_code = ?${trustedFrom ? ' AND draw_date >= ?' : ''}
-       ORDER BY draw_date DESC
-       LIMIT 5000
-     ) recent
-     ORDER BY draw_date ASC`,
-    trustedFrom ? [gameCode, trustedFrom] : [gameCode],
-  );
+  let rows: unknown;
+  try {
+    const [queryRows] = await pool.query(
+      `SELECT numbers_main FROM (
+         SELECT numbers_main, draw_date
+         FROM draws
+         WHERE game_code = ?${trustedFrom ? ' AND draw_date >= ?' : ''}
+         ORDER BY draw_date DESC
+         LIMIT 5000
+       ) recent
+       ORDER BY draw_date ASC`,
+      trustedFrom ? [gameCode, trustedFrom] : [gameCode],
+    );
+    rows = queryRows;
+  } catch (error) {
+    // 连不上库最常见的原因是「没读到配置文件」：服务器上配置在
+    // /var/lib/lottery/lottery.env，SSH 手工跑时环境里通常没有它。
+    // MySQL 的报错（user ''@'localhost' / using password: NO）对运维不友好，
+    // 这里补一句能直接照做的提示。
+    const message = error instanceof Error ? error.message : String(error);
+    if (/ER_ACCESS_DENIED_ERROR|using password: NO/.test(message)) {
+      console.error(
+        '[train-lstm] 连不上数据库：没有读到数据库连接配置。\n'
+        + `  服务器上配置文件在 ${PLATFORM_ENV_FILE}（可显式指定）：\n`
+        + `    LOTTERY_ENV_FILE=${PLATFORM_ENV_FILE} npm run train:lstm -- ${gameCode}\n`
+        + '  本机开发时检查 .env.local 里的 MYSQL_* 配置。',
+      );
+    }
+    throw error;
+  }
   const draws = (rows as Array<{ numbers_main: string }>).map((row) => {
     try {
       const parsed: unknown = JSON.parse(row.numbers_main);
