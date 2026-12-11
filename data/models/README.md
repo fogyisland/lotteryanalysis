@@ -4,11 +4,13 @@ Trained LSTM artifacts per game.
 
 ## Files
 
-- `<gameCode>-model.json` — model topology + `weightsManifest` (committed, small)
-- `<gameCode>-weights.bin` — model weights (gitignored, regenerable)
+- `<gameCode>-model.json` — model topology + `weightsManifest`（训练产物，不进仓库）
+- `<gameCode>-weights.bin` — model weights（同上）
 
 `model.json` 的 `weightsManifest.paths` 指向同目录下的 `<gameCode>-weights.bin`，
 两个文件必须成对出现，推理端（`DlProvider`）才能加载。
+两者都是**训练产物**：训练在服务器上跑，产物留在那台机器上，不进 git
+（`data/models/.gitignore` 已忽略）。
 
 ## Generate
 

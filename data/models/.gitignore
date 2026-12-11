@@ -1,8 +1,14 @@
 # Trained LSTM model artifacts
-# model.json committed (architecture + topology)
-# weights.bin gitignored (large binary, regenerable via `npm run train:lstm`)
+#
+# 训练在**服务器**上跑（Linux 有 tfjs-node 原生后端），产物只存在于
+# 训练它的那台机器上，不进仓库：
+#   · <gameCode>-model.json     —— 模型拓扑 + weightsManifest
+#   · <gameCode>-weights.bin    —— 权重
+#   · history/<彩种>/<版本>-*   —— 每次训练的存档
+#
+# 本机（Windows / 无原生后端）默认不训练，训练脚本会直接拒绝并提示去服务器跑。
 *.bin
-!model.json
+*-model.json
 # 训练/导出产生的临时文件与 ZIP（正常结束会删除；进程被杀时可能残留）
 .tmp-*
 *.zip
