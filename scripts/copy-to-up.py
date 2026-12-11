@@ -57,6 +57,7 @@ DOCS = [
     'DEPLOY.md',
     'ui-stages.md',
     'predict-algorithms.md',
+    'mcp.md',
 ]
 
 # scripts/ 白名单：服务器要用的运维脚本。
