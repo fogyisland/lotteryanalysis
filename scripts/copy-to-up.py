@@ -239,21 +239,47 @@ def copy_docs(target: str) -> None:
 
 
 def copy_models(target: str) -> None:
-    """已提交的模型拓扑（*.json）进包；权重 .bin 不进 git，由「模型导入」ZIP 落盘。"""
+    """已提交的模型拓扑（*.json）进包；权重 .bin 不进 git，由「模型导入」ZIP 落盘。
+
+    只拷**git 跟踪的**文件：工作目录里可能有刚训练出来、尚未提交的模型
+    （data/models/*-model.json 与 *.bin 都在 .gitignore 里）。把这种
+    「只有拓扑没有权重」的半截模型打进交付包，服务器上会拿到一个加载
+    就失败、只能退回均匀分布的模型 —— 比没有模型更让人困惑。
+
+    git 不可用时退化为只拷 README / .gitignore（宁可不拷，也不拷半截模型）。
+    """
     models_out = os.path.join(target, 'data', 'models')
     os.makedirs(models_out, exist_ok=True)
     src_models = os.path.join(ROOT, 'data', 'models')
     copied = 0
+
+    tracked: set[str] = set()
+    try:
+        result = subprocess.run(
+            ['git', 'ls-files', '--', 'data/models'],
+            cwd=ROOT, capture_output=True, text=True, check=False,
+        )
+        if result.returncode == 0:
+            tracked = {
+                os.path.basename(line)
+                for line in result.stdout.splitlines()
+                if line.strip()
+            }
+    except (OSError, subprocess.SubprocessError):
+        tracked = set()
+
     if os.path.isdir(src_models):
         for name in os.listdir(src_models):
             src_path = os.path.join(src_models, name)
             if not os.path.isfile(src_path):
                 continue
-            if name.endswith('.json'):
+            if name in ('README.md', '.gitignore'):
+                shutil.copy2(src_path, os.path.join(models_out, name))
+                continue
+            # 只有 git 跟踪的 *.json 才进包
+            if name.endswith('.json') and name in tracked:
                 shutil.copy2(src_path, os.path.join(models_out, name))
                 copied += 1
-            elif name in ('README.md', '.gitignore'):
-                shutil.copy2(src_path, os.path.join(models_out, name))
     print(f'  ✓ data/models/ {copied} 个模型拓扑（权重 .bin 由导入流程落盘）')
 
 
