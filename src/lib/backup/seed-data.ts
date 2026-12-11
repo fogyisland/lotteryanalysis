@@ -1,0 +1,141 @@
+// src/lib/backup/seed-data.ts
+//
+// 历史数据包（seeds 的一部分）：部署时把导出的开奖历史 ZIP 放进约定目录，
+// **初始化向导会自动发现并导入**，不用再手动去后台上传。
+//
+// 为什么需要它：仓库里的种子只写彩种元数据与默认设置，不含开奖历史。
+// 新服务器上要灌 3.8 万期历史，有两条路：
+//   · 手工去后台「备份与迁移」上传 ZIP —— 会漏（部署的人不知道要传这个文件）；
+//   · 把 ZIP 放进约定目录，让初始化向导顺手导入 —— 部署步骤变成「放文件 → 走向导」。
+//
+// 约定目录（按顺序找，找到就用）：
+//   1. $LOTTERY_SEED_DIR            —— 显式指定
+//   2. /var/lib/lottery/seed        —— 生产（systemd 的 ReadWritePaths 所在处）
+//   3. <应用目录>/seed-data         —— 部署时顺手丢进去的位置
+//   4. <应用目录>/data/seed         —— 开发机
+//
+// 导入本身是幂等的（只补缺失期号、不覆盖已有数据），重复执行安全。
+
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import type { Db } from '../db/client';
+import { extractBackup, importBackup } from './import';
+
+/** 约定目录的环境变量名。 */
+export const SEED_DATA_DIR_ENV = 'LOTTERY_SEED_DIR';
+
+/** 只认这些命名的文件：避免把目录里无关的 zip 当成数据包。 */
+const SEED_FILE_PATTERN = /^lottery-backup.*\.(zip|json)$/i;
+
+/** 一个待导入的历史数据包。 */
+export interface SeedDataFile {
+  /** 绝对路径。 */
+  path: string;
+  /** 文件名（展示用）。 */
+  name: string;
+  /** 字节数。 */
+  size: number;
+  /** 修改时间（毫秒）—— 新的排前面。 */
+  mtimeMs: number;
+}
+
+/** 约定的候选目录（按优先级）。 */
+export function seedDataDirs(cwd: string = process.cwd()): string[] {
+  const dirs: string[] = [];
+  const override = process.env[SEED_DATA_DIR_ENV];
+  if (override && override.trim() !== '') dirs.push(override.trim());
+  dirs.push('/var/lib/lottery/seed');
+  dirs.push(join(cwd, 'seed-data'));
+  dirs.push(join(cwd, 'data', 'seed'));
+  return dirs;
+}
+
+/**
+ * 在给定目录里找出历史数据包（新的在前）。
+ *
+ * 目录不存在就跳过 —— 服务器上没放数据包是正常情况，不该报错。
+ */
+export function findSeedDataFiles(dirs: readonly string[]): SeedDataFile[] {
+  const found: SeedDataFile[] = [];
+  for (const dir of dirs) {
+    if (!existsSync(dir)) continue;
+    let names: string[];
+    try {
+      names = readdirSync(dir);
+    } catch {
+      continue; // 目录读不到（权限等）就跳过，不该让初始化失败
+    }
+    for (const name of names) {
+      if (!SEED_FILE_PATTERN.test(name)) continue;
+      const path = join(dir, name);
+      try {
+        const stat = statSync(path);
+        if (!stat.isFile()) continue;
+        found.push({ path, name, size: stat.size, mtimeMs: stat.mtimeMs });
+      } catch {
+        continue;
+      }
+    }
+  }
+  // 同一个文件可能在多个目录出现（不太可能，但按路径去重更稳）
+  const unique = new Map(found.map((f) => [f.path, f]));
+  return [...unique.values()].sort((a, b) => b.mtimeMs - a.mtimeMs);
+}
+
+/** 一个数据包的导入结果。 */
+export interface SeedDataImportResult {
+  /** 文件名。 */
+  file: string;
+  /** 是否导入成功。 */
+  ok: boolean;
+  /** 新导入的开奖期数。 */
+  importedDraws: number;
+  /** 因为已存在而跳过的期数。 */
+  skippedExisting: number;
+  /** 新导入的奖级条数。 */
+  importedPrizeTiers: number;
+  /** 新导入的中奖地区条数。 */
+  importedWinnerRegions: number;
+  /** 失败原因（ok = false 时）。 */
+  error?: string;
+}
+
+/**
+ * 导入一批历史数据包。
+ *
+ * 单个包失败不影响其它包，也不影响已经完成的建表与播种 ——
+ * 结构种子比历史数据重要，失败要如实报告而不是让整个初始化失败。
+ */
+export async function importSeedData(
+  db: Db,
+  files: readonly SeedDataFile[],
+  readFile: (path: string) => Buffer = readFileSync,
+): Promise<SeedDataImportResult[]> {
+  const results: SeedDataImportResult[] = [];
+  for (const file of files) {
+    try {
+      const buffer = readFile(file.path);
+      const backup = extractBackup(buffer, file.name);
+      const summary = await importBackup(db, backup);
+      results.push({
+        file: file.name,
+        ok: true,
+        importedDraws: summary.importedDraws,
+        skippedExisting: summary.skippedExisting,
+        importedPrizeTiers: summary.importedPrizeTiers,
+        importedWinnerRegions: summary.importedWinnerRegions,
+      });
+    } catch (error) {
+      results.push({
+        file: file.name,
+        ok: false,
+        importedDraws: 0,
+        skippedExisting: 0,
+        importedPrizeTiers: 0,
+        importedWinnerRegions: 0,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+  return results;
+}

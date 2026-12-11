@@ -164,6 +164,11 @@ export function SetupWizard({
             建表（缺表补表、缺列补列、缺索引补索引）并写入种子数据：8 个彩种的玩法
             元数据、默认设置、采集与训练计划。全部幂等 —— 重复点不会破坏已有数据。
           </p>
+          <p className="muted">
+            <strong>开奖历史</strong>：种子本身不含开奖历史。若把导出的备份 ZIP 放进
+            <code>/var/lib/lottery/seed/</code>（或 <code>seed-data/</code>）目录，
+            这里会一并导入；没有就跳过，之后也能在后台「备份与迁移」手动上传。
+          </p>
 
           {initState?.ok && (
             <div className="setup-summary">
@@ -174,10 +179,21 @@ export function SetupWizard({
                 <li>新增设置项：{initState.settings} 个</li>
                 <li>新增采集计划：{initState.collectPlans} 条</li>
                 <li>新增训练计划：{initState.trainPlans} 条</li>
+                {initState.seedData.map((seed) => (
+                  <li key={seed.file}>
+                    历史数据包 {seed.file}：
+                    {seed.ok
+                      ? `导入 ${seed.importedDraws.toLocaleString('zh-CN')} 期`
+                        + `（跳过已存在 ${seed.skippedExisting.toLocaleString('zh-CN')} 期）`
+                        + `，奖级 ${seed.importedPrizeTiers.toLocaleString('zh-CN')} 条`
+                        + `，中奖地区 ${seed.importedWinnerRegions.toLocaleString('zh-CN')} 条`
+                      : `导入失败（${seed.error ?? '未知原因'}）`}
+                  </li>
+                ))}
               </ul>
               <p className="muted">
-                下一步：到「后台 → 备份与迁移」导入开奖数据 ZIP（种子不含开奖历史），
-                然后「模型训练」训练一个模型即可开始使用。
+                下一步：到「模型训练」训练一个模型即可开始使用；
+                之后每天 22:00 的采集计划会自动增量补齐新开奖。
               </p>
             </div>
           )}

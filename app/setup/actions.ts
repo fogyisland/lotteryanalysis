@@ -10,6 +10,7 @@ import { createSession } from '../../src/lib/auth/session';
 import { writeSetting, getSiteConfig } from '../../src/lib/settings';
 import { seedDatabase } from '../../src/lib/db/seed';
 import { ensureSchema } from '../../src/lib/db/client';
+import { findSeedDataFiles, importSeedData, seedDataDirs } from '../../src/lib/backup/seed-data';
 import { checkRate, recordFailure, resetRate } from '../../src/lib/auth/rate-limit';
 import { clientIp } from '../../src/lib/auth/client-ip';
 import type {
@@ -168,6 +169,13 @@ export async function setupInitAction(
     await ensureSchema();
     const result = await seedDatabase(pool);
     const [tables] = await pool.query('SHOW TABLES');
+
+    // 历史数据包（开奖历史）：目录里放了 ZIP 就顺手导进来。
+    // 种子（彩种/设置/计划）已经落库，即使数据包有问题也不该让初始化失败 ——
+    // 失败如实报告，运维还能去后台手动上传。
+    const seedFiles = findSeedDataFiles(seedDataDirs());
+    const seedData = await importSeedData(pool, seedFiles);
+
     return {
       ok: true,
       games: result.gamesInserted,
@@ -175,6 +183,7 @@ export async function setupInitAction(
       collectPlans: result.plansInserted,
       trainPlans: result.trainPlansInserted,
       tables: (tables as unknown[]).length,
+      seedData,
     };
   } catch (error) {
     console.error('[setup] 初始化失败：', error);

@@ -237,7 +237,30 @@ sudo systemctl status lottery.service
 | ① 数据库连接 | 主机 / 端口 / 用户名 / 密码 / 库名 / 连接池大小 | 配置文件（只改 `MYSQL_*` 这几行） |
 | ② 管理员账号 | 邮箱 + 密码（≥8 位），建立会话 | `users` |
 | ③ 网站名称 | 网站名 + 一句话介绍 | `settings.site` |
-| ④ 初始化与 seeds | 建表 + 播种，并给出结果摘要 | 全部 15 张表 |
+| ④ 初始化与 seeds | 建表 + 播种 + **导入开奖历史**，并给出结果摘要 | 全部 15 张表 |
+
+### 8.1 把开奖历史作为种子灌进去
+
+种子只写彩种元数据与默认设置，**不含开奖历史**（3.8 万期）。想让新服务器一步到位，
+把导出的备份 ZIP 放进**约定的种子目录**，第 ④ 页会自动发现并导入：
+
+```bash
+# 本地导出（一次性）
+npm run backup:export -- data/backups/lottery-history.zip
+
+# 传到服务器，放在约定目录（任选其一）
+sudo mkdir -p /var/lib/lottery/seed
+sudo cp lottery-history.zip /var/lib/lottery/seed/
+sudo chown lottery:lottery /var/lib/lottery/seed/lottery-history.zip
+```
+
+约定目录按顺序找：`$LOTTERY_SEED_DIR` → `/var/lib/lottery/seed` →
+`<应用目录>/seed-data` → `<应用目录>/data/seed`；只认 `lottery-backup*.zip|json`。
+找不到就跳过这一步（不影响结构种子），事后也能在后台「备份与迁移」手动上传。
+
+导入只补**缺失期号**、不覆盖已有数据，所以重复点「重新初始化」是安全的
+（第二次导入 0 期、跳过全部）。实测：空库导入 38,543 期 + 229,443 条奖级
+约 **14 秒**。
 
 三件事需要知道：
 
@@ -251,8 +274,9 @@ sudo systemctl status lottery.service
   那个文件；直接 `node .next/standalone/server.js` 启动（standalone 不会自动读
   文件）时，才由运行时去读。第 ① 页顶部会显示**当前生效的来源**，
   免得改了文件却不生效。
-- **第 ④ 页是幂等的**：建表（缺表补表 / 缺列补列 / 缺索引补索引）与播种（彩种
-  元数据、默认设置、采集与训练计划）重复执行都不会破坏已有数据。
+- **第 ④ 页是幂等的**：建表（缺表补表 / 缺列补列 / 缺索引补索引）、播种（彩种
+  元数据、默认设置、采集与训练计划）与历史数据导入（只补缺失期号）重复执行
+  都不会破坏已有数据。
 
 第 ① 页要写配置文件，所以 systemd 单元里有两处配套设置（`deploy/lottery.service`）：
 

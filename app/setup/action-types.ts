@@ -35,5 +35,15 @@ export type InitSetupResult =
       collectPlans: number;
       trainPlans: number;
       tables: number;
+      /** 历史数据包（开奖历史）的导入结果；没放数据包时是空数组。 */
+      seedData: Array<{
+        file: string;
+        ok: boolean;
+        importedDraws: number;
+        skippedExisting: number;
+        importedPrizeTiers: number;
+        importedWinnerRegions: number;
+        error?: string;
+      }>;
     }
   | { ok: false; error: 'db_unavailable' | 'unknown' };
