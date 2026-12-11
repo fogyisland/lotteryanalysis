@@ -67,4 +67,27 @@ describe('loadEnvFiles', () => {
   it('文件缺失静默跳过', () => {
     expect(() => loadEnvFiles(tmp)).not.toThrow();
   });
+
+  it('读 LOTTERY_ENV_FILE 指向的配置文件（生产环境配置只在那里）', () => {
+    // 服务器上应用目录里没有 .env，配置在 /var/lib/lottery/lottery.env；
+    // 手工跑 `npm run train:lstm` 时全靠这个变量拿到数据库连接。
+    const envFile = join(tmp, 'lottery.env');
+    writeFileSync(envFile, 'LT_TEST_C=from-env-file\n');
+    remember('LT_TEST_C');
+    remember('LOTTERY_ENV_FILE');
+    process.env.LOTTERY_ENV_FILE = envFile;
+    loadEnvFiles(tmp);
+    expect(process.env.LT_TEST_C).toBe('from-env-file');
+  });
+
+  it('.env.local 优先于 LOTTERY_ENV_FILE（开发机本地覆盖）', () => {
+    const envFile = join(tmp, 'lottery.env');
+    writeFileSync(envFile, 'LT_TEST_D=from-env-file\n');
+    writeFileSync(join(tmp, '.env.local'), 'LT_TEST_D=local\n');
+    remember('LT_TEST_D');
+    remember('LOTTERY_ENV_FILE');
+    process.env.LOTTERY_ENV_FILE = envFile;
+    loadEnvFiles(tmp);
+    expect(process.env.LT_TEST_D).toBe('local');
+  });
 });

@@ -5,6 +5,13 @@
 // - 已存在的 process.env 变量不覆盖（shell/客户端 env 优先）
 // - 支持 # 注释行、双/单引号包裹的值
 // - 非引号值剥离行内注释（`KEY=value  # 说明` → `value`）
+//
+// 加载顺序：`.env.local` → `LOTTERY_ENV_FILE` → `.env`。
+// 中间那个是生产环境的配置文件（systemd 的 EnvironmentFile 指向它，
+// 与 setup-config.ts 写配置的位置一致）—— 服务器上应用目录里没有 .env，
+// 配置只在 /var/lib/lottery/lottery.env（root 可读、lottery 组可写）。
+// 不读它的话，SSH 手工跑的 `npm run train:lstm` 会连不上库
+// （systemd 起的 Web 进程不受影响：它由 systemd 注入环境变量）。
 
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -31,12 +38,21 @@ export function parseEnvContent(content: string): Record<string, string> {
   return out;
 }
 
-/** 加载项目根目录的 .env.local / .env（前者优先），不覆盖已存在的变量。 */
+/**
+ * 加载环境变量文件，不覆盖已存在的变量。
+ *
+ * 依次尝试：`<cwd>/.env.local` → `LOTTERY_ENV_FILE` 指向的文件 → `<cwd>/.env`。
+ * 变量已存在于 process.env 的一律不覆盖（shell / systemd 注入的优先）。
+ */
 export function loadEnvFiles(cwd: string = process.cwd()): void {
-  for (const f of ['.env.local', '.env']) {
-    const p = join(cwd, f);
+  const candidates: string[] = [join(cwd, '.env.local')];
+  const override = process.env.LOTTERY_ENV_FILE;
+  if (override && override.trim() !== '') candidates.push(override);
+  candidates.push(join(cwd, '.env'));
+
+  for (const p of candidates) {
     if (!existsSync(p)) continue;
-    // turbopackIgnore：cwd 是动态参数，Turbopack 无法静态判断它指向哪里，
+    // turbopackIgnore：路径是动态参数，Turbopack 无法静态判断它指向哪里，
     // 于是会把**整个项目**（含 data/raw 存档、测试夹具）trace 进构建产物。
     const parsed = parseEnvContent(readFileSync(/*turbopackIgnore: true*/ p, 'utf8'));
     for (const [key, val] of Object.entries(parsed)) {

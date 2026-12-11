@@ -668,6 +668,14 @@ optionalDependency：没有对应平台预编译 binding 时（例如 Windows + 
 >
 > 正常路径：服务器上 `/admin/train` →「开始训练」，或在服务器上执行
 > `npm run train:lstm -- <彩种>`。
+>
+> 手工跑命令行训练时，数据库连接来自 `LOTTERY_ENV_FILE` 指向的配置文件
+> （systemd 的 `EnvironmentFile` 指向同一个文件），训练脚本会自动读它 ——
+> 应用目录里没有 `.env`，所以这一步不能省。若用的是别的路径，显式指定：
+>
+> ```bash
+> LOTTERY_ENV_FILE=/var/lib/lottery/lottery.env npm run train:lstm -- ssq
+> ```
 
 
 ### Without trained models
