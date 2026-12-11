@@ -146,11 +146,35 @@ def dev_server_running() -> bool:
     return False
 
 
+def clean_stale_dev_types() -> None:
+    """删掉 dev server 留下的 .next/dev/types。
+
+    为什么必须清：tsconfig 的 include 里有 `.next/dev/types/**/*.ts`，所以
+    `tsc --noEmit` 会去读这些文件。dev server 被强杀（或者正在重编译时被杀）
+    会留下**写了一半**的 routes.d.ts / validator.ts，类型检查就会报
+    “TS1128: Declaration or statement expected”—— 报错位置在 .next 里，
+    与业务代码无关，纯属残留。
+
+    dev server 运行时这些文件会被重新生成，而门禁本来就要求 dev server 停着，
+    所以这里删掉是安全的。
+    """
+    dev_types = os.path.join(ROOT, '.next', 'dev', 'types')
+    if not os.path.isdir(dev_types):
+        return
+    try:
+        shutil.rmtree(dev_types, ignore_errors=True)
+        print('[gate] 已清理残留的 .next/dev/types（dev server 中断留下的半截文件）')
+    except OSError as exc:
+        print(f'[gate] ! 清理 .next/dev/types 失败（可能仍会导致类型检查报错）：{exc}', file=sys.stderr)
+
+
 def run_quality_gate() -> None:
     if dev_server_running():
         print('[gate] 检测到本项目还跑着 next dev —— e2e 测试起不来自己的 dev server，')
         print('       门禁必然失败。先停掉开发服务器再打包（Up/ 保持上一次的好包）。')
         fail('存在运行中的 dev server，未产出任何包。')
+
+    clean_stale_dev_types()
 
     print('[gate] 1/3 · 类型检查 ...')
     if run(['npx', 'tsc', '--noEmit']) != 0:
