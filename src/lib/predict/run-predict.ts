@@ -189,7 +189,19 @@ export async function runPredict(
       for (const combo of topCombos) combo.special = special.topPicks;
     }
 
-    // 9. 历史模型一起跑一遍并记录（用于「哪个模型更准」的评测）。
+    // 9. 目标期号：这次预测针对的是哪一期（开奖后拿哪一期来对比）。
+    //    算不出来（还没采过这个彩种）就留 null，不编。
+    //    要在记录版本预测之前算好 —— 记录时把它写进 target_issue，
+    //    这样「还没开奖」的预测也能在逐期对比表里按期归组。
+    let target: PredictTarget | null = null;
+    try {
+      const { resolvePredictTarget } = await import('./target');
+      target = await resolvePredictTarget(db, gameCode);
+    } catch (e) {
+      console.warn('[predict] 目标期号推算失败（不影响预测结果）：', e);
+    }
+
+    // 10. 历史模型一起跑一遍并记录（用于「哪个模型更准」的评测）。
     //    失败不影响主结果：预测已经算完了，这里只是附加信息。
     try {
       const { recordVersionPredictions, evaluatePendingPredictions, pruneOldPredictions } =
@@ -206,6 +218,7 @@ export async function runPredict(
         dlLogits,
         mainMin: meta.mainMin,
         specialPicks: special?.topPicks ?? [],
+        targetIssue: target?.issue ?? null,
       });
       // 只保留最近十期的记录（逐期对比用不到更早的）
       await pruneOldPredictions(db, gameCode);
@@ -213,7 +226,7 @@ export async function runPredict(
       console.warn('[predict] 模型版本评测失败（不影响预测结果）：', e);
     }
 
-    // 10. 复式展开（可选）
+    // 11. 复式展开（可选）
     const compoundTickets = buildCompoundTickets(
       topCombos,
       finalScores,
@@ -222,17 +235,7 @@ export async function runPredict(
       config.compound,
     );
 
-    // 11. 目标期号：这次预测针对的是哪一期（开奖后拿哪一期来对比）。
-    //     算不出来（还没采过这个彩种）就留 null，不编。
-    let target: PredictTarget | null = null;
-    try {
-      const { resolvePredictTarget } = await import('./target');
-      target = await resolvePredictTarget(db, gameCode);
-    } catch (e) {
-      console.warn('[predict] 目标期号推算失败（不影响预测结果）：', e);
-    }
-
-    // 10. Format result
+    // 12. Format result
     const perNumberScores: PerNumberScore[] = finalScores.map((score, index) => ({
       num: meta.mainMin + index,
       score,

@@ -42,12 +42,16 @@ async function insertScored(
 }
 
 /** 插一条还没打分的预测记录（predicted_at 可指定，用于测过期清理）。 */
-async function insertPending(version: string, ageDays = 0): Promise<void> {
+async function insertPending(
+  version: string,
+  ageDays = 0,
+  targetIssue: string | null = null,
+): Promise<void> {
   const pool = getTestPool();
   await pool.query(
     `INSERT INTO model_predictions
-       (game_code, version, is_current, predicted_at, top_combos, special_picks, probabilities)
-     VALUES (?, ?, 0, DATE_SUB(NOW(), INTERVAL ? DAY), ?, ?, ?)`,
+       (game_code, version, is_current, predicted_at, top_combos, special_picks, probabilities, target_issue)
+     VALUES (?, ?, 0, DATE_SUB(NOW(), INTERVAL ? DAY), ?, ?, ?, ?)`,
     [
       GAME,
       version,
@@ -55,6 +59,7 @@ async function insertPending(version: string, ageDays = 0): Promise<void> {
       JSON.stringify([[1, 2, 3, 4, 5, 6]]),
       JSON.stringify([7]),
       JSON.stringify([0.1, 0.2, 0.3, 0.05, 0.1, 0.25]),
+      targetIssue,
     ],
   );
 }
@@ -100,6 +105,24 @@ describe('保留策略：只留最近十期', () => {
     expect(removed).toBe(1);
   });
 
+  it('同一期同一版本跑多次 → 只留最新那条', async () => {
+    const pool = getTestPool();
+    await insertScored('current', '2026002', 1);
+    await insertScored('current', '2026002', 5);
+    await insertScored('v-old', '2026002', 2);
+
+    await pruneOldPredictions(pool, GAME);
+
+    const [rows] = await pool.query(
+      'SELECT version, hits FROM model_predictions WHERE game_code = ? ORDER BY version',
+      [GAME],
+    );
+    expect(rows).toHaveLength(2);
+    const current = (rows as Array<{ version: string; hits: number }>)
+      .find((r) => r.version === 'current')!;
+    expect(current.hits).toBe(5); // 保留的是后插入的那次
+  });
+
   it('保留期数可调', async () => {
     const pool = getTestPool();
     for (let i = 1; i <= 5; i++) {
@@ -140,9 +163,35 @@ describe('逐期对比', () => {
     expect(old.hits).toBe(1);
   });
 
-  it('没有已打分的记录 → 空数组（不是报错）', async () => {
+  it('待开奖的预测按目标期号归组，实际号码留空', async () => {
     const pool = getTestPool();
-    await insertPending('current', 0);
+    // 还没开奖：issue 为空，靠 target_issue 归组
+    await insertPending('current', 0, '2026143');
+    await insertPending('v-old', 0, '2026143');
+
+    const rows = await getIssueComparison(pool, GAME);
+
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.issue).toBe('2026143');
+    expect(rows[0]!.actualMain).toEqual([]);
+    expect(rows[0]!.cells).toHaveLength(2);
+    expect(rows[0]!.cells[0]!.hits).toBeNull();
+    expect(rows[0]!.cells[0]!.numbers).toEqual([1, 2, 3, 4, 5, 6]);
+  });
+
+  it('同一期同一版本跑多次 → 只取最新那条', async () => {
+    const pool = getTestPool();
+    await insertScored('current', '2026002', 1);
+    await insertScored('current', '2026002', 5); // 后插的 = 更新的一次
+
+    const rows = await getIssueComparison(pool, GAME);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.cells).toHaveLength(1);
+    expect(rows[0]!.cells[0]!.hits).toBe(5);
+  });
+
+  it('完全没有记录 → 空数组（不是报错）', async () => {
+    const pool = getTestPool();
     expect(await getIssueComparison(pool, GAME)).toEqual([]);
   });
 

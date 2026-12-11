@@ -284,23 +284,27 @@ export default async function TrainPage({ searchParams }: TrainPageProps) {
                     <small className="issue-compare-date">{row.drawDate}</small>
                   </td>
                   <td>
-                    <span className="combo-balls">
-                      {row.actualMain.map((num, index) => (
-                        <span className="ball ball-sm" key={`a-${row.issue}-${index}`}>
-                          {String(num).padStart(2, '0')}
-                        </span>
-                      ))}
-                      {row.actualSpecial.length > 0 && (
-                        <>
-                          <span className="combo-plus" aria-hidden="true">+</span>
-                          {row.actualSpecial.map((num, index) => (
-                            <span className="ball ball-sm special" key={`as-${row.issue}-${index}`}>
-                              {String(num).padStart(2, '0')}
-                            </span>
-                          ))}
-                        </>
-                      )}
-                    </span>
+                    {row.actualMain.length > 0 ? (
+                      <span className="combo-balls">
+                        {row.actualMain.map((num, index) => (
+                          <span className="ball ball-sm" key={`a-${row.issue}-${index}`}>
+                            {String(num).padStart(2, '0')}
+                          </span>
+                        ))}
+                        {row.actualSpecial.length > 0 && (
+                          <>
+                            <span className="combo-plus" aria-hidden="true">+</span>
+                            {row.actualSpecial.map((num, index) => (
+                              <span className="ball ball-sm special" key={`as-${row.issue}-${index}`}>
+                                {String(num).padStart(2, '0')}
+                              </span>
+                            ))}
+                          </>
+                        )}
+                      </span>
+                    ) : (
+                      <span className="muted">待开奖</span>
+                    )}
                   </td>
                   {row.cells.map((cell) => (
                     <td key={cell.version}>

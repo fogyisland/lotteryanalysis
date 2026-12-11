@@ -66,6 +66,14 @@ export interface VersionPredictionInput {
   /** 号码下界（数字型彩种 3D/排列3/排列5/七星彩 是 0）。 */
   mainMin: number;
   specialPicks: number[];
+  /**
+   * 这次预测针对的期号（还没开奖时先记下来）。
+   *
+   * 开奖后 `evaluatePendingPredictions` 会把真正的期号写进 issue；
+   * 在那之前，target_issue 让「待开奖」的预测也能按期归组，
+   * 逐期对比表里立刻能看见各版本对这一期的分歧。
+   */
+  targetIssue?: string | null;
 }
 
 export interface ModelLeaderboardRow {
@@ -144,8 +152,8 @@ export async function recordVersionPredictions(
 
       await db.query(
         `INSERT INTO model_predictions
-           (game_code, version, is_current, top_combos, special_picks, probabilities)
-         VALUES (?, ?, ?, ?, ?, ?)`,
+           (game_code, version, is_current, top_combos, special_picks, probabilities, target_issue)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
         [
           input.gameCode,
           model.version,
@@ -153,6 +161,7 @@ export async function recordVersionPredictions(
           JSON.stringify(combos.slice(0, RECORDED_COMBO_COUNT)),
           JSON.stringify(input.specialPicks),
           JSON.stringify(probabilities),
+          input.targetIssue ?? null,
         ],
       );
       recorded++;
@@ -436,14 +445,20 @@ export async function getModelLeaderboard(
 }
 
 /**
- * 清理历史预测记录：只保留最近 PREDICTION_KEEP_ISSUES 期，外加清理长期没打分的。
+ * 清理历史预测记录：只保留最近 PREDICTION_KEEP_ISSUES 期。
  *
- * 两类垃圾：
- *   1. 已打分但超出最近十期的 —— 逐期对比用不到，留着只让表变大。
- *   2. 一直没打分的（超过 PENDING_MAX_AGE_DAYS 天）—— 对应期多半没入库，
+ * 三类要清掉的：
+ *   1. 超出最近 N 期的 —— 逐期对比用不到，留着只让表变大。
+ *   2. 同一期同一版本的重复记录 —— 同一期跑多次预测会写多行，
+ *      对比表与排行榜都只该看**最后一次**（同一期的多次预测是相关样本，
+ *      当成多个样本会把权重带偏）。
+ *   3. 长期没打分的（超过 PENDING_MAX_AGE_DAYS 天）—— 对应期多半没入库，
  *      再等也没意义。
  *
- * 返回删掉的行数（两类合计）。
+ * 归组用的期号 = COALESCE(issue, target_issue)：已打分的有 issue，
+ * 待开奖的用预测时记下的 target_issue。
+ *
+ * 返回删掉的行数（合计）。
  */
 export async function pruneOldPredictions(
   db: Db,
@@ -452,36 +467,55 @@ export async function pruneOldPredictions(
 ): Promise<number> {
   const keep = Math.max(1, Math.floor(keepIssues));
 
-  // 1) 已打分但不在最近 N 期内的。
-  //    MySQL 不允许 DELETE 的子查询直接引用同一张表 → 包一层派生表。
-  const [scored] = await db.query(
-    `DELETE FROM model_predictions
-      WHERE game_code = ?
-        AND issue IS NOT NULL
-        AND issue NOT IN (
-          SELECT issue FROM (
-            SELECT DISTINCT issue
-              FROM model_predictions
-             WHERE game_code = ? AND issue IS NOT NULL AND scored_at IS NOT NULL
-             ORDER BY issue DESC
-             LIMIT ?
-          ) recent
-        )`,
+  // 要留的行：最近 N 期里，每个（版本, 期号）最新的一条。
+  // 注意 GROUP BY 里不能带非聚合列（MySQL 的 only_full_group_by 会拒绝），
+  // 所以先在派生表里算好每组的 MAX(id)。
+  const [keepRows] = await db.query(
+    `SELECT keep_id FROM (
+       SELECT MAX(id) AS keep_id, version, grp FROM (
+         SELECT id, version, COALESCE(issue, target_issue) AS grp
+           FROM model_predictions
+          WHERE game_code = ? AND COALESCE(issue, target_issue) IS NOT NULL
+       ) x
+       GROUP BY version, grp
+     ) y
+     WHERE grp IN (
+       SELECT grp FROM (
+         SELECT DISTINCT COALESCE(issue, target_issue) AS grp
+           FROM model_predictions
+          WHERE game_code = ? AND COALESCE(issue, target_issue) IS NOT NULL
+          ORDER BY grp DESC
+          LIMIT ?
+       ) w
+     )`,
     [gameCode, gameCode, keep],
   );
+  const keepIds = (keepRows as Array<{ keep_id: number }>).map((row) => Number(row.keep_id));
 
-  // 2) 长期没打分的（还没对上开奖的）。
+  let removed = 0;
+  if (keepIds.length > 0) {
+    const placeholders = keepIds.map(() => '?').join(', ');
+    const [deleted] = await db.query(
+      `DELETE FROM model_predictions
+        WHERE game_code = ?
+          AND COALESCE(issue, target_issue) IS NOT NULL
+          AND id NOT IN (${placeholders})`,
+      [gameCode, ...keepIds],
+    );
+    removed += (deleted as { affectedRows?: number }).affectedRows ?? 0;
+  }
+
+  // 长期没打分的（还没对上开奖的，且没有目标期号的旧记录）。
   const [pending] = await db.query(
     `DELETE FROM model_predictions
       WHERE game_code = ?
         AND scored_at IS NULL
+        AND COALESCE(issue, target_issue) IS NULL
         AND predicted_at < DATE_SUB(NOW(), INTERVAL ? DAY)`,
     [gameCode, PENDING_MAX_AGE_DAYS],
   );
+  removed += (pending as { affectedRows?: number }).affectedRows ?? 0;
 
-  const removed =
-    ((scored as { affectedRows?: number }).affectedRows ?? 0) +
-    ((pending as { affectedRows?: number }).affectedRows ?? 0);
   return removed;
 }
 
@@ -518,6 +552,12 @@ export interface IssueCompareRow {
  *
  * 与排行榜（getModelLeaderboard，按版本聚合）互补：排行榜回答「哪个模型更准」，
  * 这里回答「具体到某一期，各模型分别猜了什么、命中几个」。
+ *
+ * 期号归组用 COALESCE(issue, target_issue)：
+ *   · 已开奖的 → issue（真实期号）
+ *   · 待开奖的 → target_issue（预测时记下的目标期号），这一行没有实际号码，
+ *     实际列留空并标「待开奖」。
+ * 同一期同一版本有多条记录时，只取**最新**那条。
  */
 export async function getIssueComparison(
   db: Db,
@@ -526,35 +566,39 @@ export async function getIssueComparison(
 ): Promise<IssueCompareRow[]> {
   const keep = Math.max(1, Math.min(100, Math.floor(limit)));
 
-  // 最近 N 期（只取已打分的 —— 没开奖的期没有可比的东西）
+  // 最近 N 期（按期号归组）
   const [issueRows] = await db.query(
-    `SELECT issue, MAX(draw_date) AS draw_date
-       FROM model_predictions
-      WHERE game_code = ? AND issue IS NOT NULL AND scored_at IS NOT NULL
-      GROUP BY issue
-      ORDER BY issue DESC
-      LIMIT ?`,
+    `SELECT grp AS issue, MAX(draw_date) AS draw_date FROM (
+       SELECT COALESCE(issue, target_issue) AS grp, draw_date
+         FROM model_predictions
+        WHERE game_code = ? AND COALESCE(issue, target_issue) IS NOT NULL
+     ) g
+     GROUP BY grp
+     ORDER BY grp DESC
+     LIMIT ?`,
     [gameCode, keep],
   );
-  const issues = (issueRows as Array<{ issue: string; draw_date: string }>)
+  const issues = (issueRows as Array<{ issue: string; draw_date: string | null }>)
     .filter((row) => row.issue);
   if (issues.length === 0) return [];
 
   const issueList = issues.map((row) => row.issue);
   const placeholders = issueList.map(() => '?').join(', ');
 
-  // 这些期里各模型的预测与得分
+  // 这些期里各模型的预测与得分（同一期同一版本取最新一条）
   const [predRows] = await db.query(
-    `SELECT version, is_current, issue, top_combos, special_picks, hits, special_hit, brier
+    `SELECT version, is_current, issue, target_issue, top_combos, special_picks,
+            hits, special_hit, brier
        FROM model_predictions
-      WHERE game_code = ? AND issue IN (${placeholders})
-      ORDER BY issue DESC, is_current DESC, version ASC`,
+      WHERE game_code = ? AND COALESCE(issue, target_issue) IN (${placeholders})
+      ORDER BY id ASC`,
     [gameCode, ...issueList],
   );
   const predictions = predRows as Array<{
     version: string;
     is_current: number;
     issue: string;
+    target_issue: string | null;
     top_combos: string;
     special_picks: string | null;
     hits: number | null;
@@ -584,29 +628,42 @@ export async function getIssueComparison(
   const labels = new Map(listUsableModels(gameCode).map((m) => [m.version, m.label]));
 
   return issues.map((row) => {
-    const cells: IssueCompareCell[] = predictions
-      .filter((pred) => pred.issue === row.issue)
-      .map((pred) => {
-        const combos = parseCombos(pred.top_combos);
-        const top1 = combos[0] ?? [];
-        return {
-          version: pred.version,
-          label: labels.get(pred.version)
-            ?? (pred.version === 'current' ? '当前模型' : `版本 ${pred.version}`),
-          isCurrent: pred.is_current === 1,
-          numbers: top1,
-          special: pred.special_picks ? parseNumbers(pred.special_picks) : [],
-          hits: pred.hits,
-          specialHit: pred.special_hit === null || pred.special_hit === undefined
-            ? null
-            : pred.special_hit === 1,
-          brier: pred.brier,
-        };
-      });
+    // 同一期同一版本：取最新一条（id 最大）
+    const latestByVersion = new Map<string, (typeof predictions)[number]>();
+    for (const pred of predictions) {
+      const grp = pred.issue ?? pred.target_issue ?? '';
+      if (grp !== row.issue) continue;
+      const prev = latestByVersion.get(pred.version);
+      if (!prev) {
+        latestByVersion.set(pred.version, pred);
+        continue;
+      }
+      // ORDER BY id ASC → 后来的覆盖先来的
+      latestByVersion.set(pred.version, pred);
+    }
+
+    const cells: IssueCompareCell[] = [...latestByVersion.values()].map((pred) => {
+      const combos = parseCombos(pred.top_combos);
+      const top1 = combos[0] ?? [];
+      return {
+        version: pred.version,
+        label: labels.get(pred.version)
+          ?? (pred.version === 'current' ? '当前模型' : `版本 ${pred.version}`),
+        isCurrent: pred.is_current === 1,
+        numbers: top1,
+        special: pred.special_picks ? parseNumbers(pred.special_picks) : [],
+        hits: pred.hits,
+        specialHit: pred.special_hit === null || pred.special_hit === undefined
+          ? null
+          : pred.special_hit === 1,
+        brier: pred.brier,
+      };
+    });
+
     const actual = actuals.get(row.issue);
     return {
       issue: row.issue,
-      drawDate: row.draw_date,
+      drawDate: row.draw_date ?? '',
       actualMain: actual?.main ?? [],
       actualSpecial: actual?.special ?? [],
       cells,

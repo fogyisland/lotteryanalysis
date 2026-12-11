@@ -4,6 +4,10 @@ data/*
 !data/models/
 !data/models/*
 !data/models/*.json
+# 训练产物（每次训练生成一份）：模型拓扑与权重都是运行时产物，
+# 靠后台「模型迁移 ZIP」分发，不进版本库。历史版本同理（每训一次多一份）。
+data/models/*-model.json
+data/models/history/
 # Re-ignore the weights binaries (gitignored by inner data/models/.gitignore too)
 data/models/*.bin
 .next/

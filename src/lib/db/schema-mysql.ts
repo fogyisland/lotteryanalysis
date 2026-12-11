@@ -426,9 +426,11 @@ export async function applyMigrations(db: MySQLQueryable): Promise<void> {
 
   // model_predictions 的概率分布与校准分（模型版本按校准度择优）。
   // 老库里的历史记录没有 probabilities —— 它们的 Brier 为 NULL，排行榜会排在有校准分的版本后面。
+  // target_issue：预测时就记下「这一期是哪期」，待开奖的预测也能按期归组。
   await ensureColumns(db, 'model_predictions', [
     { name: 'probabilities', ddl: 'MEDIUMTEXT NULL' },
     { name: 'brier', ddl: 'DOUBLE NULL' },
+    { name: 'target_issue', ddl: 'VARCHAR(32) NULL' },
   ]);
 
   // predict_runs 的目标期号：这条预测针对的是哪一期、预计哪天开奖。
