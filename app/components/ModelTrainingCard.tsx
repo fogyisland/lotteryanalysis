@@ -77,7 +77,7 @@ export default function ModelTrainingCard({ gameCode, gameName, current, jobs }:
           </div>
           <div className="summary-chip">
             <span className="chip-label">最终损失</span>
-            <span className="chip-value">
+            <span className="chip-value" title="训练集上的二元交叉熵：越小说明模型拟合得越紧，不代表预测准确度">
               {current.finalLoss !== null ? current.finalLoss.toFixed(4) : '—'}
             </span>
           </div>
@@ -135,6 +135,11 @@ export default function ModelTrainingCard({ gameCode, gameName, current, jobs }:
         「当前模型」来自模型文件自带元数据（它就是正在生效的那一份）；
         「训练记录」来自训练任务表 —— 通过模型迁移导入的模型不会产生新任务，
         两者对不上属正常。
+      </p>
+      <p className="muted" style={{ marginTop: '0.25rem' }}>
+        <strong>「最终损失」是训练集上的二元交叉熵</strong> —— 越小说明模型把训练数据
+        拟合得越紧，但**不代表预测准确**，更不代表中奖概率。模型的准确度要看
+        <strong> Brier 校准分</strong>（后台「模型训练」页的排行榜按它排序）。
       </p>
     </section>
   );
