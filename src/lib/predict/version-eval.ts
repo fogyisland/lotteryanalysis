@@ -31,6 +31,7 @@ import { listUsableModels, MAX_MODEL_VERSIONS } from './model-versions';
 import { listModelVersions } from './model-paths';
 import { softmaxWithTemperature } from './normalize';
 import { GAME_META } from './game-meta';
+import { multisetHitCount } from './match';
 import type { GameCode } from '../../../app/lib/games';
 
 /** 一次预测里记录每个版本的前几组推荐。 */
@@ -262,7 +263,8 @@ export async function evaluatePendingPredictions(db: Db, gameCode: GameCode): Pr
     try {
       const combos = JSON.parse(prediction.top_combos) as number[][];
       const top1 = combos[0] ?? [];
-      hits = top1.filter((num) => actualMain.includes(num)).length;
+      // 多重集比对：数字型彩种走组选，命中数要算重复位。
+      hits = multisetHitCount(top1, actualMain);
       if (prediction.special_picks) {
         const picks = JSON.parse(prediction.special_picks) as number[];
         specialHit = picks.some((num) => actualSpecial.includes(num));

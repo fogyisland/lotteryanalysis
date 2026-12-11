@@ -170,6 +170,7 @@ export async function runPredict(
     );
 
     // 7. Generate top combinations（scores 是索引空间，返回真实号码）
+    // 数字型彩种（组选）允许同号，其余彩种一注内号码互异。
     const topCombos = generateTopCombinations(
       finalScores,
       meta.mainPick,
@@ -179,6 +180,7 @@ export async function runPredict(
       rawMain,
       100,
       meta.mainMin,
+      meta.allowRepeats,
     );
 
     // 8. 特别号：独立池的预测 + 关联分析。

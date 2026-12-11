@@ -85,6 +85,16 @@ export interface LotteryGameDefinition {
   /** 开奖时间表：用来判断「今天这一期开没开」。 */
   drawSchedule: LotteryDrawSchedule;
   /**
+   * 主号是否允许重复（数字型彩种为 true）。
+   *
+   * 组选玩法下同一注里可以出现相同数字 —— 3D 的「1 1 2」是合法的组选3 型，
+   * 排列5 的「1 1 2 3 4」同理。所以数字型彩种不能套用「一注内号码互异」的
+   * 约束，否则会漏掉约 28%（3D）/ 70%（排列5）/ 85%（七星彩主号）的合法注。
+   *
+   * 非数字型彩种（双色球 / 大乐透 / 七乐彩 / 快乐8）天然互异，不设此字段。
+   */
+  allowRepeats?: boolean;
+  /**
    * 已知可信的历史数据起点（YYYY-MM-DD）。缺省表示全历史都可信。
    *
    * 存在的唯一理由是**大乐透**：2014-01-01 之前的公开历史数据（上游来源，
@@ -141,6 +151,7 @@ export const CATALOG: LotteryGameDefinition[] = [
     sources: ['zhcw', 'cwl'],
     ruleRanges: { sumRange: [0, 27], span: [0, 9] },
     baguaApplicable: true,
+    allowRepeats: true,
     drawSchedule: { drawTime: '21:15', drawDays: null },
   },
   {
@@ -200,6 +211,7 @@ export const CATALOG: LotteryGameDefinition[] = [
     sources: ['sporttery'],
     ruleRanges: { sumRange: [0, 27], span: [0, 9] },
     baguaApplicable: true,
+    allowRepeats: true,
     drawSchedule: { drawTime: '21:25', drawDays: null },
   },
   {
@@ -213,6 +225,7 @@ export const CATALOG: LotteryGameDefinition[] = [
     sources: ['sporttery'],
     ruleRanges: { sumRange: [0, 45], span: [0, 9] },
     baguaApplicable: true,
+    allowRepeats: true,
     drawSchedule: { drawTime: '21:25', drawDays: null },
   },
   {
@@ -226,6 +239,7 @@ export const CATALOG: LotteryGameDefinition[] = [
     sources: ['sporttery'],
     ruleRanges: { sumRange: [0, 54], span: [0, 9] },
     baguaApplicable: true,
+    allowRepeats: true,
     drawSchedule: { drawTime: '21:25', drawDays: [2, 5, 0] },
   },
 ];

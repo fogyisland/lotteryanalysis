@@ -21,6 +21,7 @@ import type { Db } from '../db/client';
 import { getGameDefinition, drawMomentOfToday, type LotteryDrawSchedule } from '../lottery/catalog';
 import type { GameCode } from '../../../app/lib/games';
 import type { PredictTarget } from './types';
+import { multisetHitCount, multisetMissed } from './match';
 
 /** 预测目标期号（类型定义在 types.ts，这里只做再导出方便引用）。 */
 export type { PredictTarget };
@@ -266,10 +267,11 @@ export function comparePrediction(
   actual: DrawForCompare,
 ): PredictionComparison {
   const mainTotal = predictedMain.length;
-  const mainHits = predictedMain.filter((num) => actual.numbersMain.includes(num)).length;
+  // 多重集比对：数字型彩种走组选，命中数要算重复位（组选3 的「1 1 2」）。
+  const mainHits = multisetHitCount(predictedMain, actual.numbersMain);
   const specialHit = predictedSpecial.length > 0
     ? predictedSpecial.some((num) => actual.numbersSpecial.includes(num))
     : null;
-  const missedMain = actual.numbersMain.filter((num) => !predictedMain.includes(num));
+  const missedMain = multisetMissed(predictedMain, actual.numbersMain);
   return { mainHits, mainTotal, specialHit, missedMain };
 }

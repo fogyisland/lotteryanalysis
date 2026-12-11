@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { generateTopCombinations } from '../../src/lib/predict/combinator';
+import { generateTopCombinations, permutationCount } from '../../src/lib/predict/combinator';
+
+describe('permutationCount', () => {
+  it('按重数算排列数（组选形态的覆盖宽度）', () => {
+    expect(permutationCount([1, 2, 3])).toBe(6);   // 组选6
+    expect(permutationCount([1, 1, 2])).toBe(3);   // 组选3
+    expect(permutationCount([1, 1, 1])).toBe(1);   // 豹子
+    expect(permutationCount([1, 2])).toBe(2);
+    expect(permutationCount([])).toBe(1);
+  });
+});
 
 describe('generateTopCombinations', () => {
   const N = 33;
@@ -26,6 +36,45 @@ describe('generateTopCombinations', () => {
       const set = new Set(c.combo);
       expect(set.size).toBe(c.combo.length);
     });
+  });
+
+  it('数字型彩种（allowRepeats）允许同号，且按多重集去重', () => {
+    // 0–9 池，强烈偏向号码 3 → 组选下最该出的是 [3,3,3]
+    const scores = new Array(10).fill(0.001);
+    scores[3] = 0.9;
+    const out = generateTopCombinations(
+      scores, 3, null, { hotColdRatio: 1, oddEven: 1, sumRange: 1, span: 1 }, 3, [], 100, 0, true,
+    );
+    expect(out.length).toBeGreaterThan(0);
+    // 允许同号时，最高分的组合应能取到三个 3
+    expect(out[0]!.combo).toEqual([3, 3, 3]);
+    // 同一多重集不重复出现
+    const keys = out.map((c) => [...c.combo].sort((a, b) => a - b).join(','));
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+
+  it('默认（allowRepeats=false）仍然一注内号码互异', () => {
+    const scores = new Array(10).fill(0.001);
+    scores[3] = 0.9;
+    const out = generateTopCombinations(
+      scores, 3, null, { hotColdRatio: 1, oddEven: 1, sumRange: 1, span: 1 }, 3, [], 100, 0,
+    );
+    out.forEach((c) => {
+      expect(new Set(c.combo).size).toBe(c.combo.length);
+    });
+  });
+
+  it('均匀模型下优先给组选6（三个不同的号），不是概率最低的豹子', () => {
+    // 每个号概率相同 → 组选6（6 种排列）的概率是豹子（1 种）的 6 倍
+    const scores = new Array(10).fill(0.1);
+    const out = generateTopCombinations(
+      scores, 3, null, { hotColdRatio: 1, oddEven: 1, sumRange: 1, span: 1 }, 5, [], 100, 0, true,
+    );
+    expect(out.length).toBe(5);
+    // 每一注都应该是三个不同的号
+    for (const combo of out) {
+      expect(new Set(combo.combo).size).toBe(3);
+    }
   });
 
   it('all numbers in [1, maxNum]', () => {

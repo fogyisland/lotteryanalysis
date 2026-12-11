@@ -18,6 +18,13 @@ export interface GameMeta {
   specialPick: number | null;
   ruleRanges: RuleRanges | null;
   baguaApplicable: boolean;
+  /**
+   * 主号是否允许重复（数字型彩种为 true）。
+   *
+   * 组选玩法下同一注里可以出现相同数字（3D 的「1 1 2」是组选3 型），
+   * 所以数字型彩种不能套用「一注内号码互异」的约束。
+   */
+  allowRepeats: boolean;
 }
 
 function toGameMeta(def: (typeof CATALOG)[number]): GameMeta {
@@ -30,6 +37,7 @@ function toGameMeta(def: (typeof CATALOG)[number]): GameMeta {
     specialPick: def.special?.count ?? null,
     ruleRanges: def.ruleRanges,
     baguaApplicable: def.baguaApplicable,
+    allowRepeats: def.allowRepeats ?? false,
   };
 }
 

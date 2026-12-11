@@ -136,7 +136,10 @@ export function buildCompoundTickets(
 
   for (let i = 0; i < limit; i++) {
     const combo = combos[i]!;
-    const main = [...combo.combo, ...nextBestMainExtras(combo.combo, scores, zone, mainExtra)]
+    // 号码池去重：复式注数公式 C(n,k) 本身就假设号码互异。
+    // 数字型彩种（组选）的基准组合可能含同号（组选3 型），此时若把重复号
+    // 带进池子，展开出来的票会混着组选3 与组选6 两种玩法，注数也不再是 C(n,k)。
+    const main = [...new Set([...combo.combo, ...nextBestMainExtras(combo.combo, scores, zone, mainExtra)])]
       .sort((a, b) => a - b);
 
     const specialPick = special?.pickCount ?? 0;

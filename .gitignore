@@ -1,15 +1,11 @@
 node_modules/
-# Ignore data/ contents but allow predict engine LSTM model topology
+# 运行时数据（开奖数据、原始响应、训练产物…）一律不进版本库。
+# 目录本身要保留（README 与 .gitignore 是提交物），子目录先放行、
+# 再由内层 .gitignore 收紧 —— 见 data/models/.gitignore。
 data/*
 !data/models/
 !data/models/*
-!data/models/*.json
-# 训练产物（每次训练生成一份）：模型拓扑与权重都是运行时产物，
-# 靠后台「模型迁移 ZIP」分发，不进版本库。历史版本同理（每训一次多一份）。
-data/models/*-model.json
 data/models/history/
-# Re-ignore the weights binaries (gitignored by inner data/models/.gitignore too)
-data/models/*.bin
 .next/
 .next/standalone/
 *.log
@@ -46,3 +42,7 @@ lottery-up-*.tar.gz
 
 # Test infrastructure state (written by test/global-setup.ts, consumed by test/setup.ts)
 test/.test-schema
+
+# 本地工具的私有状态与本机配置（不进版本库）
+.claude/settings.local.json
+.superpowers/

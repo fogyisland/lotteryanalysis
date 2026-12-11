@@ -12,6 +12,10 @@ interface BeamState {
  * `scores` 按「分区索引」排列：index 0 对应号码 `numberOffset`。默认
  * `numberOffset = 1`（1..N 的常规号码池）；数字型彩种传 0 时 index 0 即号码 0。
  * `draws` 必须使用真实号码（不是索引），因为规则罚分按真实和值/跨度计算。
+ *
+ * `allowRepeats`（数字型彩种为 true）：组选玩法下同一注允许出现相同号码
+ * （3D 的「1 1 2」是合法的组选3 型）。默认 false —— 非数字型彩种一注内
+ * 号码必须互异。
  */
 export function generateTopCombinations(
   scores: number[],
@@ -21,7 +25,8 @@ export function generateTopCombinations(
   topN: number,
   draws: number[][] = [],
   beamWidth: number = 100,
-  numberOffset: number = 1
+  numberOffset: number = 1,
+  allowRepeats: boolean = false,
 ): TopCombination[] {
   const N = scores.length;
   if (N === 0 || pickCount === 0) return [];
@@ -40,7 +45,8 @@ export function generateTopCombinations(
     const next: BeamState[] = [];
     for (const state of beam) {
       for (const num of sortedIdx) {
-        if (state.combo.includes(num)) continue;
+        // 号码互异是默认约束；数字型彩种（组选）允许同号重复。
+        if (!allowRepeats && state.combo.includes(num)) continue;
         const scoreVal = scores[num - numberOffset]!;
         const nextScore = state.partialScore + Math.log(Math.max(scoreVal, 1e-10));
         next.push({ combo: [...state.combo, num], partialScore: nextScore });
@@ -49,7 +55,8 @@ export function generateTopCombinations(
     next.sort((a, b) => b.partialScore - a.partialScore);
     // 同一组号码的不同排列会得到相同的组合分数，若直接截断 beam，
     // 有限的宽度会被排列重复占满，导致最终 topN 全是同一注组合。
-    // 这里按「号码集合」去重，让 beam 宽度用于真正不同的组合。
+    // 这里按「号码多重集」去重（排序后拼接），让 beam 宽度用于真正不同的组合。
+    // 数字型彩种允许同号，多重集键也能把 [1,1,2] 与 [1,2,2] 区分开。
     const seen = new Set<string>();
     const uniqueBySet: BeamState[] = [];
     for (const state of next) {
@@ -67,14 +74,42 @@ export function generateTopCombinations(
     const penalties = computePenalties(s.combo, draws, ruleRanges, ruleWeights);
     const totalPenalty = penalties.reduce((a, p) => a + p.weighted, 0);
     const sortedCombo = [...s.combo].sort((a, b) => a - b);
+    // 组选口径下，一注的「形态」决定它覆盖多少种开奖排列：
+    //   · 三个不同的号（组选6）→ 6 种排列
+    //   · 两个相同的号（组选3）→ 3 种排列
+    //   · 三个全相同（豹子）   → 1 种
+    // 概率 = 排列数 × Π p_i，所以打分要乘上排列数 —— 否则均匀模型下
+    // 引擎会系统性偏向「全相同」这种概率最低的形态。
+    const shapeFactor = allowRepeats ? permutationCount(sortedCombo) : 1;
+    const score = s.partialScore + Math.log(shapeFactor);
     return {
       combo: sortedCombo,
-      partialScore: s.partialScore,
+      partialScore: score,
       penalties,
-      finalScore: s.partialScore - totalPenalty,
+      finalScore: score - totalPenalty,
     };
   });
 
   full.sort((a, b) => b.finalScore - a.finalScore);
   return full.slice(0, topN);
+}
+
+/**
+ * 一个号码多重集对应的不同排列数（k! / Π m_i!）。
+ *
+ * 例：[1,2,3] → 6；[1,1,2] → 3；[1,1,1] → 1。
+ */
+export function permutationCount(combo: readonly number[]): number {
+  const counts = new Map<number, number>();
+  for (const num of combo) counts.set(num, (counts.get(num) ?? 0) + 1);
+
+  let result = factorial(combo.length);
+  for (const count of counts.values()) result /= factorial(count);
+  return result;
+}
+
+function factorial(n: number): number {
+  let result = 1;
+  for (let i = 2; i <= n; i += 1) result *= i;
+  return result;
 }
