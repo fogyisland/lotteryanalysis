@@ -49,7 +49,10 @@ export const ABOUT_DATA: AboutFact[] = [
 
 /** 作者与致谢。 */
 export const ABOUT_AUTHORS: AboutCredit[] = [
-  { name: 'fogyisland', role: '项目作者与维护者：架构、数据管线、模型、Web 控制台、MCP 接口' },
+  {
+    name: '徐鹏',
+    role: '项目作者与维护者（GitHub: fogyisland）：架构、数据管线、模型、Web 控制台、MCP 接口',
+  },
 ];
 
 export const ABOUT_CREDITS: AboutCredit[] = [

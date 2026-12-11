@@ -3,6 +3,14 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "description": "洛书数洛 —— 开源彩票数据分析与数理预测平台（Web 控制台 + MCP 接口）",
+  "author": "徐鹏 <10853913@qq.com>",
+  "license": "Apache-2.0",
+  "homepage": "https://luoshu.dev",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/fogyisland/lotteryanalysis"
+  },
   "scripts": {
     "collect": "tsx src/scripts/collect.ts",
     "mcp": "tsx src/scripts/mcp-server.ts",

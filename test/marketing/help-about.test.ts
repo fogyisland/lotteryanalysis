@@ -94,6 +94,8 @@ describe('页面 SSR', () => {
     expect(html).toContain('技术栈');
     expect(html).toContain('数据从哪来');
     expect(html).toContain('作者与致谢');
+    // 作者：中文名 + GitHub 账号
+    expect(html).toContain('徐鹏');
     expect(html).toContain('fogyisland');
     expect(html).toContain('Apache License 2.0');
     // 免责说明必须在
