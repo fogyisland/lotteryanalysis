@@ -142,6 +142,49 @@ export async function insertTrainJob(job: TrainJobInsert): Promise<TrainJob> {
   return fetched;
 }
 
+/**
+ * 记录一次**手工命令行训练**的完成情况。
+ *
+ * 后台训练由 runner 先建行（pending→running）、跑完再更新终态；
+ * 命令行训练没有 job-id，就没有行 —— 「模型与训练记录」里也就看不到它。
+ * 这里在训练成功时直接插入一条**已完成**的记录（含产出指标），
+ * 让手工训出来的模型同样出现在训练历史里。
+ *
+ * 只在成功时插：中断的手工训练没有产物模型可指，留一条 running 的行反而误导。
+ */
+export async function insertCompletedTrainJob(job: {
+  jobUuid: string;
+  gameCode: string;
+  scope: TrainScope;
+  logPath: string;
+  options: TrainJobOptions;
+  finalLoss: number | null;
+  artifactVersion: string | null;
+  dataSnapshot: string | null;
+  trainDraws: number | null;
+}): Promise<TrainJob> {
+  await pool.query(
+    `INSERT INTO model_train_jobs (
+       job_uuid, game_code, scope, status, finished_at,
+       log_path, exit_code, options, final_loss, artifact_version, data_snapshot, train_draws
+     ) VALUES (?, ?, ?, 'done', NOW(), ?, 0, ?, ?, ?, ?, ?)`,
+    [
+      job.jobUuid,
+      job.gameCode,
+      job.scope,
+      job.logPath,
+      JSON.stringify(job.options ?? {}),
+      job.finalLoss,
+      job.artifactVersion,
+      job.dataSnapshot,
+      job.trainDraws,
+    ],
+  );
+  const fetched = await getTrainJob(job.jobUuid);
+  if (!fetched) throw new Error('insertCompletedTrainJob succeeded but getTrainJob returned null');
+  return fetched;
+}
+
 function buildUpdate(fields: TrainStatusUpdate): { sets: string[]; args: Array<string | number | null> } {
   const sets: string[] = [];
   const args: Array<string | number | null> = [];

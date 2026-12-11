@@ -20,6 +20,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { createWriteStream, type WriteStream } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { setPriority } from 'node:os';
 import { loadEnvFiles, PLATFORM_ENV_FILE } from '../src/lib/mcp/load-env';
 import { GAME_META } from '../src/lib/predict/game-meta';
@@ -123,6 +124,8 @@ interface TrainOneOptions {
    * 原生 binding）默认直接拒绝，避免误跑几小时的纯 JS 训练。
    */
   allowSlowBackend?: boolean;
+  /** 训练日志镜像文件的路径（命令行 --log-file）；记进训练记录用。 */
+  logFile?: string | null;
 }
 
 /**
@@ -430,18 +433,33 @@ export async function trainOne(
       // 记录训练指标：最终损失 + 模型版本 + 数据快照 + 载入的期数。
       // 数据快照是「训练时数据里的最后一期」，用来判断模型是否已经过时；
       // 期数说明模型一共见过多少数据。
-      if (jobId) {
-        try {
+      //
+      // 后台训练：runner 先建好行，这里只更新指标。
+      // 命令行手工训练：没有行，这里补插一条「已完成」的记录 ——
+      // 否则「模型与训练记录」里看不到手工训出来的模型。
+      const metricsPayload = {
+        finalLoss: metrics.finalLoss,
+        artifactVersion: version,
+        dataSnapshot: snapshot,
+        trainDraws: draws.length,
+      };
+      try {
+        if (jobId) {
           const { recordTrainMetrics } = await import('../src/lib/train/db');
-          await recordTrainMetrics(jobId, {
-            finalLoss: metrics.finalLoss,
-            artifactVersion: version,
-            dataSnapshot: snapshot,
-            trainDraws: draws.length,
+          await recordTrainMetrics(jobId, metricsPayload);
+        } else {
+          const { insertCompletedTrainJob } = await import('../src/lib/train/db');
+          await insertCompletedTrainJob({
+            jobUuid: randomUUID(),
+            gameCode,
+            scope: 'single',
+            logPath: options.logFile ?? `data/raw/train/${gameCode}.log`,
+            options: { epochs, batchSize, trigger: 'manual' },
+            ...metricsPayload,
           });
-        } catch (error) {
-          console.error(`[train-lstm] 写入训练指标失败：${(error as Error).message}`);
         }
+      } catch (error) {
+        console.error(`[train-lstm] 写入训练指标失败：${(error as Error).message}`);
       }
 
       console.log(
@@ -523,6 +541,7 @@ async function main(): Promise<void> {
     batchSize: args.batchSize ?? undefined,
     jobId: args.jobId ?? undefined,
     allowSlowBackend: args.allowSlowBackend,
+    logFile: args.logFile,
   };
 
   let status: 'done' | 'failed' | 'cancelled' = 'done';
