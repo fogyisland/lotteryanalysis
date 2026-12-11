@@ -92,7 +92,7 @@ afterAll(async () => {
   } finally {
     await admin.end();
   }
-});
+}, 120_000);
 
 describe('全新部署启动路径', () => {
   it('空库 → 建表 + 播种 → 8 个彩种与 9 个设置键，元数据完整', async () => {

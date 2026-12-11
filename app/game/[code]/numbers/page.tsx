@@ -5,6 +5,9 @@ import { getAnalysisData } from '../../../lib/analysis';
 import NumberChart from '../NumberChart';
 import Numbers from '../Numbers';
 import AnalysisTabs from '../../../components/AnalysisTabs';
+import RandomnessCard from '../../../components/RandomnessCard';
+import { getRandomnessReport } from '../../../../src/lib/lottery/randomness';
+import { pool } from '../../../../src/lib/db/client';
 
 export default async function NumbersPage({ params }: { params: Promise<{ code: string }> }) {
   const { code } = await params;
@@ -17,6 +20,8 @@ export default async function NumbersPage({ params }: { params: Promise<{ code: 
     : null;
   const analysis = await getAnalysisData(code, meta.mainMin, meta.mainMax, meta.specialRange?.min, meta.specialRange?.max);
   const draws = await recentDraws(code, 50);
+  // 随机性体检：只看本彩种的数据（各彩种号码范围与玩法都不同，不能混算）
+  const randomness = await getRandomnessReport(pool, code);
 
   const numberCount = meta.mainMax - meta.mainMin + 1;
   const totalOccurrences = freq.reduce((s, r) => s + r.count, 0);

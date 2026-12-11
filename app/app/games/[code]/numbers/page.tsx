@@ -6,6 +6,9 @@ import { getAnalysisData } from '@/app/lib/analysis';
 import NumberChart from '@/app/game/[code]/NumberChart';
 import Numbers from '@/app/game/[code]/Numbers';
 import AnalysisTabs from '@/app/components/AnalysisTabs';
+import RandomnessCard from '@/app/components/RandomnessCard';
+import { getRandomnessReport } from '@/src/lib/lottery/randomness';
+import { pool } from '@/src/lib/db/client';
 
 export default async function NumbersPage({ params }: { params: Promise<{ code: string }> }) {
   const { code } = await params;
@@ -18,6 +21,8 @@ export default async function NumbersPage({ params }: { params: Promise<{ code: 
     : null;
   const analysis = await getAnalysisData(code, meta.mainMin, meta.mainMax, meta.specialRange?.min, meta.specialRange?.max);
   const draws = await recentDraws(code, 50);
+  // 随机性体检：只看本彩种的数据（各彩种号码范围与玩法都不同，不能混算）
+  const randomness = await getRandomnessReport(pool, meta.code);
 
   const numberCount = meta.mainMax - meta.mainMin + 1;
   const totalOccurrences = freq.reduce((s, r) => s + r.count, 0); // 每个号码被开出的次数之和
@@ -131,6 +136,8 @@ export default async function NumbersPage({ params }: { params: Promise<{ code: 
       ) : (
         <AnalysisTabs data={analysis} />
       )}
+
+      <RandomnessCard report={randomness} />
 
       <div className="section-heading">
         <div><h2>近 50 期号码</h2><p>朱红表示主号码，玉青表示特别号码。</p></div>

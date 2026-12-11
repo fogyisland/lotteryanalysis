@@ -92,6 +92,16 @@ export default async function GameDetailPage({ params }: { params: Promise<{ cod
           </span>
           <span className="quick-link-arrow" aria-hidden="true">→</span>
         </Link>
+        <Link className="quick-link" href={`${base}/cover`}>
+          <span className="quick-link-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+          </span>
+          <span className="quick-link-text">
+            <strong>选号工具（覆盖矩阵）</strong>
+            <small>心水池 → 最省注数的覆盖组合</small>
+          </span>
+          <span className="quick-link-arrow" aria-hidden="true">→</span>
+        </Link>
       </nav>
       <div className="section-heading">
         <div><h2>最近 50 期开奖</h2><p>按开奖日期倒序排列，号码颜色仅用于区分主号与特别号。</p></div>

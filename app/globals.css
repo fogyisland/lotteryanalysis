@@ -1400,6 +1400,32 @@ code, pre {
   font-size: .84rem;
 }
 .predict-compare-summary strong { color: var(--emerald); }
+/* 覆盖矩阵工具（个人空间「选号工具」页） */
+.cover-tool { display: flex; flex-direction: column; gap: 18px; max-width: 1000px; }
+.cover-number-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(44px, 1fr));
+  gap: 6px;
+}
+.cover-number {
+  padding: 8px 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-raised);
+  color: var(--muted);
+  font-size: .84rem;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: border-color .15s, background .15s, color .15s;
+}
+.cover-number:hover { border-color: var(--jade); color: var(--fg); }
+.cover-number.picked {
+  background: var(--crimson);
+  border-color: var(--crimson);
+  color: #fff;
+  font-weight: 600;
+}
+
 /* 命中号码：描边高亮（不改底色，避免与主号/特别号配色冲突） */
 .ball.ball-hit {
   box-shadow:
