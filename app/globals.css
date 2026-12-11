@@ -1400,13 +1400,33 @@ code, pre {
   font-size: .84rem;
 }
 .predict-compare-summary strong { color: var(--emerald); }
-/* 命中的号码：描边高亮（不改底色，避免与主号/特别号配色冲突） */
+/* 命中号码：描边高亮（不改底色，避免与主号/特别号配色冲突） */
 .ball.ball-hit {
   box-shadow:
     inset 0 1px 0 rgba(255,255,255,.14),
     0 0 0 2px var(--emerald);
 }
 .predict-history-table { min-width: 900px; }
+
+/* 最近十期逐期对比（后台模型训练页） */
+.issue-compare-table { min-width: 880px; }
+.issue-compare-table th { white-space: nowrap; }
+.issue-compare-date {
+  display: block;
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: .72rem;
+}
+.issue-compare-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.issue-compare-hits {
+  color: var(--muted);
+  font-size: .72rem;
+  white-space: nowrap;
+}
 .predict-output-table { min-width: 600px; margin: 0; }
 .predict-output-table th { background: var(--surface-raised); color: var(--muted); }
 .predict-output-table td, .predict-output-table th { padding: 12px 14px; }

@@ -36,6 +36,23 @@ import type { GameCode } from '../../../app/lib/games';
 /** 一次预测里记录每个版本的前几组推荐。 */
 const RECORDED_COMBO_COUNT = 3;
 
+/**
+ * 每个彩种保留最近多少期的预测记录。
+ *
+ * 逐期对比只看最近十期 —— 再往前的样本对「哪个模型更准」没有额外信息量
+ * （几十期就能看出差异），留着只是让表无限增长。
+ */
+export const PREDICTION_KEEP_ISSUES = 10;
+
+/**
+ * 「还没对上开奖」的预测最多留多久（天）。
+ *
+ * 正常情况下它们会在对应期开奖后被 evaluatePendingPredictions 打分；
+ * 如果那一期始终没入库（例如当期停开），这些行会永远挂着 —— 超过这个天数
+ * 就清掉，免得它们一直占着 pending。
+ */
+export const PENDING_MAX_AGE_DAYS = 30;
+
 /** 评测用的温度固定为 1.0：所有版本（含 current）必须用同一套标定才能比较。 */
 const EVAL_TEMPERATURE = 1;
 
@@ -416,6 +433,198 @@ export async function getModelLeaderboard(
       specialHits: Number(row.special_hits ?? 0),
     };
   });
+}
+
+/**
+ * 清理历史预测记录：只保留最近 PREDICTION_KEEP_ISSUES 期，外加清理长期没打分的。
+ *
+ * 两类垃圾：
+ *   1. 已打分但超出最近十期的 —— 逐期对比用不到，留着只让表变大。
+ *   2. 一直没打分的（超过 PENDING_MAX_AGE_DAYS 天）—— 对应期多半没入库，
+ *      再等也没意义。
+ *
+ * 返回删掉的行数（两类合计）。
+ */
+export async function pruneOldPredictions(
+  db: Db,
+  gameCode: GameCode,
+  keepIssues: number = PREDICTION_KEEP_ISSUES,
+): Promise<number> {
+  const keep = Math.max(1, Math.floor(keepIssues));
+
+  // 1) 已打分但不在最近 N 期内的。
+  //    MySQL 不允许 DELETE 的子查询直接引用同一张表 → 包一层派生表。
+  const [scored] = await db.query(
+    `DELETE FROM model_predictions
+      WHERE game_code = ?
+        AND issue IS NOT NULL
+        AND issue NOT IN (
+          SELECT issue FROM (
+            SELECT DISTINCT issue
+              FROM model_predictions
+             WHERE game_code = ? AND issue IS NOT NULL AND scored_at IS NOT NULL
+             ORDER BY issue DESC
+             LIMIT ?
+          ) recent
+        )`,
+    [gameCode, gameCode, keep],
+  );
+
+  // 2) 长期没打分的（还没对上开奖的）。
+  const [pending] = await db.query(
+    `DELETE FROM model_predictions
+      WHERE game_code = ?
+        AND scored_at IS NULL
+        AND predicted_at < DATE_SUB(NOW(), INTERVAL ? DAY)`,
+    [gameCode, PENDING_MAX_AGE_DAYS],
+  );
+
+  const removed =
+    ((scored as { affectedRows?: number }).affectedRows ?? 0) +
+    ((pending as { affectedRows?: number }).affectedRows ?? 0);
+  return removed;
+}
+
+/** 一个模型在一期上的预测与得分（对比表的一格）。 */
+export interface IssueCompareCell {
+  version: string;
+  label: string;
+  isCurrent: boolean;
+  /** Top1 组合的主号。 */
+  numbers: number[];
+  /** Top1 组合的特别号。 */
+  special: number[];
+  /** 命中的主号个数（未打分时 null）。 */
+  hits: number | null;
+  /** 特别号是否命中（未打分或无特别号时 null）。 */
+  specialHit: boolean | null;
+  /** Brier 校准分（未打分时 null）。 */
+  brier: number | null;
+}
+
+/** 一期的对比：行头是这期的实际号码，格子是各模型的预测。 */
+export interface IssueCompareRow {
+  issue: string;
+  drawDate: string;
+  /** 实际开奖的主号。 */
+  actualMain: number[];
+  /** 实际开奖的特别号。 */
+  actualSpecial: number[];
+  cells: IssueCompareCell[];
+}
+
+/**
+ * 最近 N 期的**逐期对比**：每一期一行，每个模型版本一格。
+ *
+ * 与排行榜（getModelLeaderboard，按版本聚合）互补：排行榜回答「哪个模型更准」，
+ * 这里回答「具体到某一期，各模型分别猜了什么、命中几个」。
+ */
+export async function getIssueComparison(
+  db: Db,
+  gameCode: GameCode,
+  limit: number = PREDICTION_KEEP_ISSUES,
+): Promise<IssueCompareRow[]> {
+  const keep = Math.max(1, Math.min(100, Math.floor(limit)));
+
+  // 最近 N 期（只取已打分的 —— 没开奖的期没有可比的东西）
+  const [issueRows] = await db.query(
+    `SELECT issue, MAX(draw_date) AS draw_date
+       FROM model_predictions
+      WHERE game_code = ? AND issue IS NOT NULL AND scored_at IS NOT NULL
+      GROUP BY issue
+      ORDER BY issue DESC
+      LIMIT ?`,
+    [gameCode, keep],
+  );
+  const issues = (issueRows as Array<{ issue: string; draw_date: string }>)
+    .filter((row) => row.issue);
+  if (issues.length === 0) return [];
+
+  const issueList = issues.map((row) => row.issue);
+  const placeholders = issueList.map(() => '?').join(', ');
+
+  // 这些期里各模型的预测与得分
+  const [predRows] = await db.query(
+    `SELECT version, is_current, issue, top_combos, special_picks, hits, special_hit, brier
+       FROM model_predictions
+      WHERE game_code = ? AND issue IN (${placeholders})
+      ORDER BY issue DESC, is_current DESC, version ASC`,
+    [gameCode, ...issueList],
+  );
+  const predictions = predRows as Array<{
+    version: string;
+    is_current: number;
+    issue: string;
+    top_combos: string;
+    special_picks: string | null;
+    hits: number | null;
+    special_hit: number | null;
+    brier: number | null;
+  }>;
+
+  // 实际开奖号码（行头）
+  const [drawRows] = await db.query(
+    `SELECT issue, numbers_main, numbers_special
+       FROM draws
+      WHERE game_code = ? AND issue IN (${placeholders})`,
+    [gameCode, ...issueList],
+  );
+  const actuals = new Map<string, { main: number[]; special: number[] }>();
+  for (const row of drawRows as Array<{
+    issue: string;
+    numbers_main: string;
+    numbers_special: string;
+  }>) {
+    actuals.set(row.issue, {
+      main: parseNumbers(row.numbers_main),
+      special: parseNumbers(row.numbers_special),
+    });
+  }
+
+  const labels = new Map(listUsableModels(gameCode).map((m) => [m.version, m.label]));
+
+  return issues.map((row) => {
+    const cells: IssueCompareCell[] = predictions
+      .filter((pred) => pred.issue === row.issue)
+      .map((pred) => {
+        const combos = parseCombos(pred.top_combos);
+        const top1 = combos[0] ?? [];
+        return {
+          version: pred.version,
+          label: labels.get(pred.version)
+            ?? (pred.version === 'current' ? '当前模型' : `版本 ${pred.version}`),
+          isCurrent: pred.is_current === 1,
+          numbers: top1,
+          special: pred.special_picks ? parseNumbers(pred.special_picks) : [],
+          hits: pred.hits,
+          specialHit: pred.special_hit === null || pred.special_hit === undefined
+            ? null
+            : pred.special_hit === 1,
+          brier: pred.brier,
+        };
+      });
+    const actual = actuals.get(row.issue);
+    return {
+      issue: row.issue,
+      drawDate: row.draw_date,
+      actualMain: actual?.main ?? [],
+      actualSpecial: actual?.special ?? [],
+      cells,
+    };
+  });
+}
+
+/** 解析 top_combos（JSON 的号码数组数组）。 */
+function parseCombos(raw: string): number[][] {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((combo): combo is unknown[] => Array.isArray(combo))
+      .map((combo) => combo.map(Number).filter((n) => Number.isFinite(n)));
+  } catch {
+    return [];
+  }
 }
 
 function parseNumbers(raw: string): number[] {
