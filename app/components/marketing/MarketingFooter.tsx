@@ -29,12 +29,13 @@ export default function MarketingFooter() {
             <ul className={styles.list}>
               <li><a href={SITE.github} target="_blank" rel="noopener noreferrer">GitHub</a></li>
               <li><a href={`${SITE.github}/blob/main/docs/mcp.md`} target="_blank" rel="noopener noreferrer">接入说明 ↗</a></li>
+              <li><a href={`${SITE.github}/blob/main/LICENSE`} target="_blank" rel="noopener noreferrer">开源许可（Apache 2.0）↗</a></li>
               <li><a href={SITE.github} target="_blank" rel="noopener noreferrer">问题反馈与源码 ↗</a></li>
             </ul>
           </div>
         </div>
         <div className={styles.bottom}>
-          <span>© 2026 {SITE.name} · Apache 2.0 · 开源透明</span>
+          <span>© 2026 徐鹏 · {SITE.name} · Apache 2.0 · 开源透明</span>
         </div>
       </Container>
     </footer>

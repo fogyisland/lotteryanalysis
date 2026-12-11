@@ -83,6 +83,9 @@ ROOT_FILES = [
     'proxy.ts',        # Next 16 的 middleware（放在仓库根）
     '.env.example',
     'vitest.config.ts',
+    # Apache 2.0 第 4(a) 条：分发时必须附带许可证副本 —— 交付包不给就不合规。
+    'LICENSE',
+    'NOTICE',
 ]
 
 # 包内绝不能出现的东西（自检用）
@@ -253,6 +256,8 @@ def verify_bundle(target: str) -> None:
         'package.json', 'package-lock.json', 'next.config.ts', 'tsconfig.json',
         'proxy.ts', '.env.example', 'app', 'src', 'scripts', 'content', 'deploy',
         'src/scripts/collect.ts', 'scripts/train-lstm.ts', 'data/models',
+        # Apache 2.0 第 4(a) 条：分发时必须附带许可证副本
+        'LICENSE',
     ]
     for name in required:
         if not os.path.exists(os.path.join(target, name)):
