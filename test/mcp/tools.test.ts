@@ -115,6 +115,42 @@ describe('lottery_get_latest_draws / lottery_get_draw', () => {
     await expect(getLatestDraws('nope', 1, getTestPool())).rejects.toThrow(/未知彩种/);
   });
 
+  it('默认只返回现行分片；显式要 legacy 才给旧数据', async () => {
+    const pool = getTestPool();
+    await upsertGame(pool, { code: 'dlt', name: '超级大乐透', source: 'sporttery' });
+    await upsertDraws([
+      draw('dlt', '13001', '2013-06-01', [1, 2, 3, 4, 5], [6, 7]),
+      draw('dlt', '15001', '2015-06-01', [2, 3, 4, 5, 6], [7, 8]),
+    ]);
+
+    const current = await getLatestDraws('dlt', 10, pool);
+    expect(current).toHaveLength(1);
+    expect(current[0]!.issue).toBe('15001');
+    expect(current[0]!.shard).toBe('current');
+
+    const legacy = await getLatestDraws('dlt', 10, pool, 'legacy');
+    expect(legacy).toHaveLength(1);
+    expect(legacy[0]!.issue).toBe('13001');
+    expect(legacy[0]!.shard).toBe('legacy');
+
+    const all = await getLatestDraws('dlt', 10, pool, 'all');
+    expect(all).toHaveLength(2);
+  });
+
+  it('频次统计只看现行分片（旧数据不进统计）', async () => {
+    const pool = getTestPool();
+    await upsertGame(pool, { code: 'dlt', name: '超级大乐透', source: 'sporttery' });
+    await upsertDraws([
+      // 旧数据：主号全是 1（若被计入，1 号会变成热号）
+      draw('dlt', '13001', '2013-06-01', [1, 1, 1, 1, 1], [6, 7]),
+      draw('dlt', '15001', '2015-06-01', [2, 3, 4, 5, 6], [7, 8]),
+    ]);
+
+    const r = await analyzeFrequency('dlt', 100, pool);
+    expect(r.window).toBe(1);
+    expect(r.frequency.find((f) => f.num === 1)!.count).toBe(0);
+  });
+
   it('getDraw 返回奖级与中奖地区', async () => {
     const d = await getDraw('ssq', '2026080', getTestPool());
     expect(d.issue).toBe('2026080');

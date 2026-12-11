@@ -112,6 +112,29 @@
 3. **模型训练与预测**（`scripts/train-lstm.ts`、`src/lib/predict/run-predict.ts`）
    剔除更早的期次 —— 不拿已知有偏的数据去拟合模型。
 
+### 数据分片：隔离但不隐藏
+
+`src/lib/lottery/shards.ts` 把每个彩种的历史切成两片：
+
+| 分片 | 含义 | 参与运算 | 可查阅 |
+|---|---|---|---|
+| `current` 现行数据 | 口径与现行玩法一致 | ✅ 频次 / 检验 / 训练 / 预测 | ✅ |
+| `legacy` 历史遗留数据 | 已知有系统性偏差 | ❌ | ✅ |
+
+边界来自目录的 `trustedHistoryFrom`（目前只有大乐透填了 `2014-01-01`）；
+没有该字段的彩种只有一片，界面上不显示分片相关提示。
+
+三个查阅入口：
+
+- **号码分析页**（`/app/games/[code]/numbers`）：折叠的「历史遗留数据分片」
+  区块，写清隔离原因并列出该分片最近 30 期。
+- **后台数据管理**（`/admin/data`）：筛选栏加「数据分片」（全部 / 现行数据 /
+  历史遗留），属于遗留分片的行标「旧」，CSV 导出沿用同一筛选。
+  SQL 条件按彩种拼（边界在代码里而不在库里）：
+  遗留 = `(game_code='dlt' AND draw_date<'2014-01-01')`，现行 = `NOT(上述)`。
+- **MCP 工具** `lottery_get_latest_draws`：加可选参数 `shard`
+  （`current` 默认 / `legacy` / `all`），返回记录带 `shard` 字段。
+
 界面：号码分析页底部挂「随机性体检」卡片（`app/components/RandomnessCard.tsx`）；
 「选号工具」在彩种详情页 → `/app/games/[code]/cover`（纯前端计算，无需回服务端）。
 

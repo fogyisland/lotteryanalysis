@@ -1,6 +1,6 @@
 'use client';
 
-import { Fragment, useMemo, useState, useTransition } from 'react';
+import { Fragment, useCallback, useMemo, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import type { AdminDrawRow } from '../lib/admin-data';
 import { deleteDrawAction, deleteDrawsAction, updateDrawAction } from './(authed)/data/actions';
@@ -59,6 +59,7 @@ export function DrawsManager({
   page,
   pageSize,
   query,
+  legacyBoundaries = [],
 }: {
   draws: AdminDrawRow[];
   games: GameOption[];
@@ -66,6 +67,8 @@ export function DrawsManager({
   page: number;
   pageSize: number;
   query: Record<string, string>;
+  /** 有遗留分片的彩种及其边界（用于给行加「旧」标记）。 */
+  legacyBoundaries?: Array<{ code: string; legacyBefore: string }>;
 }) {
   const router = useRouter();
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -75,6 +78,17 @@ export function DrawsManager({
   const [isPending, startTransition] = useTransition();
 
   const gameName = useMemo(() => new Map(games.map((game) => [game.code, game.name])), [games]);
+  const legacyBefore = useMemo(
+    () => new Map(legacyBoundaries.map((b) => [b.code, b.legacyBefore])),
+    [legacyBoundaries],
+  );
+  const isLegacy = useCallback(
+    (draw: AdminDrawRow): boolean => {
+      const boundary = legacyBefore.get(draw.game_code);
+      return boundary !== undefined && draw.draw_date < boundary;
+    },
+    [legacyBefore],
+  );
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const allSelected = draws.length > 0 && draws.every((draw) => selected.has(drawKey(draw)));
 
@@ -222,6 +236,11 @@ export function DrawsManager({
                         <td>
                           <strong>{gameName.get(draw.game_code) ?? draw.game_code}</strong>
                           <span className="game-code">{draw.game_code}</span>
+                          {isLegacy(draw) && (
+                            <span className="admin-badge" title="历史遗留分片：不参与统计与模型训练">
+                              旧
+                            </span>
+                          )}
                         </td>
                         <td><code>{draw.issue}</code></td>
                         <td>{draw.draw_date}</td>

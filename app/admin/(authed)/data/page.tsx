@@ -1,6 +1,12 @@
 import { adminListGames } from '../../../lib/db';
-import { countAdminDraws, queryAdminDraws, queryDataStats } from '../../../lib/admin-data';
+import {
+  countAdminDraws,
+  queryAdminDraws,
+  queryDataStats,
+  type DrawShardFilter,
+} from '../../../lib/admin-data';
 import { pool } from '../../../../src/lib/db/client';
+import { listLegacyBoundaries } from '../../../../src/lib/lottery/shards';
 import { DrawsManager } from '../../DrawsManager';
 
 export const dynamic = 'force-dynamic';
@@ -10,7 +16,7 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 interface DataPageProps {
   searchParams: Promise<{
-    game?: string; issue?: string; from?: string; to?: string; page?: string;
+    game?: string; issue?: string; from?: string; to?: string; shard?: string; page?: string;
   }>;
 }
 
@@ -27,6 +33,11 @@ function parsePage(raw: string | undefined): number {
   return Math.min(value, 100000);
 }
 
+/** 分片筛选只认这三个值，其他一律当作「全部」。 */
+function parseShard(raw: string | undefined): DrawShardFilter {
+  return raw === 'current' || raw === 'legacy' ? raw : 'all';
+}
+
 export default async function DataPage({ searchParams }: DataPageProps) {
   const params = await searchParams;
   const gameFilter = params.game?.trim() || '';
@@ -34,13 +45,16 @@ export default async function DataPage({ searchParams }: DataPageProps) {
   // 非法日期直接丢弃，避免把脏字符串带进 SQL 参数（虽然已参数化，但保持筛选语义清晰）
   const fromFilter = params.from && DATE_RE.test(params.from) ? params.from : '';
   const toFilter = params.to && DATE_RE.test(params.to) ? params.to : '';
+  const shardFilter = parseShard(params.shard);
   const page = parsePage(params.page);
+  const legacyBoundaries = listLegacyBoundaries();
 
   const query = {
     game: gameFilter,
     issue: issueFilter,
     from: fromFilter,
     to: toFilter,
+    shard: shardFilter,
   };
 
   const [stats, games, draws, total] = await Promise.all([
@@ -51,6 +65,7 @@ export default async function DataPage({ searchParams }: DataPageProps) {
       keyword: issueFilter || undefined,
       from: fromFilter || undefined,
       to: toFilter || undefined,
+      shard: shardFilter,
       limit: PAGE_SIZE,
       offset: (page - 1) * PAGE_SIZE,
     }),
@@ -59,6 +74,7 @@ export default async function DataPage({ searchParams }: DataPageProps) {
       keyword: issueFilter || undefined,
       from: fromFilter || undefined,
       to: toFilter || undefined,
+      shard: shardFilter,
     }),
   ]);
 
@@ -180,11 +196,27 @@ export default async function DataPage({ searchParams }: DataPageProps) {
           <span>开奖日期止</span>
           <input type="date" name="to" defaultValue={toFilter} />
         </label>
+        <label className="admin-filter-field">
+          <span>数据分片</span>
+          <select name="shard" defaultValue={shardFilter}>
+            <option value="all">全部</option>
+            <option value="current">现行数据（参与统计）</option>
+            <option value="legacy">历史遗留（不参与统计）</option>
+          </select>
+        </label>
         <div className="admin-filter-actions">
           <button type="submit" className="btn">筛选</button>
           <a className="btn" href="/admin/data">重置</a>
         </div>
       </form>
+
+      {legacyBoundaries.length > 0 && (
+        <p className="admin-hint-note">
+          <span aria-hidden="true">ⓘ</span>
+          有分片的彩种：{legacyBoundaries.map((b) => `${b.code}（${b.legacyBefore} 之前为历史遗留）`).join('、')}。
+          历史遗留分片保留备查，但不参与频次统计、随机性检验与模型训练。
+        </p>
+      )}
 
       <DrawsManager
         draws={draws}
@@ -193,6 +225,7 @@ export default async function DataPage({ searchParams }: DataPageProps) {
         page={page}
         pageSize={PAGE_SIZE}
         query={query}
+        legacyBoundaries={legacyBoundaries}
       />
     </section>
   );

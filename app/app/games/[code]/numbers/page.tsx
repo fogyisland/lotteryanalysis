@@ -1,7 +1,7 @@
 import { notFound } from 'next/navigation';
 import Link from 'next/link';
 import { getGameMeta } from '@/app/lib/games';
-import { mainNumberFrequency, specialNumberFrequency, recentDraws } from '@/app/lib/db';
+import { mainNumberFrequency, specialNumberFrequency, recentDraws, listShardDraws, countShardDraws } from '@/app/lib/db';
 import { getAnalysisData } from '@/app/lib/analysis';
 import NumberChart from '@/app/game/[code]/NumberChart';
 import Numbers from '@/app/game/[code]/Numbers';
@@ -9,6 +9,7 @@ import AnalysisTabs from '@/app/components/AnalysisTabs';
 import RandomnessCard from '@/app/components/RandomnessCard';
 import { getRandomnessReport } from '@/src/lib/lottery/randomness';
 import { getTrustedHistoryFrom } from '@/src/lib/lottery/catalog';
+import { getDataShards } from '@/src/lib/lottery/shards';
 import { pool } from '@/src/lib/db/client';
 
 export default async function NumbersPage({ params }: { params: Promise<{ code: string }> }) {
@@ -25,6 +26,11 @@ export default async function NumbersPage({ params }: { params: Promise<{ code: 
   // 随机性体检：只看本彩种的数据（各彩种号码范围与玩法都不同，不能混算）
   const randomness = await getRandomnessReport(pool, meta.code);
   const trustedFrom = getTrustedHistoryFrom(meta.code);
+
+  // 旧数据分片：保留备查，但不参与任何运算。完整列表在后台「数据管理」。
+  const legacyShard = getDataShards(meta.code).find((s) => s.id === 'legacy') ?? null;
+  const legacyDraws = legacyShard ? await listShardDraws(meta.code, 'legacy', 30) : [];
+  const legacyCount = legacyShard ? await countShardDraws(meta.code, 'legacy') : 0;
 
   const numberCount = meta.mainMax - meta.mainMin + 1;
   const totalOccurrences = freq.reduce((s, r) => s + r.count, 0); // 每个号码被开出的次数之和
@@ -144,6 +150,40 @@ export default async function NumbersPage({ params }: { params: Promise<{ code: 
       )}
 
       <RandomnessCard report={randomness} />
+
+      {legacyShard && legacyCount > 0 && (
+        <details className="chart-frame">
+          <summary className="chart-title">
+            历史遗留数据分片（{legacyCount.toLocaleString('zh-CN')} 期 · 不参与统计）
+          </summary>
+          <p className="chart-sub" style={{ marginTop: '0.5rem' }}>
+            {legacyShard.note}
+          </p>
+          <div className="table-wrap" style={{ marginTop: '0.75rem' }}>
+            <table className="draws draws-detail">
+              <caption className="sr-only">{meta.name}历史遗留数据分片的开奖号码</caption>
+              <thead><tr><th>期号</th><th>开奖日期</th><th>开奖号码</th></tr></thead>
+              <tbody>
+                {legacyDraws.map((d) => {
+                  const main: string[] = JSON.parse(d.numbers_main);
+                  const special: string[] = JSON.parse(d.numbers_special);
+                  return (
+                    <tr key={d.issue}>
+                      <td><span className="issue-cell">{d.issue}</span></td>
+                      <td><span className="draw-date">{d.draw_date}</span></td>
+                      <td><Numbers main={main} special={special} hasSpecial={meta.hasSpecial} /></td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <p className="muted" style={{ marginTop: '0.5rem' }}>
+            这里只列出该分片最近 {legacyDraws.length} 期；全部 {legacyCount.toLocaleString('zh-CN')} 期
+            可在后台「数据管理」按「数据分片 = 历史遗留」筛选并导出。
+          </p>
+        </details>
+      )}
 
       <div className="section-heading">
         <div><h2>近 50 期号码</h2><p>朱红表示主号码，玉青表示特别号码。</p></div>

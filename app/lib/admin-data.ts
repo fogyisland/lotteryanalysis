@@ -1,5 +1,6 @@
 import type { Db } from '../../src/lib/db/client';
 import { firstRow } from '../../src/lib/db/util';
+import { listLegacyBoundaries } from '../../src/lib/lottery/shards';
 
 export interface AdminDataStats {
   gameCount: number;
@@ -44,6 +45,9 @@ export interface AdminDrawRow {
   batch_id: string | null;
 }
 
+/** 数据分片筛选：全部 / 现行数据（参与统计） / 历史遗留（不参与统计）。 */
+export type DrawShardFilter = 'all' | 'current' | 'legacy';
+
 export interface AdminDrawQuery {
   gameCode?: string;
   keyword?: string;
@@ -51,8 +55,31 @@ export interface AdminDrawQuery {
   from?: string;
   /** 开奖日期止（YYYY-MM-DD，含） */
   to?: string;
+  /** 按数据分片筛选（默认全部）。 */
+  shard?: DrawShardFilter;
   limit?: number;
   offset?: number;
+}
+
+/**
+ * 分片筛选的 SQL 条件。
+ *
+ * 分片边界在**代码里**（彩种目录的 trustedHistoryFrom），不在数据库里，
+ * 所以条件按彩种拼出来：
+ *   · 遗留分片 = OR(每个有分片的彩种：game_code = ? AND draw_date < 边界)
+ *   · 现行分片 = NOT(上面那个条件)
+ * 用 NOT 而不是逐个彩种列「现行」条件，是为了不影响目录里没有的彩种。
+ */
+function buildShardWhere(shard: DrawShardFilter): { sql: string; args: string[] } {
+  const boundaries = listLegacyBoundaries();
+  if (shard === 'all' || boundaries.length === 0) return { sql: '', args: [] };
+
+  const parts = boundaries.map(() => '(game_code = ? AND draw_date < ?)');
+  const legacySql = `(${parts.join(' OR ')})`;
+  const args = boundaries.flatMap((b) => [b.code, b.legacyBefore]);
+  return shard === 'legacy'
+    ? { sql: legacySql, args }
+    : { sql: `NOT ${legacySql}`, args };
 }
 
 function buildDrawWhere(options: AdminDrawQuery): { sql: string; args: Array<string | number> } {
@@ -74,6 +101,11 @@ function buildDrawWhere(options: AdminDrawQuery): { sql: string; args: Array<str
   if (options.to) {
     where.push('draw_date <= ?');
     args.push(options.to);
+  }
+  const shard = buildShardWhere(options.shard ?? 'all');
+  if (shard.sql) {
+    where.push(shard.sql);
+    args.push(...shard.args);
   }
   return { sql: where.length > 0 ? `WHERE ${where.join(' AND ')}` : '', args };
 }

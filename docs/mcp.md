@@ -122,7 +122,7 @@ npm run mcp          # 等价于 npx tsx src/scripts/mcp-server.ts
 | 工具 | 级别 | 说明 | 是否只读 |
 |---|---|---|---|
 | `lottery_list_games` | 查询 | 列出彩种（code / 名称 / 期数 / 最新开奖日期） | ✅ |
-| `lottery_get_latest_draws` | 查询 | 最近 N 期开奖（game_code, limit≤50） | ✅ |
+| `lottery_get_latest_draws` | 查询 | 最近 N 期开奖（game_code, limit≤50, shard=current/legacy/all） | ✅ |
 | `lottery_get_draw` | 查询 | 指定期详情（含奖级、中奖地区） | ✅ |
 | `lottery_analyze_frequency` | 查询 | 最近 N 期主号码频次（热号 / 冷号） | ✅ |
 | `lottery_predict` | 查询 | 跑预测引擎出推荐组合（数据不足 10 期会报错） | ✅ |
@@ -130,10 +130,20 @@ npm run mcp          # 等价于 npx tsx src/scripts/mcp-server.ts
 | `lottery_get_jobs` | 管理 | 最近采集任务状态 | ✅ |
 | `lottery_send_wecom_notification` | 管理 | 向企业微信群机器人推送自定义通知 | ❌ |
 
+### 数据分片（shard）
+
+大乐透 2014-01-01 之前的公开历史数据已知有系统性号码偏差，被隔离成
+**历史遗留分片**：保留备查，但**不参与**频次统计、随机性检验与模型训练。
+`lottery_get_latest_draws` 默认只返回现行分片（`shard=current`），
+需要查旧历史时显式传 `shard=legacy`；`all` 表示不分片。
+每条返回记录带 `shard` 字段（`current` / `legacy`），便于调用方自行标注。
+
 典型问法：
 
 - 「双色球最近 10 期开奖号码是什么？」→ `lottery_get_latest_draws`（查询令牌即可）
-- 「统计大乐透最近 200 期的热号冷号」→ `lottery_analyze_frequency`（查询令牌即可）
+- 「大乐透 2013 年的旧开奖记录还有吗？」→ `lottery_get_latest_draws` + `shard=legacy`
+- 「统计大乐透最近 200 期的热号冷号」→ `lottery_analyze_frequency`（查询令牌即可；
+  该工具固定只统计现行分片）
 - 「帮我预测一注快乐 8」→ `lottery_predict`（查询令牌即可）
 - 「采集一下全部彩种的最新开奖」→ `lottery_trigger_collection` + `lottery_get_jobs`（**管理令牌**）
 - 「往告警群推一条消息：今晚停机维护」→ `lottery_send_wecom_notification`（**管理令牌**）

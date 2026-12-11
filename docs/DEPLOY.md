@@ -658,6 +658,17 @@ optionalDependency：没有对应平台预编译 binding 时（例如 Windows + 
 纯 JS 后端功能一致，但训练慢一个数量级以上——100 epochs 约需数小时，
 适合低频离线训练，不适合频繁重训。训练日志首行会打印实际使用的后端。
 
+> **训练只在服务器上跑。** 训练脚本在没有原生后端时**默认拒绝执行**
+> （退出码 2），避免在开发机上误跑几小时的纯 JS 训练。
+> 确实需要本机冒烟验证时，显式加 `--allow-slow-backend`：
+>
+> ```bash
+> npm run train:lstm -- ssq --allow-slow-backend
+> ```
+>
+> 正常路径：服务器上 `/admin/train` →「开始训练」，或在服务器上执行
+> `npm run train:lstm -- <彩种>`。
+
 
 ### Without trained models
 

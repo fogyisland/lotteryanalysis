@@ -12,6 +12,7 @@ import {
   listGames, getLatestDraws, getDraw, analyzeFrequency,
   predict, triggerCollection, getJobs, sendWecomNotification,
 } from './tools';
+import { pool } from '../db/client';
 import { type McpScope } from './scopes';
 
 function ok(data: unknown) {
@@ -72,17 +73,23 @@ export function createMcpServer(scope: McpScope = 'manage'): McpServer {
       description:
         '查询指定彩种最近 N 期开奖号码。\n\n' +
         'Args:\n- game_code (string): 彩种 code，如 ssq、dlt（用 lottery_list_games 获取）\n' +
-        '- limit (number, 默认 5，1-50): 返回期数\n\n' +
-        'Returns: [{ issue, drawDate, numbersMain, numbersSpecial, salesAmount, poolAmount }]',
+        '- limit (number, 默认 5，1-50): 返回期数\n' +
+        '- shard (string, 默认 current): 数据分片 —— current=现行数据（参与统计与模型训练）、' +
+        'legacy=历史遗留数据（已知有系统性偏差，不参与任何运算，仅供查阅）、all=全部\n\n' +
+        'Returns: [{ issue, drawDate, numbersMain, numbersSpecial, salesAmount, poolAmount, shard }]',
       inputSchema: {
         game_code: z.string().min(1).describe('彩种 code，如 ssq'),
         limit: z.number().int().min(1).max(50).default(5).describe('返回期数'),
+        shard: z
+          .enum(['current', 'legacy', 'all'])
+          .default('current')
+          .describe('数据分片：current=现行数据（默认）、legacy=历史遗留（仅供查阅）、all=全部'),
       },
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
     },
-    async ({ game_code, limit }) => {
+    async ({ game_code, limit, shard }) => {
       try {
-        return ok(await getLatestDraws(game_code, limit));
+        return ok(await getLatestDraws(game_code, limit, pool, shard));
       } catch (e) {
         return fail(e);
       }

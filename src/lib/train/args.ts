@@ -6,10 +6,15 @@
 //   npx tsx scripts/train-lstm.ts --all
 //   npx tsx scripts/train-lstm.ts --game=ssq --epochs=50 --batch-size=32
 //   npx tsx scripts/train-lstm.ts --game=ssq --job-id=<uuid> --log-file=<path>
+//   npx tsx scripts/train-lstm.ts --game=ssq --allow-slow-backend   （本机冒烟用，见下）
 //
 // 注意：--job-id 由后台任务 runner 传入，用于把训练进度写回 model_train_jobs；
 // --log-file 只用于命令行手动训练时把 stdout 镜像到文件，后台任务直接
 // 通过 spawn 的文件描述符重定向日志，不需要该参数。
+//
+// --allow-slow-backend：默认**不允许**在没有 tfjs-node 原生 binding 的环境里
+// 训练（Windows 上装不上原生 binding，训练退回纯 JS，慢一个数量级以上）。
+// 训练应该在服务器上跑；确实要在本机冒烟验证时才显式加这个开关。
 
 import type { GameCode } from '../../../app/lib/games';
 
@@ -28,6 +33,13 @@ export interface TrainArgs {
   batchSize: number | null;
   jobId: string | null;
   logFile: string | null;
+  /**
+   * 允许在没有原生后端（纯 JS）的环境里训练。
+   *
+   * 默认 false：没有 tfjs-node 原生 binding 时训练慢一个数量级以上
+   * （100 epochs 要几小时），训练应该放在有原生后端的服务器上跑。
+   */
+  allowSlowBackend: boolean;
 }
 
 export class TrainArgsError extends Error {}
@@ -48,11 +60,16 @@ export function parseTrainArgs(argv: string[]): TrainArgs {
     batchSize: null,
     jobId: null,
     logFile: null,
+    allowSlowBackend: false,
   };
 
   for (const arg of argv) {
     if (arg === '--all') {
       parsed.all = true;
+      continue;
+    }
+    if (arg === '--allow-slow-backend') {
+      parsed.allowSlowBackend = true;
       continue;
     }
     if (arg.startsWith('--game=')) {

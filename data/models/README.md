@@ -12,14 +12,18 @@ Trained LSTM artifacts per game.
 
 ## Generate
 
-后台（推荐）：
+**训练在服务器上跑**（有 `@tensorflow/tfjs-node` 原生后端，快一个数量级以上）。
+本机（Windows 装不上原生 binding，训练退回纯 JS、慢得离谱）默认拒绝训练，
+脚本会直接退出并提示改到服务器跑；确实要冒烟验证时显式加 `--allow-slow-backend`。
+
+后台（推荐，在服务器上执行）：
 
 1. 管理员登录 `/admin/login`
 2. 打开 `/admin/train`
 3. 选择彩种 → 点击「开始训练」
 4. 在「训练记录」里查看日志/取消任务
 
-命令行：
+命令行（在服务器上执行）：
 
 ```bash
 npm run train:lstm -- ssq    # one game
@@ -39,15 +43,15 @@ npm run train:lstm -- ssq --epochs=50 --batch-size=32
 
 ## 导出与导入
 
-本机训练、服务器使用：
+模型迁移（服务器 → 服务器，或把已训好的产物搬到另一台机器）：
 
 ```bash
-# 服务器不需要数据库历史数据，只需模型产物
+# 目标机器不需要数据库历史数据，只需模型产物
 npm run model:bundle -- ssq
 # 默认输出 data/models/lottery-model-ssq-<时间>.zip
 ```
 
-然后管理员打开 `/admin/train`，把 ZIP 上传到「模型迁移 → 导入本地训练的模型」。
+然后管理员打开 `/admin/train`，把 ZIP 上传到「模型迁移 → 导入模型」。
 导入会校验 `model.json` 的 `weightsManifest` 与权重文件字节数，校验通过后替换
 `data/models/<彩种>-model.json` 与 `<彩种>-weights.bin`，下一次预测自动生效。
 
@@ -61,4 +65,4 @@ npm run model:bundle -- ssq
 优先使用 `@tensorflow/tfjs-node` 原生后端。它是 optionalDependency：
 平台没有可用预编译包时（例如 Windows + Node 25），训练与推理都会自动退回
 纯 JS 的 `@tensorflow/tfjs`（功能一致，但明显变慢）。训练日志首行会打印
-实际后端名称。
+实际后端名称；**训练脚本在没有原生后端时默认拒绝执行**（见上）。

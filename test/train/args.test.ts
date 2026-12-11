@@ -5,6 +5,7 @@ describe('parseTrainArgs', () => {
   it('解析位置参数形式的彩种', () => {
     expect(parseTrainArgs(['ssq'])).toMatchObject({
       gameCode: 'ssq', all: false, epochs: null, batchSize: null, jobId: null, logFile: null,
+      allowSlowBackend: false,
     });
   });
 
@@ -23,7 +24,12 @@ describe('parseTrainArgs', () => {
       batchSize: 16,
       jobId: 'uuid-1',
       logFile: 'data/raw/train.log',
+      allowSlowBackend: false,
     });
+  });
+
+  it('--allow-slow-backend 显式允许在慢后端上训练', () => {
+    expect(parseTrainArgs(['ssq', '--allow-slow-backend']).allowSlowBackend).toBe(true);
   });
 
   it('支持 --all', () => {

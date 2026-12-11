@@ -1,12 +1,17 @@
 import type { NextRequest } from 'next/server';
 import { pool } from '../../../../../src/lib/db/client';
 import { getAdminSession, forbiddenResponse } from '../../../../../src/lib/auth/admin-api';
-import { queryAdminDrawsForExport } from '../../../../lib/admin-data';
+import { queryAdminDrawsForExport, type DrawShardFilter } from '../../../../lib/admin-data';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** 分片筛选只认这三个值，其他一律当作「全部」。 */
+function parseShard(raw: string | null): DrawShardFilter {
+  return raw === 'current' || raw === 'legacy' ? raw : 'all';
+}
 
 function csvField(value: string): string {
   if (/[",\r\n]/.test(value)) return `"${value.replace(/"/g, '""')}"`;
@@ -43,6 +48,7 @@ export async function GET(request: NextRequest): Promise<Response> {
   const toRaw = sp.get('to')?.trim() || '';
   const from = DATE_RE.test(fromRaw) ? fromRaw : undefined;
   const to = DATE_RE.test(toRaw) ? toRaw : undefined;
+  const shard = parseShard(sp.get('shard'));
 
   try {
     const rows = await queryAdminDrawsForExport(pool, {
@@ -50,6 +56,7 @@ export async function GET(request: NextRequest): Promise<Response> {
       keyword: issue,
       from,
       to,
+      shard,
     });
 
     const header = ['彩种', '期号', '开奖日期', '主号码', '特殊号码', '销售额', '奖池', '采集时间'];

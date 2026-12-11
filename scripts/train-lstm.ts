@@ -29,6 +29,7 @@ import { makeVersion, deleteModelVersion, MAX_MODEL_VERSIONS } from '../src/lib/
 import { loadTf, saveModelToDir } from '../src/lib/predict/tf';
 import { deriveSeed, withSeededRandom } from '../src/lib/train/reproducible';
 import { CpuGuard, maxCpuRatioFromEnv } from '../src/lib/train/cpu-guard';
+import { checkTrainingBackend, SLOW_BACKEND_NOTICE } from '../src/lib/train/backend';
 import type { Db } from '../src/lib/db/client';
 import {
   DEFAULT_BATCH_SIZE, DEFAULT_EPOCHS, TrainArgsError, parseTrainArgs, type TrainArgs,
@@ -114,6 +115,24 @@ interface TrainOneOptions {
   epochs?: number;
   batchSize?: number;
   jobId?: string;
+  /**
+   * 允许在没有 tfjs-node 原生 binding 的环境里训练。
+   *
+   * 默认 false —— 训练应该放在有原生后端的服务器上跑；本机（Windows 装不上
+   * 原生 binding）默认直接拒绝，避免误跑几小时的纯 JS 训练。
+   */
+  allowSlowBackend?: boolean;
+}
+
+/**
+ * 没有原生后端时的拒绝提示。
+ *
+ * 退出码 2 表示「环境不对」而不是「训练失败」—— 后台任务 runner 会把它
+ * 记成失败并写进日志，管理员一看就知道是环境问题而不是训练问题。
+ */
+function refuseSlowBackend(): never {
+  console.error(SLOW_BACKEND_NOTICE);
+  process.exit(2);
 }
 
 /**
@@ -157,6 +176,9 @@ export async function trainOne(
   console.log(
     `[train-lstm] TensorFlow 后端：${native ? 'tfjs-node（原生）' : 'tfjs（纯 JS，明显较慢）'}`,
   );
+  // 没有原生后端时默认拒绝训练：训练应该在服务器上跑（本机 = 开发机）。
+  const backend = checkTrainingBackend(native, options.allowSlowBackend ?? false);
+  if (!backend.allowed) refuseSlowBackend();
   const { pool } = await import('../src/lib/db/client');
 
   // 取最近 5000 期，外层按时间正序：LSTM 的序列方向必须是「旧 → 新」。
@@ -447,7 +469,7 @@ async function main(): Promise<void> {
   } catch (error) {
     if (error instanceof TrainArgsError) {
       console.error(`[train-lstm] ${error.message}`);
-      console.error('Usage: npm run train:lstm -- <gameCode> | --all [--epochs=N] [--batch-size=N]');
+      console.error('Usage: npm run train:lstm -- <gameCode> | --all [--epochs=N] [--batch-size=N] [--allow-slow-backend]');
       process.exitCode = 1;
       return;
     }
@@ -460,6 +482,7 @@ async function main(): Promise<void> {
     epochs: args.epochs ?? undefined,
     batchSize: args.batchSize ?? undefined,
     jobId: args.jobId ?? undefined,
+    allowSlowBackend: args.allowSlowBackend,
   };
 
   let status: 'done' | 'failed' | 'cancelled' = 'done';

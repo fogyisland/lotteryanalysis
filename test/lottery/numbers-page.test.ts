@@ -84,4 +84,31 @@ describe('号码分析页', () => {
     expect(html).toContain('随机性体检');
     expect(html).toContain('2014-01-01');
   });
+
+  it('旧数据分片：保留可查，但标明不参与统计', async () => {
+    // 2013 年（遗留分片）20 期 + 2015 年（现行）20 期
+    await insertUniformDraws('dlt', '130', 20, 5, 35, (i) => `2013-06-${String((i % 28) + 1).padStart(2, '0')}`);
+    await insertUniformDraws('dlt', '150', 20, 5, 35, (i) => `2015-06-${String((i % 28) + 1).padStart(2, '0')}`);
+
+    const { default: Page } = await import('../../app/app/games/[code]/numbers/page');
+    const html = renderToString(await Page({ params: Promise.resolve({ code: 'dlt' }) }));
+
+    expect(html).toContain('历史遗留数据分片');
+    expect(html).toContain('不参与统计');
+    // 隔离原因要写在页面上
+    expect(html).toContain('上游');
+    // 旧数据本身要列出来（期号可见）
+    expect(html).toContain('130000');
+    expect(html).toContain('130019');
+  });
+
+  it('没有分片的彩种不显示旧数据区块', async () => {
+    await insertUniformDraws('ssq', '202', 200, 6, 33, (i) => `2026-01-${String((i % 28) + 1).padStart(2, '0')}`);
+
+    const { default: Page } = await import('../../app/app/games/[code]/numbers/page');
+    const html = renderToString(await Page({ params: Promise.resolve({ code: 'ssq' }) }));
+
+    expect(html).toContain('随机性体检');
+    expect(html).not.toContain('历史遗留数据分片');
+  });
 });

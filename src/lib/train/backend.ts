@@ -1,0 +1,37 @@
+// src/lib/train/backend.ts
+//
+// 训练准入检查：没有 tfjs-node 原生后端时，不该在本机训练。
+//
+// 背景：训练要吃满 CPU，Windows 上装不上 `@tensorflow/tfjs-node` 的原生
+// binding，训练退回纯 JS 后端 —— 慢一个数量级以上（100 epochs 要几小时），
+// 而且是在开发机上跑。训练应该放在有原生后端的服务器上。
+//
+// 所以这里把「能不能训练」变成一个显式判断：默认拒绝，命令行显式加
+// `--allow-slow-backend` 才放行（用于本机冒烟验证）。
+
+/** 没有原生后端时的提示（脚本直接打这一段，退出码 2）。 */
+export const SLOW_BACKEND_NOTICE = [
+  '[train-lstm] 拒绝训练：当前环境没有 tfjs-node 原生后端。',
+  '  纯 JS 后端慢一个数量级以上（100 epochs 要几小时），训练请在服务器上跑：',
+  '    · 后台：/admin/train → 选择彩种 → 「开始训练」',
+  '    · 命令行（服务器上）：npm run train:lstm -- <gameCode>',
+  '  确实要在本机冒烟验证时，显式加 --allow-slow-backend。',
+].join('\n');
+
+export interface BackendCheck {
+  /** 是否允许训练。 */
+  allowed: boolean;
+  /** 拒绝时的提示（允许时为 null）。 */
+  message: string | null;
+}
+
+/**
+ * 训练准入检查。
+ *
+ * @param native           是否有 tfjs-node 原生后端
+ * @param allowSlowBackend 是否显式允许在慢后端上训练（--allow-slow-backend）
+ */
+export function checkTrainingBackend(native: boolean, allowSlowBackend: boolean): BackendCheck {
+  if (native || allowSlowBackend) return { allowed: true, message: null };
+  return { allowed: false, message: SLOW_BACKEND_NOTICE };
+}

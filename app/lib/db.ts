@@ -7,6 +7,7 @@ import {
 } from '../../src/lib/analysis/frequency';
 import { queryAdminListGames as _queryAdminListGames, queryRecentFetchTimes as _queryRecentFetchTimes, type GameAdminRow } from './admin-queries';
 import { MAX_DRAW_BUCKETS, type RawTrendBucket, type TrendAggregate, type TrendGranularity } from './trend';
+import { getDataShards, type ShardId } from '../../src/lib/lottery/shards';
 export type { GameAdminRow } from './admin-queries';
 
 /**
@@ -101,6 +102,59 @@ export async function recentDraws(code: string, limit = 30): Promise<DrawRow[]> 
     [code, limit],
   );
   return rows as DrawRow[];
+}
+
+/**
+ * 按数据分片取开奖记录（默认现行分片）。
+ *
+ * 分片边界来自彩种目录（src/lib/lottery/shards.ts），不在数据库里，
+ * 所以这里把分片翻译成日期条件再查。
+ */
+export async function listShardDraws(
+  code: string,
+  shard: ShardId = 'current',
+  limit = 30,
+  offset = 0,
+): Promise<DrawRow[]> {
+  const def = getDataShards(code).find((s) => s.id === shard);
+  const where: string[] = ['game_code = ?'];
+  const args: Array<string | number> = [code];
+  if (def?.from) {
+    where.push('draw_date >= ?');
+    args.push(def.from);
+  }
+  if (def?.to) {
+    where.push('draw_date < ?');
+    args.push(def.to);
+  }
+  const safeLimit = Math.max(1, Math.min(limit, 200));
+  const safeOffset = Math.max(0, offset);
+  const [rows] = await readPool.query(
+    `SELECT * FROM draws WHERE ${where.join(' AND ')}
+    ORDER BY draw_date DESC, issue DESC LIMIT ? OFFSET ?`,
+    [...args, safeLimit, safeOffset],
+  );
+  return rows as DrawRow[];
+}
+
+/** 按数据分片统计开奖期数。 */
+export async function countShardDraws(code: string, shard: ShardId = 'current'): Promise<number> {
+  const def = getDataShards(code).find((s) => s.id === shard);
+  const where: string[] = ['game_code = ?'];
+  const args: Array<string | number> = [code];
+  if (def?.from) {
+    where.push('draw_date >= ?');
+    args.push(def.from);
+  }
+  if (def?.to) {
+    where.push('draw_date < ?');
+    args.push(def.to);
+  }
+  const [rows] = await readPool.query(
+    `SELECT count(*) AS n FROM draws WHERE ${where.join(' AND ')}`,
+    args,
+  );
+  return Number((rows as Array<{ n: number | string }>)[0]?.n ?? 0);
 }
 
 /**

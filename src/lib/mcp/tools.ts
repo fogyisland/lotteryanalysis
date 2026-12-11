@@ -10,6 +10,7 @@ import { listRecentJobs } from '../jobs/db';
 import { runPredict, DEFAULT_WEIGHT_CONFIG } from '../predict/run-predict';
 import { GAME_META } from '../predict/game-meta';
 import { notifyManual } from '../notify/dispatch';
+import { getDataShards, getShardOfDraw, type ShardId } from '../lottery/shards';
 import type { GameCode } from '../../../app/lib/games';
 
 export interface DrawSummary {
@@ -19,6 +20,8 @@ export interface DrawSummary {
   numbersSpecial: number[];
   salesAmount: number | null;
   poolAmount: number | null;
+  /** 所属数据分片（现行 / 历史遗留）。历史遗留分片不参与统计与模型训练。 */
+  shard?: ShardId;
 }
 
 interface DrawRow {
@@ -85,15 +88,39 @@ export async function listGames(db: Db = pool) {
   }));
 }
 
-/** 最近 N 期开奖。 */
-export async function getLatestDraws(gameCode: string, limit = 5, db: Db = pool): Promise<DrawSummary[]> {
+/**
+ * 最近 N 期开奖。
+ *
+ * `shard` 默认只取**现行分片**（参与统计的那一片）；需要查旧历史时显式传
+ * `legacy`。分片边界来自彩种目录，不在数据库里，所以这里翻译成日期条件。
+ */
+export async function getLatestDraws(
+  gameCode: string,
+  limit = 5,
+  db: Db = pool,
+  shard: ShardId | 'all' = 'current',
+): Promise<DrawSummary[]> {
   const code = assertGameCode(gameCode);
+  const def = shard === 'all' ? null : getDataShards(code).find((s) => s.id === shard);
+  const where: string[] = ['game_code = ?'];
+  const args: Array<string | number> = [code];
+  if (def?.from) {
+    where.push('draw_date >= ?');
+    args.push(def.from);
+  }
+  if (def?.to) {
+    where.push('draw_date < ?');
+    args.push(def.to);
+  }
   const [rows] = await db.query(
     `SELECT issue, draw_date, numbers_main, numbers_special, sales_amount, pool_amount
-     FROM draws WHERE game_code = ? ORDER BY draw_date DESC LIMIT ?`,
-    [code, limit],
+     FROM draws WHERE ${where.join(' AND ')} ORDER BY draw_date DESC LIMIT ?`,
+    [...args, limit],
   );
-  return (rows as DrawRow[]).map(rowToDrawSummary);
+  return (rows as DrawRow[]).map((row) => ({
+    ...rowToDrawSummary(row),
+    shard: getShardOfDraw(code, row.draw_date),
+  }));
 }
 
 /** 指定期开奖详情（含奖级与中奖地区）。 */
@@ -119,6 +146,7 @@ export async function getDraw(gameCode: string, issue: string, db: Db = pool) {
   );
   return {
     ...rowToDrawSummary(draw),
+    shard: getShardOfDraw(code, draw.draw_date),
     prizeTiers: (tierRows as Array<Record<string, unknown>>).map((t) => ({
       tierKey: String(t.tier_key),
       tierLabel: String(t.tier_label),
@@ -133,13 +161,24 @@ export async function getDraw(gameCode: string, issue: string, db: Db = pool) {
   };
 }
 
-/** 最近 window 期主号码频次统计（热号 / 冷号）。 */
+/**
+ * 最近 window 期主号码频次统计（热号 / 冷号）。
+ *
+ * 只统计**现行分片** —— 历史遗留分片不参与任何统计结论。
+ */
 export async function analyzeFrequency(gameCode: string, window = 100, db: Db = pool) {
   const code = assertGameCode(gameCode);
   const meta = GAME_META[code];
+  const current = getDataShards(code).find((s) => s.id === 'current');
+  const where: string[] = ['game_code = ?'];
+  const args: Array<string | number> = [code];
+  if (current?.from) {
+    where.push('draw_date >= ?');
+    args.push(current.from);
+  }
   const [rows] = await db.query(
-    `SELECT numbers_main FROM draws WHERE game_code = ? ORDER BY draw_date DESC LIMIT ?`,
-    [code, window],
+    `SELECT numbers_main FROM draws WHERE ${where.join(' AND ')} ORDER BY draw_date DESC LIMIT ?`,
+    [...args, window],
   );
   const draws = (rows as Array<{ numbers_main: string }>).map((r) =>
     JSON.parse(r.numbers_main).map(Number),
