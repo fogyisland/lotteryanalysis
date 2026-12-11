@@ -69,6 +69,22 @@ export default async function TrainLogPage({
           <div className="log-meta-item"><dt>UUID</dt><dd><code>{job.jobUuid}</code></dd></div>
           <div className="log-meta-item"><dt>彩种</dt><dd>{job.gameCode}</dd></div>
           <div className="log-meta-item"><dt>轮数</dt><dd>{job.options.epochs ?? '默认'}</dd></div>
+          <div className="log-meta-item">
+            <dt>载入期数</dt>
+            <dd>{job.trainDraws !== null ? job.trainDraws.toLocaleString('zh-CN') : '—'}</dd>
+          </div>
+          <div className="log-meta-item">
+            <dt>最终损失</dt>
+            <dd>{job.finalLoss !== null ? job.finalLoss.toFixed(4) : '—'}</dd>
+          </div>
+          <div className="log-meta-item">
+            <dt>数据快照</dt>
+            <dd>{job.dataSnapshot ?? '—'}</dd>
+          </div>
+          <div className="log-meta-item">
+            <dt>模型版本</dt>
+            <dd>{job.artifactVersion ?? '—'}</dd>
+          </div>
           <div className="log-meta-item"><dt>PID</dt><dd>{job.pid ?? '—'}</dd></div>
           <div className="log-meta-item"><dt>开始</dt><dd>{formatDateTime(job.startedAt)}</dd></div>
           <div className="log-meta-item"><dt>耗时</dt><dd>{jobDuration(job.startedAt, job.finishedAt)}</dd></div>

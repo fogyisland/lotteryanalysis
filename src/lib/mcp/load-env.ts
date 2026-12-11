@@ -62,6 +62,7 @@ export function loadEnvFiles(cwd: string = process.cwd()): void {
   candidates.push(join(cwd, '.env'));
   candidates.push(PLATFORM_ENV_FILE);
 
+  const loaded: string[] = [];
   for (const p of candidates) {
     if (!existsSync(p)) continue;
     // turbopackIgnore：路径是动态参数，Turbopack 无法静态判断它指向哪里，
@@ -70,5 +71,11 @@ export function loadEnvFiles(cwd: string = process.cwd()): void {
     for (const [key, val] of Object.entries(parsed)) {
       if (!(key in process.env)) process.env[key] = val;
     }
+    loaded.push(p);
+  }
+  // 打印读了哪些文件 —— 运维一眼能看出「配置到底从哪来的」。
+  // 走 stderr：MCP stdio 的 JSON-RPC 走 stdout，不能污染。
+  if (loaded.length > 0) {
+    console.error(`[env] 配置文件：${loaded.join('、')}`);
   }
 }

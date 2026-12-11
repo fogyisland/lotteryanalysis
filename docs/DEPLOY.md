@@ -676,6 +676,14 @@ optionalDependency：没有对应平台预编译 binding 时（例如 Windows + 
 > ```bash
 > LOTTERY_ENV_FILE=/var/lib/lottery/lottery.env npm run train:lstm -- ssq
 > ```
+>
+> 手工训练**不走** systemd 的 `nice +10` 与 `CPUQuota`（那两条只约束 systemd
+> 起的进程），4 核机器上它会跟 Web 服务抢核。手工跑时用 `CpuGuard` 的占空比
+> 兜底（默认 90%），建议压低一点、放在低峰期：
+>
+> ```bash
+> LOTTERY_CPU_MAX_RATIO=0.6 npm run train:lstm -- ssq
+> ```
 
 
 ### Without trained models

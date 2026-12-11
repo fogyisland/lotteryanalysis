@@ -296,6 +296,7 @@ export function TrainPanel({
                 <th>彩种</th>
                 <th>状态</th>
                 <th className="num">轮数</th>
+                <th className="num">载入期数</th>
                 <th>开始时间</th>
                 <th className="num">耗时</th>
                 <th>操作</th>
@@ -316,6 +317,9 @@ export function TrainPanel({
                       )}
                     </td>
                     <td className="num">{job.options.epochs ?? '—'}</td>
+                    <td className="num">
+                      {job.trainDraws !== null ? job.trainDraws.toLocaleString('zh-CN') : '—'}
+                    </td>
                     <td>{formatDateTime(job.startedAt)}</td>
                     <td className="num">{jobDuration(job.startedAt, job.finishedAt)}</td>
                     <td>
