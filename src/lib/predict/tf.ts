@@ -251,6 +251,7 @@ export function parseTrainingMeta(modelJsonRaw: string): ModelTrainingMeta | nul
     batchSize,
     finalLoss: num('finalLoss'),
     dataSnapshot: str('dataSnapshot'),
+    trainDraws: num('trainDraws'),
   };
 }
 

@@ -29,6 +29,7 @@ function trainJob(overrides: Partial<trainDb.TrainJob> = {}): trainDb.TrainJob {
     finalLoss: null,
     artifactVersion: null,
     dataSnapshot: null,
+    trainDraws: null,
     ...overrides,
   };
 }

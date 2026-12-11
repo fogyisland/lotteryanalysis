@@ -171,6 +171,7 @@ CREATE TABLE IF NOT EXISTS model_train_jobs (
   final_loss        DOUBLE       NULL,
   artifact_version  VARCHAR(64)  NULL,
   data_snapshot     VARCHAR(64)  NULL,
+  train_draws       INT          NULL,
   CONSTRAINT fk_train_jobs_user
     FOREIGN KEY (trigger_user_id) REFERENCES users(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -422,6 +423,9 @@ export async function applyMigrations(db: MySQLQueryable): Promise<void> {
     { name: 'final_loss', ddl: 'DOUBLE NULL' },
     { name: 'artifact_version', ddl: 'VARCHAR(64) NULL' },
     { name: 'data_snapshot', ddl: 'VARCHAR(64) NULL' },
+    // 载入训练的期数：知道「用了几期数据」才能判断模型的分量
+    // （dlt 剔掉旧历史分片后是 1945 期，与全量 2959 期不是一回事）。
+    { name: 'train_draws', ddl: 'INT NULL' },
   ]);
 
   // model_predictions 的概率分布与校准分（模型版本按校准度择优）。

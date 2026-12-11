@@ -85,6 +85,12 @@ export default function ModelTrainingCard({ gameCode, gameName, current, jobs }:
             <span className="chip-label">训练数据到</span>
             <span className="chip-value">{formatSnapshot(current.dataSnapshot)}</span>
           </div>
+          <div className="summary-chip">
+            <span className="chip-label">载入期数</span>
+            <span className="chip-value">
+              {current.trainDraws !== null ? `${current.trainDraws.toLocaleString('zh-CN')} 期` : '—'}
+            </span>
+          </div>
         </div>
       ) : (
         <p className="admin-hint-note">
@@ -104,6 +110,7 @@ export default function ModelTrainingCard({ gameCode, gameName, current, jobs }:
                 <th>开始时间</th>
                 <th>状态</th>
                 <th className="num">轮数</th>
+                <th className="num">载入期数</th>
                 <th className="num">最终损失</th>
                 <th>数据快照</th>
                 <th>模型版本</th>
@@ -119,6 +126,9 @@ export default function ModelTrainingCard({ gameCode, gameName, current, jobs }:
                     </span>
                   </td>
                   <td className="num">{job.options.epochs ?? '—'}</td>
+                  <td className="num">
+                    {job.trainDraws !== null ? job.trainDraws.toLocaleString('zh-CN') : '—'}
+                  </td>
                   <td className="num">
                     {job.finalLoss !== null ? job.finalLoss.toFixed(4) : '—'}
                   </td>

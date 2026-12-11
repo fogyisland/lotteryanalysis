@@ -14,6 +14,7 @@ const meta: ModelTrainingMeta = {
   batchSize: 32,
   finalLoss: 0.4611,
   dataSnapshot: '2026142@2026-12-10',
+  trainDraws: 3519,
 };
 
 describe('模型训练元数据', () => {
@@ -48,8 +49,13 @@ describe('模型训练元数据', () => {
   });
 
   it('finalLoss / dataSnapshot 可以缺省（老模型或训练未记录）', () => {
-    const partial = { ...meta, finalLoss: null, dataSnapshot: null };
+    const partial = { ...meta, finalLoss: null, dataSnapshot: null, trainDraws: null };
     const parsed = parseTrainingMeta(withTrainingMeta(JSON.stringify({}), partial));
     expect(parsed).toEqual(partial);
+  });
+
+  it('trainDraws 记录「载入训练的期数」', () => {
+    const raw = withTrainingMeta(JSON.stringify({}), meta);
+    expect(parseTrainingMeta(raw)?.trainDraws).toBe(3519);
   });
 });

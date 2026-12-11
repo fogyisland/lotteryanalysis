@@ -18,6 +18,7 @@ const meta: ModelTrainingMeta = {
   batchSize: 32,
   finalLoss: 0.4611,
   dataSnapshot: '2026142@2026-12-10',
+  trainDraws: 3519,
 };
 
 function job(overrides: Partial<TrainJob> = {}): TrainJob {
@@ -38,6 +39,7 @@ function job(overrides: Partial<TrainJob> = {}): TrainJob {
     finalLoss: 0.4611,
     artifactVersion: '20261211-113414-manual',
     dataSnapshot: '2026142@2026-12-10',
+    trainDraws: 3519,
     ...overrides,
   };
 }
@@ -72,8 +74,8 @@ describe('模型与训练记录卡片', () => {
     }));
     expect(html).toContain('均匀分布');
     expect(html).toContain('没有生效的深度学习模型');
-    // 没有训练记录就不渲染表格
-    expect(html).not.toContain('最终损失');
+    // 没有训练记录就不渲染表格（底部那段说明里也会提到「最终损失」，所以查表格而不是查词）
+    expect(html).not.toContain('<table');
   });
 
   it('训练记录表里出现失败状态与缺失值', () => {
@@ -92,10 +94,10 @@ describe('按彩种查训练记录', () => {
   it('只返回该彩种的记录，新的在前', async () => {
     const pool = getTestPool();
     await pool.query(
-      `INSERT INTO model_train_jobs (job_uuid, game_code, scope, status, started_at, log_path, options, final_loss, artifact_version, data_snapshot)
-       VALUES ('a', 'ssq', 'single', 'done', '2026-01-02 10:00:00', 'l/a.log', '{}', 0.5, 'v-a', 'iss-a@2026-01-01'),
-              ('b', 'ssq', 'single', 'done', '2026-01-01 10:00:00', 'l/b.log', '{}', 0.6, 'v-b', 'iss-b@2025-12-31'),
-              ('c', 'dlt', 'single', 'done', '2026-01-03 10:00:00', 'l/c.log', '{}', 0.7, 'v-c', 'iss-c@2026-01-02')`,
+      `INSERT INTO model_train_jobs (job_uuid, game_code, scope, status, started_at, log_path, options, final_loss, artifact_version, data_snapshot, train_draws)
+       VALUES ('a', 'ssq', 'single', 'done', '2026-01-02 10:00:00', 'l/a.log', '{}', 0.5, 'v-a', 'iss-a@2026-01-01', 3519),
+              ('b', 'ssq', 'single', 'done', '2026-01-01 10:00:00', 'l/b.log', '{}', 0.6, 'v-b', 'iss-b@2025-12-31', 3400),
+              ('c', 'dlt', 'single', 'done', '2026-01-03 10:00:00', 'l/c.log', '{}', 0.7, 'v-c', 'iss-c@2026-01-02', 1945)`,
     );
 
     const jobs = await listTrainJobsForGame('ssq', 10, pool);
@@ -104,6 +106,8 @@ describe('按彩种查训练记录', () => {
     expect(jobs[0]!.finalLoss).toBe(0.5);
     expect(jobs[0]!.artifactVersion).toBe('v-a');
     expect(jobs[0]!.dataSnapshot).toBe('iss-a@2026-01-01');
+    expect(jobs[0]!.trainDraws).toBe(3519);
     expect(jobs[1]!.jobUuid).toBe('b');
+    expect(jobs[1]!.trainDraws).toBe(3400);
   });
 });

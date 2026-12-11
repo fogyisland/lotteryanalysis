@@ -101,6 +101,7 @@ export default function PredictOutput({
           <span title="本次预测使用的深度学习模型，及其训练出处">
             深度学习模型：{result.dlModel.version}
             （{result.dlModel.epochs} 轮
+            {result.dlModel.trainDraws !== null ? ` · 训练 ${result.dlModel.trainDraws.toLocaleString('zh-CN')} 期` : ''}
             {result.dlModel.finalLoss !== null ? ` · loss ${result.dlModel.finalLoss.toFixed(4)}` : ''}
             {result.dlModel.dataSnapshot ? ` · 数据到 ${result.dlModel.dataSnapshot.split('@')[0]} 期` : ''}）
           </span>

@@ -356,6 +356,7 @@ export async function trainOne(
         batchSize,
         finalLoss: metrics.finalLoss,
         dataSnapshot: snapshot,
+        trainDraws: draws.length,
       };
       fs.writeFileSync(
         tmpModelJsonPath,
@@ -407,8 +408,9 @@ export async function trainOne(
         console.error(`[train-lstm] 清理旧版本失败（不影响本次训练）：${(error as Error).message}`);
       }
 
-      // 记录训练指标：最终损失 + 模型版本 + 数据快照。
-      // 数据快照是「训练时数据里的最后一期」，用来判断模型是否已经过时。
+      // 记录训练指标：最终损失 + 模型版本 + 数据快照 + 载入的期数。
+      // 数据快照是「训练时数据里的最后一期」，用来判断模型是否已经过时；
+      // 期数说明模型一共见过多少数据。
       if (jobId) {
         try {
           const { recordTrainMetrics } = await import('../src/lib/train/db');
@@ -416,6 +418,7 @@ export async function trainOne(
             finalLoss: metrics.finalLoss,
             artifactVersion: version,
             dataSnapshot: snapshot,
+            trainDraws: draws.length,
           });
         } catch (error) {
           console.error(`[train-lstm] 写入训练指标失败：${(error as Error).message}`);
@@ -426,7 +429,7 @@ export async function trainOne(
         `[train-lstm] ${gameCode}: 模型已保存到 ${modelPath(gameCode)}`
         + `（历史版本 ${version}，final loss=`
         + `${metrics.finalLoss === null ? '—' : metrics.finalLoss.toFixed(4)}，`
-        + `数据快照 ${snapshot}）`,
+        + `训练 ${draws.length} 期，数据快照 ${snapshot}）`,
       );
       return { artifactPath: modelPath(gameCode) };
     } finally {

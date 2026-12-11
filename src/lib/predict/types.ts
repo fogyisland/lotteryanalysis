@@ -52,6 +52,14 @@ export interface ModelTrainingMeta {
   finalLoss: number | null;
   /** 训练用到的数据快照（最后一期期号@日期）；用来判断模型是否过时。 */
   dataSnapshot: string | null;
+  /**
+   * 载入训练的期数（用了多少期数据）；没记到时为 null。
+   *
+   * 与数据快照配套：快照说「用到哪一期为止」，期数说「一共用了多少期」。
+   * 大乐透剔掉旧历史分片后是 1945 期而不是全量 2959 期 —— 不写下来，
+   * 看到模型的人无法判断它见过多少数据。
+   */
+  trainDraws: number | null;
 }
 
 export type WeightMode = 'manual' | 'adaptive';
