@@ -430,6 +430,13 @@ export async function applyMigrations(db: MySQLQueryable): Promise<void> {
     { name: 'probabilities', ddl: 'MEDIUMTEXT NULL' },
     { name: 'brier', ddl: 'DOUBLE NULL' },
   ]);
+
+  // predict_runs 的目标期号：这条预测针对的是哪一期、预计哪天开奖。
+  // 老记录没有这两列 → 列表里显示「—」，不影响别的功能。
+  await ensureColumns(db, 'predict_runs', [
+    { name: 'target_issue', ddl: 'VARCHAR(32) NULL' },
+    { name: 'target_draw_date', ddl: 'VARCHAR(32) NULL' },
+  ]);
 }
 
 /**

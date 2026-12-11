@@ -3,6 +3,7 @@ export type {
   PredictResult,
   PredictError,
   PredictResponse,
+  PredictTarget,
   WeightConfig,
   WeightMode,
   RuleWeights,

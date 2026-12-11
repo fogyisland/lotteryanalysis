@@ -36,6 +36,10 @@ export interface PredictRunListItem {
   weightMode: string;
   createdAt: string;
   summary: PredictRunSummaryPayload;
+  /** 这次预测针对的期号（老记录没有 → null）。 */
+  targetIssue: string | null;
+  /** 目标期的预计开奖日期。 */
+  targetDrawDate: string | null;
 }
 
 export interface PredictRunDetail extends PredictRunListItem {
@@ -109,9 +113,11 @@ export async function savePredictRun(
   },
 ): Promise<number> {
   const summary = buildSummary(input.result);
+  const target = input.result.target ?? null;
   const [inserted] = await db.query(
-    `INSERT INTO predict_runs (user_id, game_code, weight_mode, config, summary, result)
-     VALUES (?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO predict_runs
+       (user_id, game_code, weight_mode, config, summary, result, target_issue, target_draw_date)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       input.userId,
       input.gameCode,
@@ -119,6 +125,8 @@ export async function savePredictRun(
       JSON.stringify(input.config),
       JSON.stringify(summary),
       JSON.stringify(input.result),
+      target?.issue ?? null,
+      target?.drawDate ?? null,
     ],
   );
   const insertId = (inserted as { insertId: number }).insertId;
@@ -167,7 +175,7 @@ export async function listPredictRuns(
   }
 
   const [rows] = await db.query(
-    `SELECT id, game_code, weight_mode, summary, created_at
+    `SELECT id, game_code, weight_mode, summary, created_at, target_issue, target_draw_date
        FROM predict_runs
       WHERE ${where}
       ORDER BY id DESC
@@ -181,6 +189,12 @@ export async function listPredictRuns(
     weightMode: String(row.weight_mode),
     createdAt: formatDateTime(row.created_at),
     summary: parseSummary(row.summary),
+    targetIssue: row.target_issue === null || row.target_issue === undefined
+      ? null
+      : String(row.target_issue),
+    targetDrawDate: row.target_draw_date === null || row.target_draw_date === undefined
+      ? null
+      : String(row.target_draw_date),
   }));
 }
 
@@ -196,7 +210,8 @@ export async function getPredictRun(
   if (!Number.isInteger(id) || id <= 0) return null;
 
   const [rows] = await db.query(
-    `SELECT id, game_code, weight_mode, summary, config, result, created_at
+    `SELECT id, game_code, weight_mode, summary, config, result, created_at,
+            target_issue, target_draw_date
        FROM predict_runs
       WHERE id = ? AND user_id = ?
       LIMIT 1`,
@@ -215,6 +230,12 @@ export async function getPredictRun(
       weightMode: String(row.weight_mode),
       createdAt: formatDateTime(row.created_at),
       summary: parseSummary(row.summary),
+      targetIssue: row.target_issue === null || row.target_issue === undefined
+        ? null
+        : String(row.target_issue),
+      targetDrawDate: row.target_draw_date === null || row.target_draw_date === undefined
+        ? null
+        : String(row.target_draw_date),
       config,
       result,
     };

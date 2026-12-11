@@ -3,7 +3,9 @@ import { redirect } from 'next/navigation';
 import { getActiveSession } from '@/src/lib/auth/session';
 import { pool } from '@/src/lib/db/client';
 import { listPredictRuns, MAX_PREDICT_HISTORY } from '@/src/lib/predict/history';
+import { getDrawsForCompare, comparePrediction, type DrawForCompare } from '@/src/lib/predict/target';
 import { getGameMeta } from '@/app/lib/games';
+import type { GameCode } from '@/app/lib/games';
 
 export const dynamic = 'force-dynamic';
 
@@ -15,11 +17,36 @@ function ballKey(prefix: string, index: number, num: number): string {
   return `${prefix}-${index}-${num}`;
 }
 
+/**
+ * 批量取目标期号的真实开奖号码（对比用）。
+ *
+ * 按彩种分组查 —— 不同彩种的期号互不相干（"2026142" 是双色球的，"26141" 是大乐透的）。
+ */
+async function loadActualDraws(
+  runs: Array<{ gameCode: string; targetIssue: string | null }>,
+): Promise<Map<string, DrawForCompare>> {
+  const issuesByGame = new Map<string, string[]>();
+  for (const run of runs) {
+    if (!run.targetIssue) continue;
+    const list = issuesByGame.get(run.gameCode) ?? [];
+    list.push(run.targetIssue);
+    issuesByGame.set(run.gameCode, list);
+  }
+
+  const out = new Map<string, DrawForCompare>();
+  for (const [gameCode, issues] of issuesByGame) {
+    const draws = await getDrawsForCompare(pool, gameCode as GameCode, issues);
+    for (const [issue, draw] of draws) out.set(`${gameCode}:${issue}`, draw);
+  }
+  return out;
+}
+
 export default async function PredictionsPage() {
   const session = await getActiveSession();
   if (!session) redirect('/admin/login');
 
   const runs = await listPredictRuns(pool, session.userId, { limit: 50 });
+  const actuals = await loadActualDraws(runs);
 
   return (
     <>
@@ -32,6 +59,7 @@ export default async function PredictionsPage() {
           <h1 className="page-title">预测历史</h1>
           <p className="page-lede">
             登录状态下每次运行预测都会自动保存参数与结果快照，只保留最近 {MAX_PREDICT_HISTORY} 条。
+            每条记录都记着「预测针对哪一期」—— 该期开奖入库后，这里直接给出逐号对比。
             历史按人隔离，仅有本人可见；模型输出仅供统计实验参考。
           </p>
         </div>
@@ -46,26 +74,45 @@ export default async function PredictionsPage() {
         </div>
       ) : (
         <div className="table-wrap">
-          <table className="draws draws-detail">
+          <table className="draws draws-detail predict-history-table">
             <caption className="sr-only">最近 50 条预测历史</caption>
             <thead>
               <tr>
                 <th>保存时间</th>
                 <th>彩种</th>
-                <th>权重模式</th>
+                <th>目标期号</th>
                 <th>推荐组合（前 3 组）</th>
                 <th>特别号</th>
+                <th>与实际开奖对比</th>
                 <th>操作</th>
               </tr>
             </thead>
             <tbody>
               {runs.map((run) => {
                 const meta = getGameMeta(run.gameCode);
+                const top = run.summary.combos[0];
+                const actual = run.targetIssue
+                  ? actuals.get(`${run.gameCode}:${run.targetIssue}`) ?? null
+                  : null;
+                const comparison = actual && top
+                  ? comparePrediction(top.combo, top.special ?? [], actual)
+                  : null;
                 return (
                   <tr key={run.id}>
                     <td><span className="draw-date">{run.createdAt}</span></td>
                     <td><span className="issue-cell">{meta?.name ?? run.gameCode}</span></td>
-                    <td>{run.weightMode === 'manual' ? '手动权重' : '自适应'}</td>
+                    <td>
+                      {run.targetIssue ? (
+                        <span className="predict-target-cell">
+                          <strong>第 {run.targetIssue} 期</strong>
+                          {run.targetDrawDate && (
+                            <small>预计 {run.targetDrawDate}</small>
+                          )}
+                        </span>
+                      ) : (
+                        <span className="muted">—</span>
+                      )}
+                    </td>
                     <td>
                       <div className="predict-history-combos">
                         {run.summary.combos.map((combo, index) => (
@@ -94,6 +141,28 @@ export default async function PredictionsPage() {
                             <span className="ball ball-sm special" key={ballKey(`sp-${run.id}`, 0, num)}>{pad(num)}</span>
                           ))}
                         </span>
+                      ) : (
+                        <span className="muted">—</span>
+                      )}
+                    </td>
+                    <td>
+                      {comparison && actual ? (
+                        <span className="predict-compare">
+                          <span className="predict-compare-hits">
+                            主号命中 {comparison.mainHits}/{comparison.mainTotal}
+                            {comparison.specialHit !== null && (
+                              <> · 特别号{comparison.specialHit ? '命中' : '未中'}</>
+                            )}
+                          </span>
+                          <span className="predict-compare-actual">
+                            实际 {actual.numbersMain.map(pad).join(' ')}
+                            {actual.numbersSpecial.length > 0 && (
+                              <> + {actual.numbersSpecial.map(pad).join(' ')}</>
+                            )}
+                          </span>
+                        </span>
+                      ) : run.targetIssue ? (
+                        <span className="muted">待开奖入库</span>
                       ) : (
                         <span className="muted">—</span>
                       )}

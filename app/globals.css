@@ -1346,6 +1346,67 @@ code, pre {
   border-radius: 8px;
   font-size: .78rem;
 }
+
+/* 预测目标期号：这次预测针对的是哪一期 */
+.predict-target {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px 14px;
+  padding: 12px 16px;
+  background: color-mix(in srgb, var(--gold) 8%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--gold) 32%, var(--border));
+  border-radius: 8px;
+  font-size: .84rem;
+}
+.predict-target-label {
+  color: var(--muted);
+  letter-spacing: .06em;
+}
+.predict-target-issue {
+  color: var(--gold);
+  font-family: var(--font-serif);
+  font-size: 1.02rem;
+}
+.predict-target-date { color: var(--fg); }
+.predict-target-base { color: var(--muted); font-size: .76rem; }
+
+/* 目标期号列 */
+.predict-target-cell { display: flex; flex-direction: column; gap: 2px; white-space: nowrap; }
+.predict-target-cell strong { color: var(--gold); font-size: .86rem; }
+.predict-target-cell small { color: var(--muted); font-size: .72rem; }
+
+/* 预测 vs 实际开奖 */
+.predict-compare { display: flex; flex-direction: column; gap: 3px; }
+.predict-compare-hits { color: var(--emerald); font-size: .8rem; white-space: nowrap; }
+.predict-compare-actual {
+  color: var(--muted);
+  font-size: .74rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.predict-compare-card { max-width: 1000px; margin-bottom: 22px; }
+.predict-compare-rows { display: flex; flex-direction: column; gap: 12px; }
+.predict-compare-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.predict-compare-label {
+  flex: none;
+  width: 84px;
+  color: var(--muted);
+  font-size: .78rem;
+}
+.predict-compare-summary {
+  margin: 4px 0 0;
+  color: var(--fg);
+  font-size: .84rem;
+}
+.predict-compare-summary strong { color: var(--emerald); }
+/* 命中的号码：描边高亮（不改底色，避免与主号/特别号配色冲突） */
+.ball.ball-hit {
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,.14),
+    0 0 0 2px var(--emerald);
+}
+.predict-history-table { min-width: 900px; }
 .predict-output-table { min-width: 600px; margin: 0; }
 .predict-output-table th { background: var(--surface-raised); color: var(--muted); }
 .predict-output-table td, .predict-output-table th { padding: 12px 14px; }

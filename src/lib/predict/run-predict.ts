@@ -20,6 +20,7 @@ import { manualWeights, adaptiveWeights } from './weight';
 import type { GameCode } from '../../../app/lib/games';
 import type {
   PredictResponse,
+  PredictTarget,
   WeightConfig,
   PerNumberScore,
   SpecialResult,
@@ -219,6 +220,16 @@ export async function runPredict(
       config.compound,
     );
 
+    // 11. 目标期号：这次预测针对的是哪一期（开奖后拿哪一期来对比）。
+    //     算不出来（还没采过这个彩种）就留 null，不编。
+    let target: PredictTarget | null = null;
+    try {
+      const { resolvePredictTarget } = await import('./target');
+      target = await resolvePredictTarget(db, gameCode);
+    } catch (e) {
+      console.warn('[predict] 目标期号推算失败（不影响预测结果）：', e);
+    }
+
     // 10. Format result
     const perNumberScores: PerNumberScore[] = finalScores.map((score, index) => ({
       num: meta.mainMin + index,
@@ -239,6 +250,7 @@ export async function runPredict(
         dl: providers.dl.version(),
       },
       computedAt: new Date().toISOString(),
+      target,
     };
   } catch (e) {
     console.error('runPredict error:', e);

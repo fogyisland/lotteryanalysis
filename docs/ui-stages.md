@@ -37,11 +37,28 @@
   - `/app/games/[code]` 彩种详情与最近开奖
   - `/app/games/[code]/numbers` 号码冷热与多维分析
   - `/app/games/[code]/trend` 年度销量与奖池趋势
-  - `/app/games/[code]/predict` 模型预测实验
-  - `/app/predictions` 预测历史（按人隔离）
+  - `/app/games/[code]/predict` 模型预测实验：结果顶部显示**预测目标期号**与预计开奖日
+  - `/app/predictions` 预测历史（按人隔离）：每条带**目标期号**与该期的逐号对比
+  - `/app/predictions/[id]` 预测详情：预测 Top1 与该期实际开奖号码并排对照
   - `/app/mcp` MCP 令牌（生成 / 吊销自己的令牌）
 - 任何已登录用户（admin / member）均可进入。
 - 原 `/game/*` 旧链接通过 `app/game/layout.tsx` 重定向到 `/app/games`，组件与 server action 保留复用。
+
+### 预测目标期号（`src/lib/predict/target.ts`）
+
+预测不只给一组号码，还要说清「这是哪一期的预测」——开奖后才知道拿哪一期来核对。
+
+- **期号格式每个彩种不同**（从真实数据反推）：
+  双色球 / 七乐彩 / 福彩3D / 快乐8 / 排列5 是 4 位年份 + 3 位序号（`2026142`），
+  大乐透 / 排列3 / 七星彩 是 2 位年份 + 3 位序号（`26141`）；跨年后序号一律回到 `001`。
+- **目标期号怎么推**：目标开奖日 = 按开奖时间表（`catalog.ts` 的 `drawSchedule`）算出的
+  「下一次开奖」；期号 = 库内最新一期 + 1（同年）或 `001`（跨年）。
+  推不出来（该彩种还没采过数据）就留 `null`，不编。
+- **存进历史**：`predict_runs` 新增 `target_issue` / `target_draw_date` 两列
+  （老库由 `applyMigrations()` 幂等补列）。
+- **对比**：目标期开奖入库后，预测历史列表与详情页给出逐号对比
+  （主号命中几个 / 特别号是否命中 / 漏掉哪些号）。
+  对比口径与模型评测一致（用 Top1 组合）。
 
 ## 阶段三：后台管理（`/admin`，仅管理员）
 

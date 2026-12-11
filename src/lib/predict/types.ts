@@ -157,6 +157,23 @@ export interface CompoundTicket {
   finalScore: number;
 }
 
+/**
+ * 预测目标期号：这次预测针对的是哪一期，开奖后拿哪一期的号码来对比。
+ *
+ * 期号构成与推算方式见 src/lib/predict/target.ts（年份前缀 + 当年序号，
+ * 跨年重置为 001）。
+ */
+export interface PredictTarget {
+  /** 目标期号，如 "2026143"。 */
+  issue: string;
+  /** 预计开奖日期 "YYYY-MM-DD"（本地时区）。 */
+  drawDate: string;
+  /** 推算基线：库内最新一期期号（拿不到时为 null）。 */
+  latestIssue: string | null;
+  /** 库内最新一期的开奖日期。 */
+  latestDrawDate: string | null;
+}
+
 export interface PredictResult {
   ok: true;
   perNumberScores: PerNumberScore[];
@@ -169,6 +186,8 @@ export interface PredictResult {
   weightMode: WeightMode;
   providerVersions: { bayes: 'v1'; markov: 'v1'; dl: string };
   computedAt: string;
+  /** 本次预测针对的期号与预计开奖日；算不出时为 null（如该彩种还没采过数据）。 */
+  target: PredictTarget | null;
 }
 
 export type PredictError =

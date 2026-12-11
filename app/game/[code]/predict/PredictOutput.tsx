@@ -76,6 +76,19 @@ export default function PredictOutput({
 
   return (
     <div className="predict-result">
+      {result.target && (
+        <div className="predict-target">
+          <span className="predict-target-label">预测目标</span>
+          <strong className="predict-target-issue">第 {result.target.issue} 期</strong>
+          <span className="predict-target-date">预计 {result.target.drawDate} 开奖</span>
+          {result.target.latestIssue && (
+            <span className="predict-target-base">
+              （基于库内最新一期 第 {result.target.latestIssue} 期推算）
+            </span>
+          )}
+        </div>
+      )}
+
       <div className="predict-meta">
         <span>算法版本：贝叶斯 {result.providerVersions.bayes} · 马尔可夫 {result.providerVersions.markov} · 深度学习 {result.providerVersions.dl}</span>
         <span>实际权重：{result.weightsUsed.bayes.toFixed(2)} / {result.weightsUsed.markov.toFixed(2)} / {result.weightsUsed.dl.toFixed(2)}</span>
