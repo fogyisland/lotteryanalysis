@@ -105,6 +105,21 @@ sudo systemctl restart lottery
    （配置里**不必**先有 MYSQL_*：连接参数是懒加载的，缺了不会让应用起不来 ——
    第 ① 页正是用来填它们的；只有真正发起查询时才会因缺参数失败。）
 
+   > **服务器上的 build 不做类型检查**（`next.config.ts` 里
+   > `typescript.ignoreBuildErrors: true`）。
+   >
+   > 原因：TypeScript 7 是原生（Go）实现，它的平台二进制
+   > （`@typescript/typescript-linux-x64` 等）也是 **optionalDependencies** ——
+   > `npm ci --omit=optional` 会把它们一起跳过，于是构建期跑 tsc 时报
+   > 「Unable to resolve @typescript/typescript-linux-x64」，**整个 build 失败**。
+   >
+   > 类型检查本来就该在**本地**做：交付包的质量门禁
+   > （`scripts/copy-to-up.py`）已经跑过 `npx tsc --noEmit`（TS 7 原生实现，
+   > 2.4 秒）+ 全量单测 + build。服务器只负责运行、不做验证 ——
+   > 这也是本项目一贯的原则。
+   >
+   > 只跳过**类型错误**；真正的编译错误（语法、模块解析失败）仍然会让 build 失败。
+
 > 打包前请确保本机**没有**跑着本项目的 `next dev`：Next 16 不允许同一目录
 > 并存两个 dev server，会让 `test/auth/e2e.test.ts` 起不来并让门禁失败。
 
