@@ -3,7 +3,7 @@ import { pool } from '../../src/lib/db/client';
 import { countUsers } from '../../src/lib/auth/users';
 import { getSiteConfig } from '../../src/lib/settings';
 import { DEFAULTS } from '../../src/lib/settings';
-import { describeDbConfig } from '../../src/lib/db/config';
+import { describeDbConfig, isDbConfigured } from '../../src/lib/db/config';
 import { envFilePath } from '../../src/lib/db/setup-config';
 import { SetupWizard } from './SetupWizard';
 
@@ -17,11 +17,18 @@ export const metadata = {
 export default async function SetupPage() {
   // 数据库还没配好时（第一次部署），连 countUsers 都跑不了 —— 此时不能重定向，
   // 得让人留在向导第 ① 页填连接信息。
+  //
+  // 「还没配」与「配了但连不上」是两回事，前者根本不用查：
+  // 没有连接参数时每次查询都必然抛「Access denied for user ''@'localhost'」，
+  // 那条噪音会让部署的人以为服务坏了 —— 而事实只是「还没初始化」。
+  const configured = isDbConfigured();
   let initialized = false;
-  try {
-    initialized = (await countUsers(pool)) > 0;
-  } catch (error) {
-    console.error('[setup] 检查初始化状态失败（数据库可能还没配置）：', error);
+  if (configured) {
+    try {
+      initialized = (await countUsers(pool)) > 0;
+    } catch (error) {
+      console.error('[setup] 检查初始化状态失败（数据库可能还没配置）：', error);
+    }
   }
   // 已经有用户则不再允许初始化
   if (initialized) redirect('/admin/login');

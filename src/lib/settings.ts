@@ -1,6 +1,7 @@
 import type { Db } from './db/client';
 import type { NotifyConfig, NotifyEvent } from './notify/types';
 import { NOTIFY_EVENTS } from './notify/types';
+import { isDbConfigured } from './db/config';
 
 export type SettingsKey =
   | 'schedule' | 'alerts' | 'poll' | 'last_triggered_date' | 'notify' | 'smtp'
@@ -241,6 +242,15 @@ export async function getCpuConfig(db: Db): Promise<CpuConfig> {
  * 因为数据库暂时不可用就整个页面打不开。
  */
 export async function getSiteConfig(db: Db): Promise<SiteConfig> {
+  // 还没配置数据库连接时**根本不查**。
+  //
+  // 为什么：这个函数在根布局的 generateMetadata 里，**每个页面每个请求**都会
+  // 调一次。数据库没配时每次查询都必然抛「Access denied for user ''」——
+  // 那是「还没初始化」的正常状态，不是错误，不该刷屏。
+  // （「配了但连不上」是另一回事，那种仍要查、仍要报错 —— 见下面的 catch。）
+  if (!isDbConfigured()) {
+    return DEFAULTS.site;
+  }
   try {
     return await readSetting(db, 'site', DEFAULTS.site, (raw) => {
       const j = JSON.parse(raw) as { name?: string; tagline?: string };

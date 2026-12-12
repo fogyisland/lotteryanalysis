@@ -84,6 +84,35 @@ export function describeDbConfig(): { source: DbConfigSource; config: DbConnecti
   return { source: 'missing', config: null };
 }
 
+/**
+ * 数据库连接是否已经配置好。
+ *
+ * 判定口径与 describeDbConfig 一致，但只给一个布尔值 —— 用来回答
+ * 「系统是不是还没初始化」这个问题。
+ *
+ * 为什么不直接用 describeDbConfig().source === 'missing'：
+ * 在 **proxy（中间件）** 里这个判断是安全关键路径 —— 判断错了就是
+ * 整个站点要么进不去、要么永远停在 /setup。两点保证它不会出错：
+ *   · 任何读取失败都被吞掉（readEnvFile 有 try/catch，readEnvDbConfig 是宽松解析），
+ *     最坏情况是「认为没配置」→ 送去 /setup，而不是抛 500；
+ *   · 判定同时看 **进程环境变量** 与 **配置文件**。向导第 ① 页写完 .env 后，
+ *     当前进程的环境变量还是旧的（Next 只在启动时读一次 .env），
+ *     但**文件**已经是新的 —— 所以写完立刻就能放行，不用重启服务。
+ *
+ * ⚠ proxy 与页面路由是**两个独立的 bundle**，模块内的进程内覆盖
+ * （connectionOverride）在 proxy 里看不到 —— 所以这里只能靠
+ * process.env 与文件，不能靠模块状态。
+ */
+export function isDbConfigured(): boolean {
+  try {
+    return describeDbConfig().source !== 'missing';
+  } catch (error) {
+    // 判断本身绝不能抛：抛了就是整站 500，比「误判成没配置」严重得多。
+    console.error('[db-config] 判断数据库是否已配置时出错，按「未配置」处理：', error);
+    return false;
+  }
+}
+
 function placeholderConfig(): DbConnectionConfig {
   return {
     host: '127.0.0.1',
