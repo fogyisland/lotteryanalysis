@@ -93,7 +93,13 @@ export function loadTf(): Promise<TfRuntime> {
       try {
         // 先补 util 再加载：tfjs-node 的发布产物依赖它（见 patchNodeUtil 注释）。
         patchNodeUtil();
-        await import('@tensorflow/tfjs-node');
+        // turbopackOptional：**这个包可能压根没装**（默认部署就是纯 JS 后端，
+        // @tensorflow/tfjs-node 不在依赖里 —— 想换回原生后端时手动
+        // `npm i @tensorflow/tfjs-node --no-save` 即可）。
+        // 没有这个标记，Turbopack 会在 build 时报
+        // 「Module not found: Can't resolve '@tensorflow/tfjs-node'」；
+        // 有了它，build 不再警告，运行时找不到则照常抛（被上面的 catch 接住）。
+        await import(/* turbopackOptional: true */ '@tensorflow/tfjs-node');
         const tf = await import('@tensorflow/tfjs');
         // 加载成功不代表能用，必须真跑一个算子（见 probeNativeBackend 注释）。
         probeNativeBackend(tf);
