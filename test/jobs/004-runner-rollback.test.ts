@@ -57,15 +57,23 @@ describe('spawnCollect (mock child_process.spawn)', () => {
     const fakeChild = { pid: 99999, unref: () => {} } as unknown as cp.ChildProcess;
     vi.mocked(cp.spawn).mockReturnValue(fakeChild);
 
+    // 放一个假的 tsx CLI，让 spawn-tool 走「直接 spawn node」那条路
+    //（真实环境里 node_modules/tsx 是装好的）。
+    const cliDir = join(tmp, 'node_modules', 'tsx', 'dist');
+    mkdirSync(cliDir, { recursive: true });
+    writeFileSync(join(cliDir, 'cli.mjs'), '// fake tsx cli\n');
+
     const result = await spawnCollect({ gameCode: 'ssq', scope: 'single', triggerUserId: 1 });
     expect(cp.spawn).toHaveBeenCalledOnce();
     const [cmd, args, opts] = vi.mocked(cp.spawn).mock.calls[0]!;
-    // Windows 上 npx 是 .cmd 包装脚本，必须走 shell 启动。
-    const isWindows = process.platform === 'win32';
-    expect(cmd).toBe(isWindows ? 'npx.cmd' : 'npx');
-    expect((opts as cp.SpawnOptions).shell).toBe(isWindows);
+    // 直接 spawn node + tsx CLI：不经 npx、不经 shell ——
+    // Windows 上 shell 派生的控制台窗口（windowsHide 管不住）正是弹窗的来源。
+    expect(cmd).toBe(process.execPath);
+    expect((opts as cp.SpawnOptions).shell).toBeUndefined();
+    expect((opts as cp.SpawnOptions).windowsHide).toBe(true);
     expect(args).toEqual(expect.arrayContaining([
-      'tsx', expect.stringContaining('collect.ts'),
+      expect.stringContaining(join('node_modules', 'tsx', 'dist', 'cli.mjs')),
+      expect.stringContaining('collect.ts'),
       '--game=ssq', expect.stringMatching(/^--batch-id=/),
       expect.stringMatching(/^--log-file=/),
       '--job-id=' + result.jobUuid,

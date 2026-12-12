@@ -35,3 +35,28 @@ export function checkTrainingBackend(native: boolean, allowSlowBackend: boolean)
   if (native || allowSlowBackend) return { allowed: true, message: null };
   return { allowed: false, message: SLOW_BACKEND_NOTICE };
 }
+
+/**
+ * 当前这台机器能不能跑**计划训练**。
+ *
+ * Windows 上装不上 `@tensorflow/tfjs-node` 的预编译 binding（Node 25 没有），
+ * 训练会退回纯 JS —— 慢一个数量级以上，而且会在开发机上弹出控制台窗口。
+ * 训练放服务器跑。
+ *
+ * 真的要在本机跑（比如冒烟验证）时设 `LOTTERY_ALLOW_SLOW_TRAINING=1`。
+ */
+export function trainingAllowedHere(): BackendCheck {
+  if (process.env.LOTTERY_ALLOW_SLOW_TRAINING === '1') {
+    return { allowed: true, message: null };
+  }
+  if (process.platform === 'win32') {
+    return {
+      allowed: false,
+      message:
+        '当前是 Windows：没有 tfjs-node 原生 binding（训练会退回纯 JS，慢一个数量级以上，'
+        + '而且会弹控制台窗口）。计划训练已跳过 —— 训练请在服务器上执行；'
+        + '本机确需训练时设 LOTTERY_ALLOW_SLOW_TRAINING=1。',
+    };
+  }
+  return { allowed: true, message: null };
+}

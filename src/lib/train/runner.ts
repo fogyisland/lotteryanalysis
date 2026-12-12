@@ -10,6 +10,7 @@ import {
   findRunningTrainJobForGame, finishTrainJob, insertTrainJob, updateTrainJobStatus, randomUUID,
 } from './db';
 import { rawPath } from '../paths';
+import { spawnNodeScript } from '../spawn-tool';
 
 const TRAIN_TS = join(process.cwd(), 'scripts', 'train-lstm.ts');
 
@@ -102,13 +103,11 @@ export async function spawnTrain(opts: SpawnTrainOptions): Promise<SpawnTrainRes
       env: process.env,
       windowsHide: true,
     };
-    // Windows 上 npx 是 .cmd 包装脚本，必须经 shell 启动。
-    const isWindows = process.platform === 'win32';
-    const child: ChildProcess = spawn(
-      isWindows ? 'npx.cmd' : 'npx',
-      args,
-      { ...spawnOpts, shell: isWindows },
-    );
+    // 直接 spawn node + tsx CLI，不经 npx/shell：
+    // Windows 上 npx 是 .cmd 包装脚本，必须经 shell 启动，而 detached+shell
+    // 会弹出控制台窗口（windowsHide 管不住 shell 派生的窗口）——
+    // 开发机上跑调度任务时，屏幕上会一个接一个弹出训练黑窗口。
+    const child: ChildProcess = spawnNodeScript(TRAIN_TS, args, spawnOpts);
 
     await updateTrainJobStatus(jobUuid, { status: 'running', pid: child.pid ?? null });
     child.unref();

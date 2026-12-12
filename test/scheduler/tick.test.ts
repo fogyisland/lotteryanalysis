@@ -10,6 +10,7 @@ import * as pidAlive from '../../src/lib/scheduler/pid-alive';
 import {
   insertJob, listRunningJobs,
 } from '../../src/lib/jobs/db';
+import { insertTrainJob, listRunningTrainJobs } from '../../src/lib/train/db';
 
 beforeEach(async () => {
   await truncateAllTables(getTestPool());
@@ -140,5 +141,40 @@ describe('tick watchdog 分支', () => {
     });
     const r = await tick(new Date('2026-08-12T03:00:00'));
     expect(r.watchdogRecovered).toBe(1);
+  });
+});
+
+describe('训练任务的看门狗', () => {
+  it('训练进程死了 → 回收那行，不再永远卡在 running', async () => {
+    const pool = getTestPool();
+    vi.spyOn(pidAlive, 'pidAlive').mockReturnValue(false);
+    await insertTrainJob({
+      jobUuid: 't-dead', gameCode: 'ssq', scope: 'single',
+      status: 'running', triggerUserId: null, pid: 4242,
+      logPath: '/x', options: {},
+    });
+
+    const r = await tick(new Date('2026-08-12T03:00:00'));
+    expect(r.watchdogRecovered).toBe(1);
+    const [rows] = await pool.query(
+      `SELECT status, error FROM model_train_jobs WHERE job_uuid='t-dead'`,
+    ) as [Array<{ status: string; error: string }>, unknown];
+    expect(rows[0]!.status).toBe('failed');
+    expect(rows[0]!.error).toMatch(/watchdog/);
+  });
+
+  it('训练进程还活着 → 不动', async () => {
+    const pool = getTestPool();
+    vi.spyOn(pidAlive, 'pidAlive').mockReturnValue(true);
+    await insertTrainJob({
+      jobUuid: 't-live', gameCode: 'ssq', scope: 'single',
+      status: 'running', triggerUserId: null, pid: 99,
+      logPath: '/x', options: {},
+    });
+
+    const r = await tick(new Date('2026-08-12T03:00:00'));
+    expect(r.watchdogRecovered).toBe(0);
+    const rows = await listRunningTrainJobs();
+    expect(rows).toHaveLength(1);
   });
 });

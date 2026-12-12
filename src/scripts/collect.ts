@@ -50,15 +50,24 @@ let logStream: WriteStream | null = null;
  * 把 process.stdout.write 同时镜像到 log 文件。
  * stdout 是 TTY 时不镜像，避免双重输出；子进程 spawn 时 stdio.piped 不带 TTY，镜像生效。
  */
+/**
+ * 把 stdout **与 stderr** 一起镜像到日志文件。
+ *
+ * 两个都要：采集是以 detached 子进程跑的，父进程不读它的管道 ——
+ * 管道缓冲写满（约 64 KB）子进程就会**永久阻塞**。所以父进程一律
+ * `stdio: 'ignore'`，输出由这里落到文件（stderr 也要，否则报错信息就丢了）。
+ */
 function teeStdout(logPath: string): void {
   mkdirSync(dirname(logPath), { recursive: true });
   logStream = createWriteStream(logPath, { flags: 'a' });
-  const orig = process.stdout.write.bind(process.stdout);
-  (process.stdout.write as unknown) = (chunk: string | Buffer | Uint8Array): boolean => {
-    // shutdown 之后流已关闭，迟到的输出只写 stdout，避免 write-after-end 抛错。
-    logStream?.write(typeof chunk === 'string' ? chunk : Buffer.from(chunk));
-    return orig(chunk);
-  };
+  for (const stream of [process.stdout, process.stderr]) {
+    const orig = stream.write.bind(stream);
+    (stream.write as unknown) = (chunk: string | Buffer | Uint8Array): boolean => {
+      // shutdown 之后流已关闭，迟到的输出只写 stdout，避免 write-after-end 抛错。
+      logStream?.write(typeof chunk === 'string' ? chunk : Buffer.from(chunk));
+      return orig(chunk);
+    };
+  }
 }
 
 /**

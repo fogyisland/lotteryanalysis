@@ -3,6 +3,8 @@ import { toMySQLDatetime } from '../db/util';
 import { runScheduledCollect } from './run-scheduled';
 import { isPlanDue, listCollectPlans, markPlanRan, runCollectPlan, ymd } from './plans';
 import { dueTrainPlans, markTrainPlanRan, runTrainPlan } from '../train/plans';
+import { trainingAllowedHere } from '../train/backend';
+import { finishTrainJob, listRunningTrainJobs } from '../train/db';
 import { writeAudit } from '../audit';
 import { pidAlive } from './pid-alive';
 import { fireWebhook } from './alerts';
@@ -111,40 +113,65 @@ export async function tick(now: Date): Promise<TickResult> {
   }
 
   // 训练计划：按周排（fire_days + fire_at）。训练是重活，不适合按天跑。
-  try {
-    for (const plan of await dueTrainPlans(pool, now)) {
-      try {
-        const outcome = await runTrainPlan(pool, plan, { triggerUserId: null });
-        await markTrainPlanRan(pool, plan.code, ymd(now));
-        result.trainPlansTriggered++;
-        await writeAudit(pool, {
-          actorId: null,
-          actorEmail: 'scheduler',
-          action: 'train_plan_run',
-          targetType: 'train_plan',
-          targetId: plan.code,
-          detail: JSON.stringify({
-            planCode: plan.code,
-            at: now.toISOString(),
-            epochs: plan.epochs,
-            batchSize: plan.batchSize,
-            scope: plan.scope,
-            jobUuids: outcome.jobUuids,
-            skippedGames: outcome.skippedGames,
-          }),
-        });
-      } catch (e) {
-        console.error(`[scheduler] 训练计划 ${plan.code} 执行失败：`, e);
-        await fireWebhook(pool, {
-          source: 'lottery',
-          event: 'schedule_failed',
-          ts: now.toISOString(),
-          data: { error: String(e), planCode: plan.code },
-        });
-      }
+  //
+  // 先看这台机器能不能训练：Windows 上没有 tfjs-node 原生 binding，训练会退回
+  // 纯 JS（慢一个数量级以上），而且每个彩种都会弹一个控制台窗口 ——
+  // 那种环境里计划训练直接跳过（计划仍可在本机手动触发，脚本自己会拒绝）。
+  const trainAllowed = trainingAllowedHere();
+  if (!trainAllowed.allowed) {
+    const due = await dueTrainPlans(pool, now);
+    if (due.length > 0) {
+      console.warn(`[scheduler] 跳过 ${due.length} 个训练计划：${trainAllowed.message}`);
     }
-  } catch (e) {
-    console.error('[scheduler] 训练计划分支失败：', e);
+  } else {
+    try {
+      for (const plan of await dueTrainPlans(pool, now)) {
+        try {
+          const outcome = await runTrainPlan(pool, plan, { triggerUserId: null });
+          await markTrainPlanRan(pool, plan.code, ymd(now));
+          result.trainPlansTriggered++;
+          await writeAudit(pool, {
+            actorId: null,
+            actorEmail: 'scheduler',
+            action: 'train_plan_run',
+            targetType: 'train_plan',
+            targetId: plan.code,
+            detail: JSON.stringify({
+              planCode: plan.code,
+              at: now.toISOString(),
+              epochs: plan.epochs,
+              batchSize: plan.batchSize,
+              scope: plan.scope,
+              jobUuids: outcome.jobUuids,
+              skippedGames: outcome.skippedGames,
+            }),
+          });
+        } catch (e) {
+          console.error(`[scheduler] 训练计划 ${plan.code} 执行失败：`, e);
+          await fireWebhook(pool, {
+            source: 'lottery',
+            event: 'schedule_failed',
+            ts: now.toISOString(),
+            data: { error: String(e), planCode: plan.code },
+          });
+        }
+      }
+    } catch (e) {
+      console.error('[scheduler] 训练计划分支失败：', e);
+    }
+  }
+
+  // watchdog：训练任务也要回收。
+  //
+  // 之前只回收采集任务，于是训练进程被提前杀掉（脚本被守卫拒绝、收到信号等）
+  // 时，那行会永远卡在 running —— 页面上显示「训练中」，实际早就没了。
+  for (const job of await listRunningTrainJobs()) {
+    if (job.pid !== null && pidAlive(job.pid)) continue; // 还活着
+    // pid=null 的那批是「刚建行、pid 还没写上」的瞬间，给它几秒宽限，
+    // 否则刚 spawn 的训练会被误判成死任务。
+    if (job.pid === null && Date.now() - new Date(job.startedAt).getTime() < 60_000) continue;
+    await finishTrainJob(job.jobUuid, 'failed', 'watchdog: pid dead', 1);
+    result.watchdogRecovered++;
   }
 
   // watchdog

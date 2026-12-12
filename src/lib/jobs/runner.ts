@@ -5,6 +5,7 @@ import { pool } from '../db/client';
 import { getCollectConfig } from '../settings';
 import { findRunningJobForGame, insertJob, updateJobStatus, randomUUID } from './db';
 import { rawPath } from '../paths';
+import { spawnNodeScript } from '../spawn-tool';
 
 export interface SpawnOptions {
   gameCode: string;
@@ -96,20 +97,20 @@ export async function spawnCollect(opts: SpawnOptions): Promise<SpawnResult> {
 
   const spawnOpts: NodeSpawnOptions = {
     detached: true,
-    stdio: ['ignore', 'pipe', 'pipe'],
+    // 输出不接管道：采集是以 detached 子进程跑的，父进程不读它的管道，
+    // 管道缓冲写满（约 64 KB）子进程就会**永久阻塞** —— 全量回补 3.8 万期
+    // 时必然触发。采集脚本自己把 stdout 与 stderr 都 tee 到 --log-file，
+    // 这里 ignore 掉三个流即可。
+    stdio: 'ignore',
     cwd: process.cwd(),
     env: process.env,
-    // Windows 下 detached + shell 会尝试开控制台窗口；隐藏它，日志只走文件。
     windowsHide: true,
   };
+  // 直接 spawn node + tsx CLI，不经 npx/shell：
   // Windows 上 npx 是 .cmd 包装脚本，不能直接 spawn（ENOENT/EINVAL），
-  // 必须经由 shell 启动；Linux/macOS 保持直接 spawn，避免多一层 shell。
-  const isWindows = process.platform === 'win32';
-  const child: ChildProcess = spawn(
-    isWindows ? 'npx.cmd' : 'npx',
-    args,
-    { ...spawnOpts, shell: isWindows },
-  );
+  // 必须经由 shell 启动；而 detached+shell 会弹出控制台窗口
+  //（windowsHide 只作用于直接 spawn 的进程，管不住 shell 派生的窗口）。
+  const child: ChildProcess = spawnNodeScript(COLLECT_TS, args, spawnOpts);
 
   await updateJobStatus(jobUuid, { status: 'running', pid: child.pid ?? null });
   child.unref();
