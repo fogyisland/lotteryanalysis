@@ -23,6 +23,7 @@ import {
   ymd,
 } from '../../src/lib/scheduler/plans';
 import { runTrainPlan, type TrainPlan } from '../../src/lib/train/plans';
+import { insertTrainJob } from '../../src/lib/train/db';
 import * as runner from '../../src/lib/train/runner';
 
 beforeEach(async () => {
@@ -197,22 +198,26 @@ describe('按计划启动训练的目标彩种', () => {
     };
   }
 
-  it('没有限定彩种时训全部彩种（回归：早先算成空列表直接抛错，周计划从未跑起来）', async () => {
+  it('没有限定彩种时按顺序训全部彩种（串行：每次只训一个）', async () => {
     const spawn = vi.spyOn(runner, 'spawnTrain').mockResolvedValue({
       jobUuid: 'job-1', pid: 1, logPath: '/x',
     });
     const result = await runTrainPlan(getTestPool(), plan());
-    expect(result.jobUuids).toHaveLength(8);
-    expect(spawn).toHaveBeenCalledTimes(8);
+    // 服务器上不能并发训练：8 个 LSTM 同时 fit 会把 4 核 CPU 与内存打满。
+    // 每次只启动一个，剩下的交给后续的调度 tick 接着训。
+    expect(result.jobUuids).toHaveLength(1);
+    expect(spawn).toHaveBeenCalledTimes(1);
+    expect(result.completed).toBe(false);
   });
 
-  it('限定了彩种时只训这些（勾选多个 = 都训）', async () => {
+  it('限定了彩种时按顺序训这些（勾选多个 = 逐个训）', async () => {
     const spawn = vi.spyOn(runner, 'spawnTrain').mockResolvedValue({
       jobUuid: 'job-1', pid: 1, logPath: '/x',
     });
     const result = await runTrainPlan(getTestPool(), plan({ games: ['ssq', 'dlt'] }));
-    expect(result.jobUuids).toHaveLength(2);
-    expect(spawn).toHaveBeenCalledTimes(2);
+    expect(result.jobUuids).toHaveLength(1);
+    expect(spawn).toHaveBeenCalledTimes(1);
+    expect(spawn).toHaveBeenCalledWith(expect.objectContaining({ gameCode: 'ssq' }));
   });
 
   it('手动指定彩种时只训它', async () => {
@@ -222,6 +227,59 @@ describe('按计划启动训练的目标彩种', () => {
     const result = await runTrainPlan(getTestPool(), plan(), { gameCode: 'kl8' });
     expect(result.jobUuids).toHaveLength(1);
     expect(spawn).toHaveBeenCalledWith(expect.objectContaining({ gameCode: 'kl8' }));
+  });
+
+  it('已有训练在跑 → 本次不启动（串行闸门）', async () => {
+    const spawn = vi.spyOn(runner, 'spawnTrain').mockResolvedValue({
+      jobUuid: 'job-1', pid: 1, logPath: '/x',
+    });
+    // 造一个「正在跑」的训练：pid 指向当前进程（一定活着）
+    await insertTrainJob({
+      jobUuid: 'busy-1', gameCode: 'ssq', scope: 'single',
+      status: 'running', triggerUserId: null, pid: process.pid,
+      logPath: '/x', options: {},
+    });
+
+    const result = await runTrainPlan(getTestPool(), plan());
+    expect(result.busy).toBe(true);
+    expect(result.jobUuids).toHaveLength(0);
+    expect(spawn).not.toHaveBeenCalled();
+  });
+
+  it('今天已训过的彩种被跳过 → 训下一个', async () => {
+    const spawn = vi.spyOn(runner, 'spawnTrain').mockResolvedValue({
+      jobUuid: 'job-1', pid: 1, logPath: '/x',
+    });
+    // ssq 今天已经训完（done），dlt 还没训
+    await insertTrainJob({
+      jobUuid: 'done-1', gameCode: 'ssq', scope: 'single',
+      status: 'done', triggerUserId: null, pid: null,
+      logPath: '/x', options: { planCode: 'daily' },
+    });
+
+    const result = await runTrainPlan(getTestPool(), plan({ games: ['ssq', 'dlt'] }));
+    expect(spawn).toHaveBeenCalledWith(expect.objectContaining({ gameCode: 'dlt' }));
+    expect(result.jobUuids).toHaveLength(1);
+  });
+
+  it('计划覆盖的彩种今天都训完了 → completed（调用方据此标记「今天跑过」）', async () => {
+    const spawn = vi.spyOn(runner, 'spawnTrain').mockResolvedValue({
+      jobUuid: 'job-1', pid: 1, logPath: '/x',
+    });
+    await insertTrainJob({
+      jobUuid: 'done-1', gameCode: 'ssq', scope: 'single',
+      status: 'done', triggerUserId: null, pid: null,
+      logPath: '/x', options: { planCode: 'daily' },
+    });
+    await insertTrainJob({
+      jobUuid: 'done-2', gameCode: 'dlt', scope: 'single',
+      status: 'done', triggerUserId: null, pid: null,
+      logPath: '/x', options: { planCode: 'daily' },
+    });
+
+    const result = await runTrainPlan(getTestPool(), plan({ games: ['ssq', 'dlt'] }));
+    expect(result.completed).toBe(true);
+    expect(spawn).not.toHaveBeenCalled();
   });
 });
 

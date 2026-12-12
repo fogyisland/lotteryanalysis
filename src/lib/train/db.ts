@@ -15,8 +15,10 @@ export type TrainScope = 'single' | 'all';
 export interface TrainJobOptions {
   epochs?: number;
   batchSize?: number;
-  /** 触发来源：'manual' = 后台按钮，'scheduled' = 将来可能的定时训练。 */
+  /** 触发来源：'manual' = 后台按钮，'scheduled' = 定时训练。 */
   trigger?: string;
+  /** 触发它的训练计划代码（quick/daily/full…）。同时冗余写进 plan_code 列。 */
+  planCode?: string;
 }
 
 export interface TrainJob {
@@ -26,6 +28,7 @@ export interface TrainJob {
   scope: TrainScope;
   status: TrainJobStatus;
   triggerUserId: number | null;
+  /** 开始时间（'YYYY-MM-DD HH:mm:ss' 墙上时间）。 */
   startedAt: string;
   finishedAt: string | null;
   pid: number | null;
@@ -41,6 +44,8 @@ export interface TrainJob {
   dataSnapshot: string | null;
   /** 载入训练的期数（用了多少期数据）；没记到时为 null。 */
   trainDraws: number | null;
+  /** 触发它的训练计划代码；手工训练为 null。 */
+  planCode: string | null;
 }
 
 export interface TrainJobInsert {
@@ -69,7 +74,7 @@ interface TrainJobRow {
   scope: string;
   status: string;
   trigger_user_id: number | null;
-  started_at: string;
+  started_at: string | Date;
   finished_at: string | null;
   pid: number | null;
   log_path: string;
@@ -80,6 +85,7 @@ interface TrainJobRow {
   artifact_version: string | null;
   data_snapshot: string | null;
   train_draws: number | string | null;
+  plan_code: string | null;
 }
 
 const COLUMN_MAP: Record<keyof TrainStatusUpdate, string> = {
@@ -111,8 +117,8 @@ function rowToTrainJob(row: TrainJobRow): TrainJob {
     scope: row.scope as TrainScope,
     status: row.status as TrainJobStatus,
     triggerUserId: row.trigger_user_id,
-    startedAt: row.started_at,
-    finishedAt: row.finished_at,
+    startedAt: toDateTimeString(row.started_at) ?? '',
+    finishedAt: toDateTimeString(row.finished_at),
     pid: row.pid,
     logPath: row.log_path,
     exitCode: row.exit_code,
@@ -122,6 +128,7 @@ function rowToTrainJob(row: TrainJobRow): TrainJob {
     artifactVersion: row.artifact_version,
     dataSnapshot: row.data_snapshot,
     trainDraws: draws !== null && Number.isFinite(draws) ? draws : null,
+    planCode: row.plan_code ?? null,
   };
 }
 
@@ -129,12 +136,13 @@ export async function insertTrainJob(job: TrainJobInsert): Promise<TrainJob> {
   await pool.query(
     `INSERT INTO model_train_jobs (
        job_uuid, game_code, scope, status,
-       trigger_user_id, pid, log_path, exit_code, error, options
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       trigger_user_id, pid, log_path, exit_code, error, options, plan_code
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       job.jobUuid, job.gameCode, job.scope, job.status,
       job.triggerUserId, job.pid, job.logPath, null, null,
       JSON.stringify(job.options ?? {}),
+      job.options?.planCode ?? null,
     ],
   );
   const fetched = await getTrainJob(job.jobUuid);
@@ -298,6 +306,91 @@ export async function listRunningTrainJobs(): Promise<TrainJob[]> {
     [],
   );
   return (rows as TrainJobRow[]).map(rowToTrainJob);
+}
+
+/**
+ * 训练任务刚建行、pid 还没写上时的宽限期（毫秒）。
+ *
+ * spawnTrain 是「插行(pending) → spawn 进程 → 回写 pid」三步，中间有个
+ * 几百毫秒的窗口：此时 pid 还是 null，但进程其实已经起来了。
+ * 宽限期内的 null-pid 行算「活着」—— 否则看门狗会把它当僵尸回收，
+ * 串行闸门也会误判成「没人在训」而放行第二个训练。
+ */
+export const TRAIN_JOB_START_GRACE_MS = 60_000;
+
+/**
+ * MySQL 的 DATETIME 解析成毫秒时间戳。
+ *
+ * ⚠ mysql2 默认把 DATETIME 返回成 **Date 对象**（不是字符串），
+ * 而 DATETIME 本身是**墙上时间**（无时区）—— Date 对象按本地时区构造，
+ * 所以这里格式化回字符串再解析，得到的仍是同一个墙上时间。
+ */
+function parseMysqlDateTime(value: string | Date): number {
+  if (value instanceof Date) return value.getTime();
+  const iso = value.includes('T') ? value : value.replace(' ', 'T');
+  const ts = new Date(iso).getTime();
+  return Number.isNaN(ts) ? 0 : ts;
+}
+
+/**
+ * 把 mysql2 返回的 DATETIME 统一成 'YYYY-MM-DD HH:mm:ss' 字符串。
+ *
+ * 为什么要归一化：mysql2 默认给 Date 对象，而调用方（页面组件、格式化函数）
+ * 都按字符串处理。类型上写 string、运行时是 Date 是个定时炸弹 ——
+ * 这次就因为它把 `isTrainJobAlive` 的时间比较炸了（value.includes is not a function）。
+ */
+function toDateTimeString(value: string | Date | null): string | null {
+  if (value === null || value === undefined) return null;
+  if (!(value instanceof Date)) return value;
+  const pad = (n: number): string => String(n).padStart(2, '0');
+  return `${value.getFullYear()}-${pad(value.getMonth() + 1)}-${pad(value.getDate())}`
+    + ` ${pad(value.getHours())}:${pad(value.getMinutes())}:${pad(value.getSeconds())}`;
+}
+
+/**
+ * 这个训练任务是不是「真的还在跑」。
+ *
+ * 判定口径被看门狗（src/lib/scheduler/tick.ts）与串行闸门
+ * （src/lib/train/runner.ts）共用 —— 两处口径必须一致，否则会出现
+ * 「看门狗认为它死了、闸门认为它还活着」（或反过来）的诡异状态。
+ */
+export function isTrainJobAlive(job: TrainJob, now: number = Date.now()): boolean {
+  if (job.status !== 'running' && job.status !== 'pending') return false;
+  if (job.pid !== null) return pidAlive(job.pid);
+  return now - parseMysqlDateTime(job.startedAt) < TRAIN_JOB_START_GRACE_MS;
+}
+
+/**
+ * 找出当前「真的在跑」的训练任务。
+ *
+ * 串行闸门用它做全局互斥：同一台服务器上同时只允许一个训练，
+ * 否则 8 个 LSTM 会把 4 核 CPU 与内存打满（训练页本来也不支持并发）。
+ */
+export async function listActiveTrainJobs(now: number = Date.now()): Promise<TrainJob[]> {
+  const jobs = await listRunningTrainJobs();
+  return jobs.filter((job) => isTrainJobAlive(job, now));
+}
+
+/**
+ * 某个训练计划今天已经跑过（跑过 = 已结束，成功或失败都算）的彩种。
+ *
+ * 串行训练靠它决定「下一个该训哪个彩种」：
+ * 每次只训一个，训完等下一次调度 tick 再训下一个。
+ *
+ * 失败的也计入「跑过」—— 否则失败的那个彩种会被每分钟的 tick 无限重试。
+ */
+export async function listTrainPlanGamesRunToday(
+  planCode: string,
+  date: string,
+): Promise<string[]> {
+  const [rows] = await pool.query(
+    `SELECT DISTINCT game_code FROM model_train_jobs
+      WHERE plan_code = ?
+        AND DATE(started_at) = ?
+        AND status IN ('done', 'failed', 'cancelled')`,
+    [planCode, date],
+  );
+  return (rows as Array<{ game_code: string }>).map((row) => row.game_code);
 }
 
 export async function listRecentTrainJobs(limit = 20): Promise<TrainJob[]> {

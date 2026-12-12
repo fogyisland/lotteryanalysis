@@ -41,7 +41,7 @@ const ERROR_MESSAGES: Record<TrainActionError, string> = {
   unknown_game: '未知彩种，请求已拒绝。',
   invalid_epochs: '轮数或批大小不合法（轮数 1–500，批大小 1–1024）。',
   unknown_plan: '训练预设不存在。',
-  job_running: '该彩种已有训练任务在运行。',
+  job_running: '已有训练任务在运行（服务器串行执行，同时只训一个彩种）。',
   spawn_failed: '训练进程启动失败，请查看服务器日志。',
   not_found: '训练任务不存在。',
   not_running: '任务已经结束，无需取消。',

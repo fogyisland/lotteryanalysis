@@ -108,7 +108,7 @@ describe('按计划启动训练', () => {
     expect((job!.options as { planCode?: string }).planCode).toBe('quick');
   });
 
-  it('计划没指定彩种时训全部彩种（早先算成空列表直接抛错，周计划从未跑起来）', async () => {
+  it('计划没指定彩种时按顺序训全部彩种（串行：每次只训一个）', async () => {
     const pool = getTestPool();
     await upsertTrainPlan(pool, {
       code: 'empty', name: '空', enabled: true, epochs: 10, batchSize: 32,
@@ -116,10 +116,13 @@ describe('按计划启动训练', () => {
     });
     const plan = await getTrainPlan(pool, 'empty');
     const outcome = await runTrainPlan(pool, plan!);
-    expect(outcome.jobUuids).toHaveLength(8);
+    // 服务器上不能并发训练：8 个 LSTM 同时 fit 会把 4 核 CPU 与内存打满。
+    // 一次只启动一个，剩下的由后续的调度 tick 逐个推进。
+    expect(outcome.jobUuids).toHaveLength(1);
+    expect(outcome.completed).toBe(false);
   });
 
-  it('计划限定了彩种时只训这些（勾选多个 = 都训）', async () => {
+  it('计划限定了彩种时逐个训（勾选多个 = 一次一个）', async () => {
     const pool = getTestPool();
     await upsertTrainPlan(pool, {
       code: 'some', name: '部分', enabled: true, epochs: 10, batchSize: 32,
@@ -127,6 +130,31 @@ describe('按计划启动训练', () => {
     });
     const plan = await getTrainPlan(pool, 'some');
     const outcome = await runTrainPlan(pool, plan!);
-    expect(outcome.jobUuids).toHaveLength(2);
+    expect(outcome.jobUuids).toHaveLength(1);
+
+    const { listRecentTrainJobs } = await import('../../src/lib/train/db');
+    const jobs = await listRecentTrainJobs(5);
+    expect(jobs[0]!.gameCode).toBe('ssq');
+  });
+
+  it('已有训练在跑 → 这次不启动（串行闸门）', async () => {
+    const pool = getTestPool();
+    await upsertTrainPlan(pool, {
+      code: 'busy', name: '忙', enabled: true, epochs: 10, batchSize: 32,
+      scope: 'all', games: ['ssq', 'dlt'],
+    });
+    const plan = await getTrainPlan(pool, 'busy');
+
+    // 造一个「正在跑」的训练：pid 指向当前进程（一定活着）
+    const { insertTrainJob } = await import('../../src/lib/train/db');
+    await insertTrainJob({
+      jobUuid: 'busy-1', gameCode: 'qxc', scope: 'single',
+      status: 'running', triggerUserId: null, pid: process.pid,
+      logPath: '/x', options: {},
+    });
+
+    const outcome = await runTrainPlan(pool, plan!);
+    expect(outcome.busy).toBe(true);
+    expect(outcome.jobUuids).toHaveLength(0);
   });
 });

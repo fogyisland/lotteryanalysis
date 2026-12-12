@@ -4,7 +4,7 @@ import { runScheduledCollect } from './run-scheduled';
 import { isPlanDue, listCollectPlans, markPlanRan, runCollectPlan, ymd } from './plans';
 import { dueTrainPlans, markTrainPlanRan, runTrainPlan } from '../train/plans';
 import { trainingAllowedHere } from '../train/backend';
-import { finishTrainJob, listRunningTrainJobs } from '../train/db';
+import { finishTrainJob, listRunningTrainJobs, isTrainJobAlive } from '../train/db';
 import { writeAudit } from '../audit';
 import { pidAlive } from './pid-alive';
 import { fireWebhook } from './alerts';
@@ -127,8 +127,18 @@ export async function tick(now: Date): Promise<TickResult> {
     try {
       for (const plan of await dueTrainPlans(pool, now)) {
         try {
-          const outcome = await runTrainPlan(pool, plan, { triggerUserId: null });
-          await markTrainPlanRan(pool, plan.code, ymd(now));
+          // 串行：runTrainPlan 每次只启动**一个**彩种（服务器上不能并发训练）。
+          // 所以「今天跑过」这个标记要等计划覆盖的彩种**全部**训完才写 ——
+          // 早先是一触发就写，于是计划只跑一次、剩下的彩种永远轮不到。
+          const outcome = await runTrainPlan(pool, plan, { triggerUserId: null, now });
+          if (outcome.completed) {
+            await markTrainPlanRan(pool, plan.code, ymd(now));
+            console.log(`[scheduler] 训练计划 ${plan.code} 今日彩种已全部训完`);
+          }
+          if (outcome.jobUuids.length === 0) {
+            // busy（别的训练在跑）或本轮没到下一个彩种 —— 下一个 tick 再来。
+            continue;
+          }
           result.trainPlansTriggered++;
           await writeAudit(pool, {
             actorId: null,
@@ -165,11 +175,11 @@ export async function tick(now: Date): Promise<TickResult> {
   //
   // 之前只回收采集任务，于是训练进程被提前杀掉（脚本被守卫拒绝、收到信号等）
   // 时，那行会永远卡在 running —— 页面上显示「训练中」，实际早就没了。
+  //
+  // 存活判定复用 train/db.ts 的 isTrainJobAlive —— 与串行闸门同一个口径，
+  // 否则会出现「看门狗认为它死了、闸门认为它还活着」的错位。
   for (const job of await listRunningTrainJobs()) {
-    if (job.pid !== null && pidAlive(job.pid)) continue; // 还活着
-    // pid=null 的那批是「刚建行、pid 还没写上」的瞬间，给它几秒宽限，
-    // 否则刚 spawn 的训练会被误判成死任务。
-    if (job.pid === null && Date.now() - new Date(job.startedAt).getTime() < 60_000) continue;
+    if (isTrainJobAlive(job)) continue; // 还活着
     await finishTrainJob(job.jobUuid, 'failed', 'watchdog: pid dead', 1);
     result.watchdogRecovered++;
   }

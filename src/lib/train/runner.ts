@@ -8,6 +8,7 @@ import { closeSync, mkdirSync, openSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import {
   findRunningTrainJobForGame, finishTrainJob, insertTrainJob, updateTrainJobStatus, randomUUID,
+  listActiveTrainJobs,
 } from './db';
 import { rawPath } from '../paths';
 import { spawnNodeScript } from '../spawn-tool';
@@ -42,6 +43,20 @@ export function trainLogPath(jobUuid: string): string {
 }
 
 export async function spawnTrain(opts: SpawnTrainOptions): Promise<SpawnTrainResult> {
+  // 串行闸门：同一台服务器上同一时刻只允许一个训练任务在跑。
+  //
+  // 为什么不是「每个彩种各跑一个」：8 个 LSTM 同时 fit 会把 4 核 CPU 与内存
+  // 打满（每个 LSTM 都要吃一份特征张量），训练页本来也不支持并发；
+  // 需求明确是「一个训完再训下一个」。
+  //
+  // 这个闸门放在 spawnTrain（唯一的启动入口）而不是各个调用点，
+  // 是为了让后台按钮、调度器、命令行三条路径都受同一把锁约束。
+  const active = await listActiveTrainJobs();
+  if (active.length > 0) {
+    // 抛出的 uuid 指向「当前正在跑的那个」—— 串行语义下它才是该让路的那个。
+    throw new TrainRunningError(active[0]!.jobUuid);
+  }
+
   const existing = await findRunningTrainJobForGame(opts.gameCode);
   if (existing) throw new TrainRunningError(existing.jobUuid);
 

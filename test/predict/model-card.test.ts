@@ -40,6 +40,7 @@ function job(overrides: Partial<TrainJob> = {}): TrainJob {
     artifactVersion: '20261211-113414-manual',
     dataSnapshot: '2026142@2026-12-10',
     trainDraws: 3519,
+    planCode: null,
     ...overrides,
   };
 }

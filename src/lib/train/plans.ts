@@ -14,6 +14,7 @@
 import type { Db } from '../db/client';
 import { firstRow } from '../db/util';
 import { spawnTrain, TrainRunningError } from './runner';
+import { listActiveTrainJobs, listTrainPlanGamesRunToday } from './db';
 import { MAX_EPOCHS, MIN_EPOCHS, MAX_BATCH_SIZE, MIN_BATCH_SIZE, DEFAULT_BATCH_SIZE } from './args';
 import { parseHhmm, ymd } from '../scheduler/plans';
 import { GAME_META } from '../predict/game-meta';
@@ -215,6 +216,10 @@ export interface TrainPlanRunResult {
   planCode: string;
   jobUuids: string[];
   skippedGames: string[];
+  /** 已经有训练在跑，本次没启动（串行闸门拦下的）。 */
+  busy: boolean;
+  /** 计划覆盖的彩种今天都训完了 —— 调用方可以标记「今天跑过」。 */
+  completed: boolean;
 }
 
 /**
@@ -223,14 +228,27 @@ export interface TrainPlanRunResult {
  * scope='single'：只训一个彩种（由调用方指定，或取计划里的第一个彩种）。
  * scope='all'：计划覆盖的每个彩种各起一个训练任务（同一彩种已有训练在跑时跳过）。
  *   计划没限定彩种时 = 全部彩种。
+ *
+ * ⚠ **串行**：scope='all' 时**每次只启动一个彩种**，不是一次全开。
+ *
+ * 早先的写法是一个循环把 8 个彩种全部 spawn 出去 —— 那等于 8 个 LSTM 同时
+ * fit：4 核机器上 CPU 与内存都会被打满（每个 LSTM 都要吃一份特征张量），
+ * 训练页也不支持并发。需求是「一个训完再训下一个」。
+ *
+ * 现在的做法：
+ *   1. 已经有训练在跑 → 这次什么都不做（busy），等它跑完；
+ *   2. 否则从「今天还没训过的彩种」里取**第一个**启动；
+ *   3. 全部训完 → completed=true，调用方标记「今天跑过」，明天不再触发。
+ * 每分钟一次的调度 tick 会自动推进：上一个训完，下一个 tick 接着训下一个。
  */
 export async function runTrainPlan(
   db: Db,
   plan: TrainPlan,
-  opts: { gameCode?: string; triggerUserId?: number | null } = {},
+  opts: { gameCode?: string; triggerUserId?: number | null; now?: Date } = {},
 ): Promise<TrainPlanRunResult> {
   const jobUuids: string[] = [];
   const skippedGames: string[] = [];
+  const now = opts.now ?? new Date();
 
   // 目标彩种的确定顺序：
   //   1. 调用方指定了彩种（手动「按预设启动」）→ 就训它；
@@ -240,34 +258,51 @@ export async function runTrainPlan(
   // 早先 scope='single' 且 games 为空时算出空列表，直接抛「训练计划没有指定彩种」
   // —— 而播种的三个预设正是这个形状，于是**周计划自动训练从来没跑起来过**
   // （每到点就抛错告警）。
-  const targets = opts.gameCode
-    ? [opts.gameCode]
+  const explicitGame = opts.gameCode;
+  const targets = explicitGame
+    ? [explicitGame]
     : (plan.games.length > 0 ? plan.games : allGameCodes());
 
   if (targets.length === 0) {
     throw new Error('训练计划没有指定彩种');
   }
 
-  for (const gameCode of targets) {
-    try {
-      const { jobUuid } = await spawnTrain({
-        gameCode,
-        triggerUserId: opts.triggerUserId ?? null,
-        epochs: plan.epochs,
-        batchSize: plan.batchSize,
-        trigger: 'manual',
-        planCode: plan.code,
-      });
-      jobUuids.push(jobUuid);
-    } catch (error) {
-      if (error instanceof TrainRunningError) {
-        skippedGames.push(gameCode);
-        continue;
-      }
-      throw error;
-    }
+  // 串行闸门：有训练在跑 → 这次不动，等它跑完（下一个 tick 再来）。
+  if ((await listActiveTrainJobs()).length > 0) {
+    return { planCode: plan.code, jobUuids, skippedGames, busy: true, completed: false };
   }
-  return { planCode: plan.code, jobUuids, skippedGames };
+
+  // 今天已经训过的彩种（失败的也算 —— 否则失败的会被每分钟的 tick 无限重试）。
+  // 调用方明确指定彩种时不过滤：那是「我就要训这个」的明确请求。
+  const done = explicitGame
+    ? []
+    : await listTrainPlanGamesRunToday(plan.code, ymd(now));
+  const pending = targets.filter((code) => !done.includes(code));
+
+  if (pending.length === 0) {
+    return { planCode: plan.code, jobUuids, skippedGames, busy: false, completed: true };
+  }
+
+  const gameCode = pending[0]!;
+  try {
+    const { jobUuid } = await spawnTrain({
+      gameCode,
+      triggerUserId: opts.triggerUserId ?? null,
+      epochs: plan.epochs,
+      batchSize: plan.batchSize,
+      // 调度器触发的记 'scheduled'，后台按钮触发的记 'manual'。
+      trigger: opts.triggerUserId != null ? 'manual' : 'scheduled',
+      planCode: plan.code,
+    });
+    jobUuids.push(jobUuid);
+  } catch (error) {
+    if (error instanceof TrainRunningError) {
+      skippedGames.push(gameCode);
+      return { planCode: plan.code, jobUuids, skippedGames, busy: false, completed: false };
+    }
+    throw error;
+  }
+  return { planCode: plan.code, jobUuids, skippedGames, busy: false, completed: false };
 }
 
 export { DEFAULT_BATCH_SIZE };

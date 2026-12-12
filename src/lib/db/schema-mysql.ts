@@ -172,6 +172,7 @@ CREATE TABLE IF NOT EXISTS model_train_jobs (
   artifact_version  VARCHAR(64)  NULL,
   data_snapshot     VARCHAR(64)  NULL,
   train_draws       INT          NULL,
+  plan_code         VARCHAR(32)  NULL,
   CONSTRAINT fk_train_jobs_user
     FOREIGN KEY (trigger_user_id) REFERENCES users(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -426,6 +427,9 @@ export async function applyMigrations(db: MySQLQueryable): Promise<void> {
     // 载入训练的期数：知道「用了几期数据」才能判断模型的分量
     // （dlt 剔掉旧历史分片后是 1945 期，与全量 2959 期不是一回事）。
     { name: 'train_draws', ddl: 'INT NULL' },
+    // 触发它的训练计划代码：串行训练靠它判断「这个计划的哪些彩种今天已经训过」。
+    // 单独一列而不是从 options JSON 里刨 —— 查询要能走索引，也不怕老行 JSON 脏。
+    { name: 'plan_code', ddl: 'VARCHAR(32) NULL' },
   ]);
 
   // model_predictions 的概率分布与校准分（模型版本按校准度择优）。
