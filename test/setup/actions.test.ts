@@ -1,5 +1,8 @@
 import '../_lib/mock-client.js';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { getTestPool } from '../setup.js';
 import { truncateAllTables } from '../_lib/truncate.js';
 import { countUsers } from '../../src/lib/auth/users';
@@ -14,11 +17,24 @@ vi.mock('../../src/lib/auth/session', async (importOriginal) => {
 // setup action 里的 redirect 在测试环境会抛 NEXT_REDIRECT；setupAdminAction 本身不 redirect
 const pool = getTestPool;
 
+// 第 ④ 页会把「初始化完成」标记写进 .env —— 必须指向临时文件，
+// 否则会写进仓库真的 .env（把本机的 /setup 也标成「已完成」）。
+let tmpEnv: string;
+let savedEnvFile: string | undefined;
+
 beforeEach(async () => {
   await truncateAllTables(pool());
+  tmpEnv = join(mkdtempSync(join(tmpdir(), 'setup-actions-')), '.env');
+  savedEnvFile = process.env.LOTTERY_ENV_FILE;
+  process.env.LOTTERY_ENV_FILE = tmpEnv;
 });
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  if (savedEnvFile === undefined) delete process.env.LOTTERY_ENV_FILE;
+  else process.env.LOTTERY_ENV_FILE = savedEnvFile;
+  rmSync(tmpEnv, { force: true });
+  vi.restoreAllMocks();
+});
 
 function fd(fields: Record<string, string>): FormData {
   const f = new FormData();
@@ -55,15 +71,27 @@ describe('setupAdminAction', () => {
     expect(r).toEqual({ ok: false, error: 'password_too_short' });
   });
 
-  it('已有用户时拒绝重复初始化', async () => {
+  it('初始化**已走完**时拒绝重复初始化（判据是 .env 的 SETUP_COMPLETED 标记）', async () => {
+    const { setupAdminAction } = await import('../../app/setup/actions');
+    const { markSetupCompletedInEnvFile } = await import('../../src/lib/db/setup-config');
+    markSetupCompletedInEnvFile();
+
+    const r = await setupAdminAction(null, fd({
+      email: 'second@example.com', password: 'hunter2-correct', confirm: 'hunter2-correct',
+    }));
+    expect(r).toEqual({ ok: false, error: 'already_initialized' });
+    expect(await countUsers(pool())).toBe(0);
+  });
+
+  it('已经有用户但初始化**没走完**时，仍允许建管理员（否则向导把自己锁死）', async () => {
     const { registerUser } = await import('../../src/lib/auth/users');
     await registerUser(pool(), 'existing@example.com', 'hunter2-correct');
     const { setupAdminAction } = await import('../../app/setup/actions');
     const r = await setupAdminAction(null, fd({
       email: 'second@example.com', password: 'hunter2-correct', confirm: 'hunter2-correct',
     }));
-    expect(r).toEqual({ ok: false, error: 'already_initialized' });
-    expect(await countUsers(pool())).toBe(1);
+    // 第 ② 页自己就要建管理员 —— 拿「有没有用户」当判据会让人点完就跳走。
+    expect(r).toEqual({ ok: true });
   });
 });
 

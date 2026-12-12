@@ -1,10 +1,9 @@
 import { redirect } from 'next/navigation';
 import { pool } from '../../src/lib/db/client';
-import { countUsers } from '../../src/lib/auth/users';
 import { getSiteConfig } from '../../src/lib/settings';
 import { DEFAULTS } from '../../src/lib/settings';
 import { describeDbConfig, isDbConfigured } from '../../src/lib/db/config';
-import { envFilePath } from '../../src/lib/db/setup-config';
+import { envFilePath, isSetupCompletedInEnvFile } from '../../src/lib/db/setup-config';
 import { SetupWizard } from './SetupWizard';
 
 export const dynamic = 'force-dynamic';
@@ -15,23 +14,21 @@ export const metadata = {
 };
 
 export default async function SetupPage() {
-  // 数据库还没配好时（第一次部署），连 countUsers 都跑不了 —— 此时不能重定向，
+  // 数据库还没配好时（第一次部署），连查库都跑不了 —— 此时不能重定向，
   // 得让人留在向导第 ① 页填连接信息。
   //
   // 「还没配」与「配了但连不上」是两回事，前者根本不用查：
   // 没有连接参数时每次查询都必然抛「Access denied for user ''@'localhost'」，
   // 那条噪音会让部署的人以为服务坏了 —— 而事实只是「还没初始化」。
   const configured = isDbConfigured();
-  let initialized = false;
-  if (configured) {
-    try {
-      initialized = (await countUsers(pool)) > 0;
-    } catch (error) {
-      console.error('[setup] 检查初始化状态失败（数据库可能还没配置）：', error);
-    }
-  }
-  // 已经有用户则不再允许初始化
-  if (initialized) redirect('/admin/login');
+  // 判据是「向导有没有走完」（.env 里的 SETUP_COMPLETED 标记），
+  // **不是**「有没有用户」—— 第 ② 页自己就要建管理员，用「有用户」当判据
+  // 会把人踢去登录页，第 ③、④ 页永远走不到（实测：点完「创建管理员」就跳走）。
+  //
+  // 读文件而不是查库：数据库连不上时这个页面照样能打开。
+  const completed = isSetupCompletedInEnvFile();
+  // 已经完整初始化过 → 不再允许重新初始化
+  if (completed) redirect('/admin/login');
 
   const site = await getSiteConfig(pool);
 

@@ -131,14 +131,22 @@ describe('全新空库上的初始化流程', () => {
   it('四步走完：彩种 / 设置 / 计划都播种好了，管理员也在', async () => {
     const { setupAdminAction, setupSiteAction, setupInitAction } =
       await import('../../app/setup/actions');
+    const { isSetupCompletedInEnvFile } = await import('../../src/lib/db/setup-config');
 
     await connectToFreshDb();
+    // 第 ② 页建完管理员后**不能**算「已完成初始化」——
+    // 否则向导把自己锁死（点完就跳走 / 提示「系统已完成初始化」）。
     await setupAdminAction(null, fd({
       email: 'admin@test.local', password: 'Passw0rd!2026', confirm: 'Passw0rd!2026',
     }));
+    expect(isSetupCompletedInEnvFile()).toBe(false);
+
     await setupSiteAction(null, fd({ siteName: '验证站', siteTagline: '标语' }));
     const r4 = await setupInitAction(null, new FormData());
     expect(r4.ok).toBe(true);
+
+    // 第 ④ 页成功才写标记
+    expect(isSetupCompletedInEnvFile()).toBe(true);
 
     const count = async (table: string): Promise<number> => {
       const [rows] = await adminPool.query(

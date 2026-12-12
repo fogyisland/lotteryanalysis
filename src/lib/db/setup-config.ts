@@ -178,6 +178,49 @@ export function updateEnvFile(values: Record<string, string>): EnvWriteStrategy 
   return writeEnvContent(path, next);
 }
 
+/** 初始化完成标记在 .env 里的键名。 */
+export const SETUP_COMPLETED_KEY = 'SETUP_COMPLETED';
+
+/**
+ * 初始化向导是否已经**完整走过**（第 ④ 页成功）。
+ *
+ * 判据是 .env 里的 `SETUP_COMPLETED=true`，**不是**「users 表里有没有人」。
+ *
+ * 为什么不能拿「有没有用户」当判据：向导第 ② 页自己就要创建管理员账号 ——
+ * 用户一建出来，「有用户了」就成立，于是：
+ *   · /setup 页面会判定「已完成初始化」→ redirect('/admin/login')，
+ *     第 ③、④ 页永远走不到（实测：点完「创建管理员」就跳走）；
+ *   · 第 ② 页再点一次会被判成 already_initialized → 提示「系统已完成初始化」。
+ * 这两个症状实测都出现过。
+ *
+ * 为什么放 .env 而不是数据库的 settings 表：**不依赖数据库就能判定** ——
+ * MySQL 正在重启、或者数据库连不上时，/setup 照样能打开并给出正确提示
+ * （而不是一个看不懂的报错）。而且 .env 本来就是向导第 ① 页在写的文件。
+ *
+ * 代价：重做初始化（清库重来）时要手动删掉这一行。
+ */
+export function isSetupCompletedInEnvFile(): boolean {
+  const value = readEnvFile()[SETUP_COMPLETED_KEY];
+  if (value === undefined) return false;
+  const normalized = value.trim().replace(/^["']|["']$/g, '').toLowerCase();
+  return normalized === 'true' || normalized === '1' || normalized === 'yes';
+}
+
+/**
+ * 标记初始化向导已完整走过（第 ④ 页成功后调用）。
+ *
+ * 写进 .env 而不是数据库：判定时不依赖数据库（见 isSetupCompletedInEnvFile 的注释）。
+ * 写失败（目录只读等）不算致命 —— 顶多是下次打开 /setup 又能看到向导，
+ * 不会把人锁在门外。
+ */
+export function markSetupCompletedInEnvFile(): void {
+  try {
+    updateEnvFile({ [SETUP_COMPLETED_KEY]: 'true' });
+  } catch (error) {
+    console.error('[env-config] 写入初始化完成标记失败（下次打开 /setup 仍会显示向导）：', error);
+  }
+}
+
 /** 落盘方式：atomic = 临时文件 + rename（原子替换）；in-place = 就地覆写。 */
 export type EnvWriteStrategy = 'atomic' | 'in-place';
 

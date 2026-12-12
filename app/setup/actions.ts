@@ -3,7 +3,7 @@
 import { redirect } from 'next/navigation';
 import { createPool } from 'mysql2/promise';
 import { pool, resetPool } from '../../src/lib/db/client';
-import { updateEnvFile, dbEnvValues, envFilePath } from '../../src/lib/db/setup-config';
+import { updateEnvFile, dbEnvValues, envFilePath, isSetupCompletedInEnvFile, markSetupCompletedInEnvFile } from '../../src/lib/db/setup-config';
 import { setDbConnectionOverride } from '../../src/lib/db/config';
 import { countUsers, registerUser } from '../../src/lib/auth/users';
 import { createSession, ensureSessionSecret } from '../../src/lib/auth/session';
@@ -136,7 +136,12 @@ export async function setupAdminAction(
 
   if (!checkRate(ip)) return { ok: false, error: 'too_many_attempts' };
   if (password !== confirm) return { ok: false, error: 'password_mismatch' };
-  if (await countUsers(pool) > 0) return { ok: false, error: 'already_initialized' };
+  // 「已经初始化过」的判据是 .env 里的 SETUP_COMPLETED 标记（第 ④ 页写），
+  // **不是**「users 表里有没有人」—— 第 ② 页自己就要建管理员，用「有用户」
+  // 当判据会把自己锁死：建完就提示「系统已完成初始化」。
+  if (isSetupCompletedInEnvFile()) {
+    return { ok: false, error: 'already_initialized' };
+  }
 
   try {
     const user = await registerUser(pool, email, password);
@@ -201,6 +206,14 @@ export async function setupInitAction(
     // 失败如实报告，运维还能去后台手动上传。
     const seedFiles = findSeedDataFiles(seedDataDirs());
     const seedData = await importSeedData(pool, seedFiles);
+
+    // 标记初始化完成：写进 .env（不是数据库）。
+    //
+    // 为什么写 .env 而不是 settings 表：判定「是否已初始化」时不依赖数据库 ——
+    // MySQL 正在重启时 /setup 照样能打开并给出正确提示。
+    // 为什么第 ④ 页才写：第 ② 页刚建完管理员时初始化**还没走完**（网站名、
+    // 历史数据都没导），那时写标记会让人以为已经装好了。
+    markSetupCompletedInEnvFile();
 
     return {
       ok: true,
