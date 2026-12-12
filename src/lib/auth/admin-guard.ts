@@ -1,14 +1,13 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { getIronSession } from 'iron-session';
-import { sessionOptions, type SessionPayload } from './session';
+import { sessionOptions, toSessionPayload, type SessionPayload } from './session';
 
 /** 共享的会话读取（只读，不触发 save）。 */
 export async function readSession(request: NextRequest): Promise<SessionPayload | undefined> {
   const placeholder = new Response();
   const session = await getIronSession<SessionPayload>(request, placeholder, sessionOptions());
   // 兼容旧 cookie：没有 role 字段的历史会话按 member 处理
-  if (!session.userId) return undefined;
-  return { ...session, role: session.role ?? 'member' };
+  return toSessionPayload(session);
 }
 
 /**

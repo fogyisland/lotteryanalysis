@@ -1,4 +1,4 @@
-import type { SessionOptions } from 'iron-session';
+import type { IronSession, SessionOptions } from 'iron-session';
 import { getIronSession } from 'iron-session';
 import { cookies } from 'next/headers';
 
@@ -43,10 +43,33 @@ export function validateSessionSecret(): void {
   sessionOptions(); // 抛错即失败
 }
 
+/**
+ * 把 iron-session 的会话对象收口成必填的 SessionPayload。
+ *
+ * iron-session 9 起，`IronSession<T>` 会把 T 的所有字段变成可选
+ * （`userId?: number`）—— 直接把它当 SessionPayload 用会得到
+ * 「number | undefined 不能赋给 number」的类型错误。
+ * 这里统一在这里补齐默认值，业务代码拿到的永远是必填结构。
+ *
+ * 老 cookie 里没有 role 字段的按 member 处理（与历史行为一致）。
+ */
+export function toSessionPayload(
+  session: IronSession<SessionPayload>,
+): SessionPayload | undefined {
+  if (!session.userId) return undefined;
+  return {
+    userId: session.userId,
+    email: session.email ?? '',
+    role: session.role ?? 'member',
+    createdAt: session.createdAt ?? 0,
+    epoch: session.epoch,
+  };
+}
+
 export async function getSession(): Promise<SessionPayload | undefined> {
   const cookieStore = await cookies();
   const session = await getIronSession<SessionPayload>(cookieStore, sessionOptions());
-  return session.userId ? session : undefined;
+  return toSessionPayload(session);
 }
 
 export async function requireSession(): Promise<SessionPayload> {
