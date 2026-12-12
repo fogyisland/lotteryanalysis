@@ -234,9 +234,26 @@ openssl rand -base64 48
 > 结果是数据库地址变成 `1.2.3.4 # 生产库`，连接报「unknown host」。
 > 注释必须单独占一行（`.env.example` 已经按这个规则写）。
 >
-> 同一份配置会被两套解析器读：systemd（启动时读）与应用自己
-> （`src/lib/db/setup-config.ts`，会剥行尾注释）。所以只有 systemd 那条路
-> 对格式挑剔，注释一律另起一行最省事。
+> 同一份配置会被**四个解析器**读，格式必须四方一致：
+> | 解析器 | 谁在用 |
+> |---|---|
+> | Next.js 的 dotenv 16.x | `next start` / `next dev` 加载 `.env` |
+> | systemd 的 `EnvironmentFile=` | systemd 单元注入环境变量 |
+> | `src/lib/db/setup-config.ts` 的 `parseEnvFile` | 应用自己读配置（兜底） |
+> | `src/lib/mcp/load-env.ts` 的 `parseEnvContent` | 命令行脚本（已复用上面那个） |
+>
+> **写入时值一律加引号**（`formatEnvValue`，默认**单引号**）：
+> 密码里含空格 / `#` / 引号时，裸写 `KEY=value` 会被读坏 ——
+> 尾随空格被 trim 吃掉、`my #pass` 被当行尾注释截断、含换行还会**破坏文件结构**。
+>
+> 为什么用单引号：实测 **dotenv 与 systemd 对 `\"` `\\` 的转义规则相反**
+> （dotenv 只解 `\n` `\r`，systemd 还解 `\"` `\\` `\t`）——
+> 而**单引号在两边都是纯字面量** → 引号内的空格、`#`、反斜杠、制表符都原样保留。
+> 实测（WSL + Next.js 加载器）：7/7 个刁钻值四方读出来一字不差。
+>
+> 手写配置时也建议加单引号：`MYSQL_PASSWORD='my #pass'`。
+> 值里同时含单引号与引号/反斜杠时只能退回双引号，此时 dotenv 与 systemd 读出的值
+> 会不一致（极罕见，写入时会打警告）。
 
 > 💡 本地开发时配置仍在项目根目录的 `.env`（`LOTTERY_ENV_FILE` 没设时的默认值）。
 

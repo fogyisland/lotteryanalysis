@@ -74,7 +74,9 @@ describe('.env 落盘方式', () => {
     const strategy = updateEnvFile({ B: '2' });
 
     expect(strategy).toBe('in-place');
-    expect(readFileSync(envPath, 'utf8')).toContain('B=2');
+    // 值一律加引号（默认单引号，见 formatEnvValue）：密码里有空格 / # / 引号时
+    // 裸写会被读坏。读回来仍然要等于原值。
+    expect(readFileSync(envPath, 'utf8')).toContain("B='2'");
     expect(readEnvFile()).toEqual({ A: '1', B: '2' });
     // 残留的临时文件要清掉
     expect(existsSync(`${envPath}.tmp`)).toBe(false);

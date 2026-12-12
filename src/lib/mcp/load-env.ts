@@ -15,27 +15,18 @@
 
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { parseEnvFile } from '../db/setup-config';
 
+/**
+ * 解析环境变量文件内容。
+ *
+ * **直接复用 db/setup-config 的 parseEnvFile** —— 同一个 .env 文件会被四个
+ * 解析器读（Next.js 的 dotenv、systemd 的 EnvironmentFile、setup-config、
+ * 以及这里），规则必须完全一致。各自写一套解析器早晚会漂移
+ * （引号与转义的处理尤其容易不一致）。
+ */
 export function parseEnvContent(content: string): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const rawLine of content.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line || line.startsWith('#')) continue;
-    const eq = line.indexOf('=');
-    if (eq === -1) continue;
-    const key = line.slice(0, eq).trim();
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) continue;
-    let val = line.slice(eq + 1).trim();
-    if ((val.startsWith('"') && val.endsWith('"') && val.length >= 2)
-      || (val.startsWith("'") && val.endsWith("'") && val.length >= 2)) {
-      val = val.slice(1, -1);
-    } else {
-      const hash = val.indexOf(' #');
-      if (hash >= 0) val = val.slice(0, hash).trim();
-    }
-    out[key] = val;
-  }
-  return out;
+  return parseEnvFile(content);
 }
 
 /**

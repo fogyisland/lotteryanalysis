@@ -73,7 +73,71 @@ export function envFilePath(): string {
   return join(process.cwd(), '.env');
 }
 
-/** 解析 .env：返回键值对（忽略注释、空行与 export 前缀）。 */
+/**
+ * 把值安全地写成 `KEY=value`。
+ *
+ * ## 为什么必须转义
+ *
+ * 密码里含**空格 / # / 引号 / 换行**时，裸写 `KEY=value` 会被读坏：
+ *   · 尾随空格被 .trim() 吃掉 → 密码少了几个字符；
+ *   · `my #pass` 被当成行尾注释截断 → 密码只剩 `my`；
+ *   · 含换行 → **配置文件结构被破坏**（后面的行变成独立的键）。
+ *
+ * ## 为什么用单引号
+ *
+ * 同一个文件被**四个解析器**读，规则必须一致：
+ *   · Next.js 的 dotenv 16.x（`next start` / `next dev` 用的就是它）
+ *   · systemd 的 `EnvironmentFile=` 解析器
+ *   · 本模块的 parseEnvFile（应用自己读配置）
+ *   · src/lib/mcp/load-env.ts 的 parseEnvContent（现已复用本模块）
+ *
+ * 实测两者的转义规则**并不一致**：
+ *   · dotenv 16.3.1：双引号里**只**解 `\n` 与 `\r`，`\"` `\\` `\t` 原样保留；
+ *   · systemd：双引号里解 `\"` `\\` `\n` `\r` `\t` …
+ *   → 同一个 `\"`，两边读出来**不一样**。
+ *
+ * 而**单引号在两边都是纯字面量**（dotenv 的单引号分支不做任何反转义，
+ * systemd 的单引号也是字面量）→ 引号内的空格、`#`、反斜杠、制表符都原样保留 ✓
+ *
+ * 例外：值里**同时**有单引号和换行/回车时，单引号装不下（换行会破坏文件结构），
+ * 只能退回双引号 + 转义 —— 这时 dotenv 读到的 `\"` `\\` 会比原值多一个反斜杠
+ * （极罕见，写的时候会给警告）。
+ */
+export function formatEnvValue(value: string): string {
+  if (/['\n\r]/.test(value)) {
+    // 双引号兜底：值里含单引号（或换行）时单引号装不下。
+    // 而 dotenv 与 systemd 对 \" \\ 的处理**相反** → 这两种字符同时出现时
+    // 两边读出的值会不一致，值又含单引号时只能双引号 —— 极少见的组合，
+    // 写的时候给个警告。
+    if (/["\\]/.test(value)) {
+      console.warn(
+        '[env-config] 值里同时含单引号与引号/反斜杠，只能用双引号包裹 —— '
+        + 'dotenv 与 systemd 对 \\" \\ 的转义规则不同，两边读出的值会不一致。',
+      );
+    }
+    const escaped = value
+      .replace(/\\/g, '\\\\')
+      .replace(/"/g, '\\"')
+      .replace(/\n/g, '\\n')
+      .replace(/\r/g, '\\r');
+    return `"${escaped}"`;
+  }
+  // 单引号：三个解析器都按字面量读 ✓
+  return `'${value}'`;
+}
+
+/**
+ * 解析 .env：返回键值对（忽略注释、空行与 export 前缀）。
+ *
+ * 规则**严格对齐 dotenv 16.x**（Next.js 用的就是它）：
+ *   · 双引号：去掉外层引号后，**只**把 `\n` 与 `\r` 换成真实字符；
+ *   · 单引号：去掉外层引号，内容按字面量；
+ *   · 无引号：去掉行尾注释（` #` 之后）。
+ *
+ * 为什么必须对齐：同一份文件被 Next.js 的加载器与应用自己各读一次，
+ * 两边读出来的值必须一模一样 —— 否则会出现「页面上显示的是 A，
+ * 实际连库用的是 B」这种极难查的问题。
+ */
 export function parseEnvFile(content: string): Record<string, string> {
   const out: Record<string, string> = {};
   for (const rawLine of content.split(/\r?\n/)) {
@@ -89,10 +153,11 @@ export function parseEnvFile(content: string): Record<string, string> {
       const hash = value.indexOf(' #');
       if (hash >= 0) value = value.slice(0, hash).trim();
     }
-    if (
-      (value.startsWith('"') && value.endsWith('"') && value.length >= 2) ||
-      (value.startsWith("'") && value.endsWith("'") && value.length >= 2)
-    ) {
+    if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) {
+      // 双引号：与 dotenv 一致 —— 只解 \n 与 \r
+      value = value.slice(1, -1).replace(/\\n/g, '\n').replace(/\\r/g, '\r');
+    } else if (value.length >= 2 && value.startsWith("'") && value.endsWith("'")) {
+      // 单引号：字面量（不反转义）
       value = value.slice(1, -1);
     }
     if (key) out[key] = value;
@@ -161,7 +226,9 @@ export function updateEnvFile(values: Record<string, string>): EnvWriteStrategy 
     const key = eq > 0 ? withoutExport.slice(0, eq).trim() : '';
     if (key && Object.prototype.hasOwnProperty.call(values, key)) {
       if (!replaced.has(key)) {
-        outLines.push(`${key}=${values[key]}`);
+        // 值一律加引号 + 转义（见 formatEnvValue 的注释）：
+        // 密码里有空格 / # / 引号 / 换行时，裸写会被读坏。
+        outLines.push(`${key}=${formatEnvValue(values[key] ?? '')}`);
         replaced.add(key);
       }
       continue; // 重复的同名键：后出现的丢掉，只留第一处
@@ -171,7 +238,7 @@ export function updateEnvFile(values: Record<string, string>): EnvWriteStrategy 
 
   // 追加还没写过的键
   for (const [key, value] of Object.entries(values)) {
-    if (!replaced.has(key)) outLines.push(`${key}=${value}`);
+    if (!replaced.has(key)) outLines.push(`${key}=${formatEnvValue(value)}`);
   }
 
   const next = `${outLines.join('\n').replace(/\n+$/, '')}\n`;
