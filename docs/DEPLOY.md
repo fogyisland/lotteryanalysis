@@ -46,6 +46,11 @@ sudo -u lottery cp -r .next/static .next/standalone/.next/
 sudo systemctl restart lottery
 ```
 
+> ⚠ **服务由 systemd 托管后，不要再手动 `npm run start`** —— 实例已经在跑，
+> 手动再起一个会撞端口（`EADDRINUSE`）。要看日志用
+> `journalctl -u lottery -f`，要重启用 `sudo systemctl restart lottery`。
+> 应用端口固定 **6660**（dev / nginx upstream / systemd 单元三处一致）。
+
 ### 服务器端的两个硬性前提
 
 1. **`npm ci` 不要加 `--omit=optional`。** `@tensorflow/tfjs-node`（原生训练后端，
@@ -210,23 +215,49 @@ standalone 会把运行时依赖复制进去）。`data/`（采集存档、模�
 sudo scripts/install-systemd.sh
 ```
 
-单元里 `ProtectSystem=strict` 会把 `/opt/lottery` 变成只读，但**模型导入**
+**用这个脚本装，不要手工 `cp deploy/lottery.service /etc/systemd/system/`。**
+单元模板里写的是默认路径 `/opt/lottery`，脚本会把它**整体改写成你实际的部署目录**
+（`WorkingDirectory`、`ExecStart`、`ReadWritePaths` 三处一起改）—— 应用装在
+`/www/lottery`、`/srv/lottery` 等任何位置都能用。手工 cp 的话路径全是错的，
+症状是「服务起不来」或「起来了但一写文件就 EROFS」。
+
+脚本另外会做三件事：按 `nproc` 换算 `CPUQuota`（核数 × 90%）、按
+`command -v node` 改写 `ExecStart` 里的 node 路径、创建并授权 `data/` 目录
+（`ReadWritePaths` 指向的目录必须存在，否则 systemd 会直接拒绝启动）。
+
+单元里 `ProtectSystem=strict` 会把应用目录变成只读，但**模型导入**
 （后台「模型迁移」）和**定时备份归档**都要往 `<cwd>/data/` 写文件，所以
-`ReadWritePaths` 必须同时放开 `/opt/lottery/data`：
+`ReadWritePaths` 必须同时放开 `data/`：
 
 ```ini
-ReadWritePaths=/var/lib/lottery /opt/lottery/data
+ReadWritePaths=/var/lib/lottery /opt/lottery/data   # 路径随实际部署目录改写
 ```
 
 少了这一条，导入模型会 EROFS 失败、备份归档也写不出来（服务本身照常启动，
 只有这两个功能报错，容易漏掉）。
+
+单元里另外固定了两件事：
+
+```ini
+Environment=PORT=6660        # 应用端口（standalone 不设就是 3000）
+Environment=HOSTNAME=127.0.0.1 # 只绑回环，对外一律走 nginx
+```
+
+`HOSTNAME` 显式写死是有必要的：standalone 默认绑 `0.0.0.0`，而部分环境里
+`HOSTNAME` 会被设成机器名，那样它会绑那个名字解析出来的地址、甚至直接启动失败。
+改端口的话要**三处一起改**：本单元的 `PORT`、`package.json` 的
+`"start": "next start -p 6660"`、`deploy/nginx.conf` 的 upstream。
 
 ### 7. 启动
 
 ```bash
 sudo systemctl start lottery.service
 sudo systemctl status lottery.service
+sudo ss -ltnp | grep 6660      # 确认在监听
 ```
+
+**不要手动跑 `npm run start`。** systemd 已经拉起了 `.next/standalone/server.js`，
+手动再起一个会撞端口报 `EADDRINUSE`（生产端口是 6660，不是 3000）。
 
 ### 8. 初始化向导（`/setup`）
 
@@ -527,8 +558,10 @@ npx tsx --env-file=/var/lib/lottery/lottery.env src/scripts/collect.ts --replay
 | 症状 | 检查 |
 |---|---|
 | 启动失败 exit 1 | `journalctl -u lottery.service -n 50` |
+| **`EADDRINUSE`（端口被占）** | 服务其实已经起来了，**不要再手动跑 `npm run start`** —— systemd 管的实例正占着 6660。改用 `sudo systemctl status lottery` 确认。端口是 6660（不是 3000）；`ss -ltnp \| grep 6660` 看是谁占着 |
+| 启动报 `Command /usr/bin/node is not executable` | node 用 nvm 装的 → 用 `sudo scripts/install-systemd.sh` 装单元（它会按 `command -v node` 改写 ExecStart） |
+| 502 Bad Gateway | `systemctl status lottery`；6660 端口是否监听（`ss -ltnp \| grep 6660`）；nginx upstream 端口要与应用的 6660 一致 |
 | SESSION_SECRET 报错 | 配置文件里 `SESSION_SECRET` ≥32 字节 |
-| 502 Bad Gateway | `systemctl status lottery`；6660 端口是否监听 |
 | /admin 无限重定向 | 浏览器清 cookie；MySQL `users` 表是否被清 |
 | 页面无样式 / 按钮点击无反应 | 漏了 `cp -r .next/static .next/standalone/.next/`；看浏览器 console 是否 `/_next/static/...` 404 |
 | MySQL 连接错误（`ETIMEDOUT` / `ECONNREFUSED`） | `MYSQL_HOST` / `MYSQL_PORT`；`systemctl status mysql` 或 `mysqladmin ping` |
