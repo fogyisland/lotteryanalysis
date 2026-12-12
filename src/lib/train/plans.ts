@@ -212,6 +212,33 @@ export function isValidTrainParams(epochs: number, batchSize: number): boolean {
   );
 }
 
+/**
+ * 进程内记录的「今天试过、但没能留下任务行」的彩种。
+ *
+ * 为什么需要：插行失败（比如瞬时的死锁 / 连接抖动）时，数据库里**没有行**，
+ * 于是「今天已训过」的集合里也没有它 —— 下一个 tick（60 秒后）会再试一次，
+ * 再失败一次…… **无限重试 + 无限告警**，而且这一轮永远推不动。
+ *
+ * 用进程内的记忆兜住这个循环：同一个彩种今天试过一次就不再试，
+ * 让计划能继续推进到下一个彩种。跨重启会失效（可接受：
+ * 重启后从头再试一次是对的）。
+ */
+const attemptMemory = new Map<string, { date: string; games: Set<string> }>();
+
+function attemptedGames(planCode: string, date: string): Set<string> {
+  const record = attemptMemory.get(planCode);
+  if (!record || record.date !== date) {
+    attemptMemory.set(planCode, { date, games: new Set() });
+    return new Set<string>();
+  }
+  return record.games;
+}
+
+/** 记下「这个彩种今天试过了（但没跑成）」。 */
+function markTrainPlanGameAttempted(planCode: string, gameCode: string, date: string): void {
+  attemptedGames(planCode, date).add(gameCode);
+}
+
 export interface TrainPlanRunResult {
   planCode: string;
   jobUuids: string[];
@@ -274,9 +301,14 @@ export async function runTrainPlan(
 
   // 今天已经训过的彩种（失败的也算 —— 否则失败的会被每分钟的 tick 无限重试）。
   // 调用方明确指定彩种时不过滤：那是「我就要训这个」的明确请求。
+  const today = ymd(now);
   const done = explicitGame
     ? []
-    : await listTrainPlanGamesRunToday(plan.code, ymd(now));
+    : [
+      ...await listTrainPlanGamesRunToday(plan.code, today),
+      // 进程内记下的「试过但没留下行」的彩种（插行失败时用）。
+      ...attemptedGames(plan.code, today),
+    ];
   const pending = targets.filter((code) => !done.includes(code));
 
   if (pending.length === 0) {
@@ -298,9 +330,21 @@ export async function runTrainPlan(
   } catch (error) {
     if (error instanceof TrainRunningError) {
       skippedGames.push(gameCode);
-      return { planCode: plan.code, jobUuids, skippedGames, busy: false, completed: false };
+      // 被闸门拦下 → **就是** busy（早先这里报 false，调用方会误判成
+      // 「正常但没启动」）。
+      return { planCode: plan.code, jobUuids, skippedGames, busy: true, completed: false };
     }
-    throw error;
+    // 其它异常（比如插行失败）：**不要**抛出去。
+    //
+    // 抛出去的话，tick 会记日志 + 发一次 schedule_failed 告警，然后
+    // 下一个 tick（60 秒后）再来一遍 —— **无限重试 + 无限告警**，
+    // 而且这一轮永远推不动（那个彩种一次都没跑成）。
+    //
+    // 这里把它记进「今天已试过」的集合：本轮不再重试这个彩种，
+    // 让计划能继续推进到下一个彩种；失败原因写进日志。
+    console.error(`[train] 计划 ${plan.code} 启动 ${gameCode} 失败：`, error);
+    markTrainPlanGameAttempted(plan.code, gameCode, today);
+    return { planCode: plan.code, jobUuids, skippedGames, busy: false, completed: false };
   }
   return { planCode: plan.code, jobUuids, skippedGames, busy: false, completed: false };
 }

@@ -21,7 +21,6 @@ function makeReq(path: string): NextRequest {
 function mockConfigured(configured: boolean): void {
   vi.spyOn(dbConfig, 'isDbConfigured').mockReturnValue(configured);
 }
-
 beforeEach(() => {
   vi.restoreAllMocks();
 });

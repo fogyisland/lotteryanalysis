@@ -1172,6 +1172,10 @@ code, pre {
 /* 首次部署初始化向导 */
 .setup-hint { margin: 14px 0 0; color: var(--muted); font-size: .8rem; text-align: center; }
 .setup-hint a { color: var(--jade); text-decoration: underline; }
+/* 初始化完成后的「去登录」入口 */
+.setup-go-login { display: inline-block; margin-top: 10px; color: var(--jade); font-weight: 600; text-decoration: underline; }
+/* 非致命的警告（例：配置没能写进文件，但当前进程已生效） */
+.setup-warning { margin: 10px 0 0; padding: 10px 12px; border: 1px solid rgba(212,175,55,.45); border-radius: 8px; background: rgba(212,175,55,.08); color: var(--muted); font-size: .82rem; line-height: 1.7; }
 .setup-shell {
   display: flex; align-items: center; justify-content: center;
   min-height: 100vh; padding: 40px 18px;

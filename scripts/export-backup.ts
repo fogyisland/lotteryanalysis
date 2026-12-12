@@ -14,6 +14,11 @@
 
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { loadEnvFiles } from '../src/lib/mcp/load-env';
+
+// 服务器上的配置在 /var/lib/lottery/lottery.env —— 没有这一步手工跑会连不上库。
+loadEnvFiles();
+
 import { pool } from '../src/lib/db/client';
 import { buildBackupZip } from '../src/lib/backup/build';
 import { backupFileName, getBackupStats } from '../src/lib/backup/export';

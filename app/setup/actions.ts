@@ -3,9 +3,16 @@
 import { redirect } from 'next/navigation';
 import { createPool } from 'mysql2/promise';
 import { pool, resetPool } from '../../src/lib/db/client';
-import { updateEnvFile, dbEnvValues, envFilePath, isSetupCompletedInEnvFile, markSetupCompletedInEnvFile } from '../../src/lib/db/setup-config';
+import {
+  updateEnvFile,
+  dbEnvValues,
+  envFilePath,
+  isSetupCompletedInEnvFile,
+  markSetupCompletedInEnvFile,
+  readEnvFile,
+} from '../../src/lib/db/setup-config';
 import { setDbConnectionOverride } from '../../src/lib/db/config';
-import { countUsers, registerUser } from '../../src/lib/auth/users';
+import { countAdmins, registerUser } from '../../src/lib/auth/users';
 import { createSession, ensureSessionSecret } from '../../src/lib/auth/session';
 import { writeSetting, getSiteConfig } from '../../src/lib/settings';
 import { seedDatabase } from '../../src/lib/db/seed';
@@ -38,9 +45,16 @@ export async function setupDatabaseAction(
   const host = String(formData.get('host') ?? '').trim();
   const port = Number(formData.get('port') ?? 3306);
   const user = String(formData.get('user') ?? '').trim();
-  const password = String(formData.get('password') ?? '');
   const database = String(formData.get('database') ?? '').trim();
   const poolSize = Number(formData.get('poolSize') ?? 10);
+  // 密码框**不回显**（任何地方都不该回显密码），所以「已配置过数据库、
+  // 这次只想改别的」时用户不会重打密码 → 提交上来是空串。
+  //
+  // 空密码直接落盘会把配置文件里存好的密码**清空**，而且当前进程也切成
+  // 空密码（随后连库失败）。所以：提交为空且配置文件里已有密码 → 沿用旧的。
+  const submittedPassword = String(formData.get('password') ?? '');
+  const savedPassword = readEnvFile().MYSQL_PASSWORD ?? '';
+  const password = submittedPassword === '' ? savedPassword : submittedPassword;
 
   if (!host) return { ok: false, error: 'invalid_host' };
   if (!Number.isInteger(port) || port < 1 || port > 65535) return { ok: false, error: 'invalid_port' };
@@ -48,6 +62,16 @@ export async function setupDatabaseAction(
   if (!database) return { ok: false, error: 'invalid_database' };
 
   const config = { host, port, user, password, database, poolSize: poolSize || 10 };
+
+  // 已经初始化过 → 不再允许重新初始化。
+  //
+  // 这一条同时是**安全护栏**：/setup 的这些 action 本身没有鉴权（它必须能在
+  // 「还没有任何账号」时工作），所以一旦系统初始化完成，就必须拒绝任何
+  // 进一步的调用 —— 否则未认证的人可以直接 POST 改写配置文件里的 MYSQL_*，
+  // 把应用连到他自己的库，再建一个 admin 行就能接管站点。
+  if (isSetupCompletedInEnvFile()) {
+    return { ok: false, error: 'already_initialized' };
+  }
 
   // 用**填写的**配置单独试连 —— 不能走全局 pool：进程环境变量里的 MYSQL_* 优先级
   // 更高，走 pool 的话测的其实是环境变量那份，用户填错了也照样「连接成功」。
@@ -66,6 +90,11 @@ export async function setupDatabaseAction(
 
     // 连上了才落盘：连不上就别在 .env 里留下一个坏配置。
     // 只改 MYSQL_* 这几个键，.env 里其它内容（SECRET…）原样保留。
+    //
+    // ⚠ 写失败**不是死路**：下面的密钥生成与建表必须继续做。
+    // 早先这里直接 return，把向导永久卡在第 ① 页 —— 而错误提示却说
+    // 「当前进程已生效」，其实什么都没生效（没建密钥、没建表）。
+    let envWritten = true;
     try {
       const strategy = updateEnvFile(dbEnvValues(config));
       console.log(`[setup] 数据库连接已写入 ${envFilePath()}（${strategy === 'atomic' ? '原子替换' : '就地覆写'}）`);
@@ -73,9 +102,7 @@ export async function setupDatabaseAction(
       // 写不进去（比如 systemd 的 ProtectSystem=strict 没放开 .env）：
       // 连接本身是通的，配置仍然对当前进程生效，但**重启后会丢** —— 必须说清楚。
       console.error('[setup] 写入 .env 失败：', writeError);
-      setDbConnectionOverride(config);
-      resetPool();
-      return { ok: false, error: 'env_write_failed' };
+      envWritten = false;
     }
 
     // 会话密钥：没有就生成一个（写进 .env + 当前进程立刻生效）。
@@ -113,6 +140,8 @@ export async function setupDatabaseAction(
       host,
       port,
       database: info?.db ?? database,
+      // .env 写不进去时**照样继续**（只是提醒：重启后这条配置会丢）。
+      ...(envWritten ? {} : { warning: 'env_write_failed' as const }),
     };
   } catch (error) {
     console.error('[setup] 数据库连接测试失败：', error);
@@ -143,28 +172,64 @@ export async function setupAdminAction(
     return { ok: false, error: 'already_initialized' };
   }
 
+  // 管理员**已经存在**（上一步建成功了、然后用户刷新了页面）→ 让他继续往下走。
+  //
+  // 为什么需要：向导的步进状态只存在客户端（useState），一刷新就回到第 ① 页；
+  // 而第 ① 页重做后到第 ② 页，registerUser 会撞「邮箱已被注册」——
+  // 于是第 ③、④ 页永远走不到（实测：刷新后卡死在第 ② 页）。
+  // 这里把「已经建好管理员」当成成功，让人能接着走第 ③、④ 页。
+  const admins = await countAdmins(pool);
+  if (admins > 0) {
+    console.log('[setup] 管理员账号已存在，跳过创建（继续下一步）。');
+    await seedDatabase(pool).catch((error) => {
+      console.error('[setup] 播种失败（第 ④ 页会重试）：', error);
+    });
+    return { ok: true };
+  }
+
+  let user;
   try {
-    const user = await registerUser(pool, email, password);
+    user = await registerUser(pool, email, password);
+  } catch (e) {
+    await delay(500);
+    const msg = e instanceof Error ? e.message : String(e);
+    // 只有**系统性错误**才计入失败次数。
+    //
+    // 校验类错误（邮箱格式不对、密码太短、邮箱已注册）不是「攻击尝试」——
+    // 第一次部署的人把邮箱打错是常事，计 5 次就把向导锁 5 分钟
+    // （而向导没有跳过路径），登录页那边同类错误是不计数的。
+    if (msg.includes('password_too_short')) return { ok: false, error: 'password_too_short' };
+    if (msg.includes('invalid_email')) return { ok: false, error: 'invalid_email' };
+    if (msg.includes('email_taken')) return { ok: false, error: 'email_taken' };
+    recordFailure(ip);
+    return { ok: false, error: 'unknown' };
+  }
+
+  try {
     // 种子：8 个彩种 + 默认设置，保证进入系统后即可采集。
-    // 建表（ensureSchema）在第 ④ 页统一做：那里才有「初始化」这个动作。
+    // 建表（ensureSchema）在第 ① 步做（连接成功就建），这里只播种。
     await seedDatabase(pool);
+  } catch (error) {
+    // 播种失败不影响账号本身 —— 账号已经建好了，第 ④ 页还会再播种一次（幂等）。
+    console.error('[setup] 播种失败（第 ④ 页会重试）：', error);
+  }
+
+  try {
     await createSession({
       userId: user.id,
       email: user.email,
       role: user.role,
       epoch: user.session_epoch ?? 0,
     });
-    resetRate(ip);
-    return { ok: true };
-  } catch (e) {
-    await delay(500);
-    recordFailure(ip);
-    const msg = e instanceof Error ? e.message : String(e);
-    if (msg.includes('password_too_short')) return { ok: false, error: 'password_too_short' };
-    if (msg.includes('invalid_email')) return { ok: false, error: 'invalid_email' };
-    if (msg.includes('email_taken')) return { ok: false, error: 'email_taken' };
-    return { ok: false, error: 'unknown' };
+  } catch (error) {
+    // **账号已经建好了**，只是会话没建起来（极少见的 cookie/加密异常）。
+    // 这里不能报失败 —— 用户会以为没建成功而重试，结果撞上「邮箱已被注册」，
+    // 更困惑。账号在、密码对，照样能去登录页登录。
+    console.error('[setup] 建立会话失败（账号已创建，可直接用该账号登录）：', error);
   }
+
+  resetRate(ip);
+  return { ok: true };
 }
 
 /** 第 ③ 页：网站名称与一句话介绍。 */
@@ -176,6 +241,10 @@ export async function setupSiteAction(
   const tagline = String(formData.get('siteTagline') ?? '').trim();
   if (!name || name.length > 64) return { ok: false, error: 'invalid_name' };
   if (tagline.length > 120) return { ok: false, error: 'invalid_name' };
+  // 初始化完成后不允许再改 —— 与第 ① 步同样的安全护栏（action 本身无鉴权）。
+  if (isSetupCompletedInEnvFile()) {
+    return { ok: false, error: 'already_initialized' };
+  }
 
   try {
     await writeSetting(pool, 'site', { name, tagline });
@@ -211,9 +280,16 @@ export async function setupInitAction(
     //
     // 为什么写 .env 而不是 settings 表：判定「是否已初始化」时不依赖数据库 ——
     // MySQL 正在重启时 /setup 照样能打开并给出正确提示。
-    // 为什么第 ④ 页才写：第 ② 页刚建完管理员时初始化**还没走完**（网站名、
-    // 历史数据都没导），那时写标记会让人以为已经装好了。
-    markSetupCompletedInEnvFile();
+    //
+    // **只有管理员账号存在时才写**：这个 action 本身没有鉴权（它必须能在
+    // 「还没有任何账号」时工作），未认证的人抢先调用它就能把向导锁死 ——
+    // 标记一写，第 ② 页就再也建不了管理员了（DoS）。
+    // 有管理员才写，语义也更准确：初始化完成 = 有管理员 + 种子齐了。
+    if ((await countAdmins(pool)) > 0) {
+      markSetupCompletedInEnvFile();
+    } else {
+      console.warn('[setup] 还没有管理员账号 —— 不写「初始化完成」标记（否则向导会被锁死）。');
+    }
 
     return {
       ok: true,

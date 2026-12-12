@@ -71,6 +71,15 @@ describe('串行闸门', () => {
 });
 
 describe('存活判定（看门狗与串行闸门共用同一口径）', () => {
+  // started_at 用**当前时间**（不是固定的历史时间）：超过 6 小时的任务会被
+  // 判成「卡死」（见 TRAIN_JOB_MAX_DURATION_MS），固定的历史时间戳会被误判。
+  const startedAt = (): string => {
+    const d = new Date();
+    const pad = (n: number): string => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+      + ` ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  };
+
   const base = {
     id: 1,
     jobUuid: 'j1',
@@ -78,7 +87,7 @@ describe('存活判定（看门狗与串行闸门共用同一口径）', () => {
     scope: 'single' as const,
     status: 'running' as const,
     triggerUserId: null,
-    startedAt: '2026-12-12 09:00:00',
+    startedAt: startedAt(),
     finishedAt: null,
     logPath: '/x',
     exitCode: null,
@@ -98,19 +107,31 @@ describe('存活判定（看门狗与串行闸门共用同一口径）', () => {
 
   it('pid 为空但还在宽限期内 → 算活着（刚建行还没写 pid）', () => {
     const job = { ...base, pid: null };
-    const now = new Date('2026-12-12 09:00:30').getTime();
+    // 刚建行：现在 + 10 秒
+    const now = Date.now() + 10_000;
     expect(isTrainJobAlive(job, now)).toBe(true);
   });
 
   it('pid 为空且超过宽限期 → 算死了（看门狗要回收它）', () => {
     const job = { ...base, pid: null };
-    const now = new Date('2026-12-12 09:05:00').getTime();
+    // 建行已经过去 5 分钟（> 60 秒宽限期）
+    const now = Date.now() + 5 * 60_000;
     expect(isTrainJobAlive(job, now)).toBe(false);
   });
 
   it('已结束的任务 → 不算活着', () => {
     const job = { ...base, status: 'done' as const, pid: process.pid };
     expect(isTrainJobAlive(job)).toBe(false);
+  });
+
+  it('跑太久（超过最长时长）→ 不算活着（卡死兜底）', () => {
+    // pid 还活着，但从 started_at 起已经过去 7 小时 → 判成卡死，
+    // 闸门放开、看门狗回收。
+    // 不这样兜底的话：一个卡死的训练进程会永久堵住所有训练，且没有任何告警。
+    const job = { ...base, pid: process.pid };
+    // base.startedAt 是「当前时间」，所以 now 要在它**之后** 7 小时。
+    const now = Date.now() + 7 * 60 * 60 * 1000;
+    expect(isTrainJobAlive(job, now)).toBe(false);
   });
 
   it('活动任务列表只含真的在跑的那些', async () => {

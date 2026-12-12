@@ -27,10 +27,19 @@ export default async function SetupPage() {
   //
   // 读文件而不是查库：数据库连不上时这个页面照样能打开。
   const completed = isSetupCompletedInEnvFile();
-  // 已经完整初始化过 → 不再允许重新初始化
-  if (completed) redirect('/admin/login');
+  // 已经完整初始化过 → 不再允许重新初始化。
+  //
+  // 「且数据库已配置」这个附加条件是为了断掉重定向环：
+  // 配置里有标记但没有连接参数时，/setup 跳 /admin/login，而 /admin/login
+  // 在代理里是白名单（不被重定向）→ 不会成环。但加上它更稳：
+  // 数据库都没配的时候，标记多半是上一次部署留下的残留（清库重来时忘了删），
+  // 那时应该让人重新走一遍向导，而不是把他送去一个连不上的登录页。
+  if (completed && configured) redirect('/admin/login');
 
-  const site = await getSiteConfig(pool);
+  // 没配数据库时不要去查库（getSiteConfig 会抛）—— 用默认站点名即可。
+  const site = configured
+    ? await getSiteConfig(pool)
+    : { name: DEFAULTS.site.name, tagline: DEFAULTS.site.tagline };
 
   // 当前生效的数据库配置：来源 + 各项值（预填进第 ① 页，省得用户重打一遍）。
   // 密码不取 —— 任何地方都不回显密码。

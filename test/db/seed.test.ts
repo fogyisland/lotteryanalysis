@@ -6,6 +6,7 @@ import {
   seedGames,
   seedSettings,
   seedDatabase,
+  seedTrainPlans,
   normalizeGameSources,
 } from '../../src/lib/db/seed';
 import { writeSetting } from '../../src/lib/settings';
@@ -190,6 +191,25 @@ describe('seedDatabase', () => {
     // 复采校验：所有彩种都过了宽限期 30 分钟，还缺数据就是真的坏了 → 告警
     expect(plans.verify).toBe('23:30');
   }, 20_000);
+});
+
+describe('训练计划预设', () => {
+  it('「完整重训」默认停用（一次要跑 4–13 小时，不能一装好就自动开跑）', async () => {
+    const pool = getTestPool();
+    await seedTrainPlans(pool);
+
+    const [rows] = await pool.query(
+      `SELECT code, enabled, epochs FROM train_plans ORDER BY code`,
+    );
+    const plans = rows as Array<{ code: string; enabled: number; epochs: number }>;
+    const byCode = new Map(plans.map((p) => [p.code, p]));
+
+    expect(byCode.get('full')?.enabled).toBe(0);
+    // 「日常训练」保留启用（每周一，约 3.8 小时，作为日常维护的默认值）
+    expect(byCode.get('daily')?.enabled).toBe(1);
+    // 「快速验证」没有触发时刻，本来就永不自动跑
+    expect(byCode.get('quick')?.enabled).toBe(1);
+  });
 });
 
 describe('旧默认值迁移', () => {

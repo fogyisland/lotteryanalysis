@@ -2,10 +2,27 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { getIronSession } from 'iron-session';
 import { sessionOptions, toSessionPayload, type SessionPayload } from './session';
 
-/** 共享的会话读取（只读，不触发 save）。 */
+/**
+ * 共享的会话读取（只读，不触发 save）。
+ *
+ * 缺 `SESSION_SECRET`（或它是占位值）时 sessionOptions() 会抛 —— 那时
+ * **不能**让异常冒到代理里：代理抛异常 = 整个请求 500，于是 /app 与
+ * /admin/* 全挂，用户看到的是「服务坏了」而不是「去 /setup 配一下密钥」。
+ *
+ * 所以这里把「密钥不可用」当成「没有会话」→ 守卫把人送去登录页，
+ * 而登录页自己会给出一句人话（app/admin/login/page.tsx）。
+ */
 export async function readSession(request: NextRequest): Promise<SessionPayload | undefined> {
   const placeholder = new Response();
-  const session = await getIronSession<SessionPayload>(request, placeholder, sessionOptions());
+  let session;
+  try {
+    session = await getIronSession<SessionPayload>(request, placeholder, sessionOptions());
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (!message.includes('SESSION_SECRET')) throw error;
+    console.warn('[auth] 会话密钥不可用，按「未登录」处理：', message);
+    return undefined;
+  }
   // 兼容旧 cookie：没有 role 字段的历史会话按 member 处理
   return toSessionPayload(session);
 }

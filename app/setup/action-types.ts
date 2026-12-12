@@ -8,7 +8,20 @@ export type NotifySetupResult =
 
 /** 第 ① 页：数据库连接。 */
 export type DbSetupResult =
-  | { ok: true; host: string; port: number; database: string }
+  | {
+      ok: true;
+      host: string;
+      port: number;
+      database: string;
+      /**
+       * 非致命警告：配置**没能写进配置文件**（目录只读等）。
+       *
+       * 这种情况**不是失败**：当前进程已经用上了新配置（进程内覆盖），
+       * 只是重启后会丢。向导会继续往下走（生成密钥、建表），并在页面上
+       * 提醒「重启后配置会丢」。
+       */
+      warning?: 'env_write_failed';
+    }
   | {
       ok: false;
       error:
@@ -17,17 +30,18 @@ export type DbSetupResult =
         | 'invalid_user'
         | 'invalid_database'
         | 'connect_failed'
-        | 'env_write_failed'
         // 连上了但建表失败（第 ① 页）：数据库账号可能没有 CREATE 权限，
         // 或者库是只读的。跟第 ④ 页的 db_unavailable（连不上）分开报。
         | 'schema_failed'
+        // 系统已初始化完成 → 拒绝任何进一步的初始化调用（安全护栏）。
+        | 'already_initialized'
         | 'unknown';
     };
 
 /** 第 ③ 页：网站名称。 */
 export type SiteSetupResult =
   | { ok: true; name: string; tagline: string }
-  | { ok: false; error: 'invalid_name' | 'unknown' };
+  | { ok: false; error: 'invalid_name' | 'already_initialized' | 'unknown' };
 
 /** 第 ④ 页：初始化 + seeds 的结果摘要。 */
 export type InitSetupResult =
@@ -49,4 +63,4 @@ export type InitSetupResult =
         error?: string;
       }>;
     }
-  | { ok: false; error: 'db_unavailable' | 'unknown' };
+  | { ok: false; error: 'db_unavailable' | 'already_initialized' | 'unknown' };

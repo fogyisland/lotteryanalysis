@@ -136,13 +136,18 @@ export async function insertTrainJob(job: TrainJobInsert): Promise<TrainJob> {
   await pool.query(
     `INSERT INTO model_train_jobs (
        job_uuid, game_code, scope, status,
-       trigger_user_id, pid, log_path, exit_code, error, options, plan_code
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       trigger_user_id, pid, log_path, exit_code, error, options, plan_code, started_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       job.jobUuid, job.gameCode, job.scope, job.status,
       job.triggerUserId, job.pid, job.logPath, null, null,
       JSON.stringify(job.options ?? {}),
       job.options?.planCode ?? null,
+      // started_at 由**应用**写（本地时区的墙上时间），不用 MySQL 的
+      // DEFAULT CURRENT_TIMESTAMP —— 后者用的是 **MySQL 服务器的时区**，
+      // 与应用差着时区时，「今天训过」的判定会失效（每天 00:00–08:00
+      // 那个窗口里永远判定成「没训过」→ 周计划反复重训同一个彩种）。
+      toMySQLDatetime(new Date().toISOString()),
     ],
   );
   const fetched = await getTrainJob(job.jobUuid);
@@ -348,16 +353,38 @@ function toDateTimeString(value: string | Date | null): string | null {
 }
 
 /**
+ * 训练任务的最长允许时长（毫秒）。
+ *
+ * 为什么需要：**训练进程卡死但没退出**（LSTM 收敛到 NaN 后空转、内存耗尽后
+ * 挂起、等某个 I/O）时，pid 一直活着 → 串行闸门永远认为「有人在训」→
+ * 不训练、也不报错，周计划每个 tick 都 busy 然后跳过。**永久卡死且无告警。**
+ *
+ * 另外 pid 也可能被系统回收复用（机器重启 / pid 回卷）—— 旧行里的 pid
+ * 指向了别的进程，pidAlive 一直为真，同样锁死。
+ *
+ * 所以加一条兜底：超过这个时长就判定为「异常卡住」，看门狗会把它收掉
+ * （标记 failed），闸门随之放开。6 小时对应纯 JS 后端 100 轮 × 8 彩种
+ * 串行的最坏情况，留足余量。
+ */
+export const TRAIN_JOB_MAX_DURATION_MS = 6 * 60 * 60 * 1000;
+
+/**
  * 这个训练任务是不是「真的还在跑」。
  *
- * 判定口径被看门狗（src/lib/scheduler/tick.ts）与串行闸门
- * （src/lib/train/runner.ts）共用 —— 两处口径必须一致，否则会出现
- * 「看门狗认为它死了、闸门认为它还活着」（或反过来）的诡异状态。
+ * 判定口径被看门狗（src/lib/scheduler/tick.ts）、串行闸门
+ * （src/lib/train/runner.ts）与页面自愈（reapDeadTrainJobs）共用 ——
+ * 三处口径必须一致，否则会出现「看门狗认为它死了、闸门认为它还活着」
+ * （或反过来）的诡异状态。
+ *
+ * 超时也算「不在跑」：见 TRAIN_JOB_MAX_DURATION_MS 的说明。
  */
 export function isTrainJobAlive(job: TrainJob, now: number = Date.now()): boolean {
   if (job.status !== 'running' && job.status !== 'pending') return false;
+  const started = parseMysqlDateTime(job.startedAt);
+  // 卡死兜底：跑太久了就不算「活着」（看门狗会收它）。
+  if (started > 0 && now - started > TRAIN_JOB_MAX_DURATION_MS) return false;
   if (job.pid !== null) return pidAlive(job.pid);
-  return now - parseMysqlDateTime(job.startedAt) < TRAIN_JOB_START_GRACE_MS;
+  return now - started < TRAIN_JOB_START_GRACE_MS;
 }
 
 /**
@@ -452,13 +479,20 @@ export { randomUUID };
  *
  * 与采集任务的 watchdog 不同，训练任务由管理员在页面触发，后台调度器
  * 不参与，因此在打开训练页或查询状态时顺带做一次修复即可。
- * 只处理 running（pending 还没拿到 pid，不能凭 pid 判断死活）。
+ *
+ * ⚠ 判定必须用 `isTrainJobAlive`（与看门狗、串行闸门同一个口径）。
+ * 早先这里自己写了一套「pid 非空且活着就跳过，否则判死」——
+ * 于是 **pid 还没回写的 running 行会被立刻误判为僵尸**（spawnTrain 是
+ * 「插行(pending) → spawn → 回写 pid」三步，中间有个几百毫秒的窗口），
+ * 管理员在训练刚起的几秒内打开训练页就会把它标成 failed，
+ * 而训练进程其实已经在跑 → 闸门认为空闲 → 允许第二个训练并发启动。
  */
 export async function reapDeadTrainJobs(now = new Date()): Promise<number> {
+  const nowMs = now.getTime();
   let reaped = 0;
   for (const job of await listRunningTrainJobs()) {
     if (job.status !== 'running') continue;
-    if (job.pid !== null && pidAlive(job.pid)) continue;
+    if (isTrainJobAlive(job, nowMs)) continue;
     const [result] = await pool.query(
       `UPDATE model_train_jobs
           SET status = 'failed', finished_at = ?, error = 'watchdog: pid dead', exit_code = 1

@@ -14,7 +14,6 @@ const SETUP_ERRORS: Record<string, string> = {
   password_too_short: '密码至少需要 8 位',
   invalid_email: '请输入有效的邮箱地址',
   email_taken: '该邮箱已注册',
-  already_initialized: '系统已完成初始化',
   too_many_attempts: '尝试次数过多，请稍后再试',
   invalid_host: '请填写数据库地址',
   invalid_port: '端口需为 1–65535 的整数',
@@ -22,6 +21,7 @@ const SETUP_ERRORS: Record<string, string> = {
   invalid_database: '请填写数据库名',
   connect_failed: '连接失败：请检查地址、端口、账号与密码',
   env_write_failed: '连接成功，但 .env 写入失败（文件不可写）：当前进程已生效，重启后会丢失',
+  already_initialized: '系统已完成初始化 —— 请直接登录',
   schema_failed: '连接成功，但建表失败：数据库账号需要 CREATE / ALTER 权限（或该库是只读的）',
   invalid_name: '网站名称不能为空（不超过 64 字）',
   db_unavailable: '数据库还连不上，请回到第一步确认连接配置',
@@ -136,6 +136,13 @@ export function SetupWizard({
           {dbState && !dbState.ok && (
             <p className="error" role="alert">{SETUP_ERRORS[dbState.error] ?? SETUP_ERRORS.unknown}</p>
           )}
+          {dbState?.ok && dbState.warning === 'env_write_failed' && (
+            <p className="setup-warning" role="status">
+              连接成功，但配置**没能写进配置文件**（文件不可写）。
+              当前进程已经用上新配置，可以继续往下走 —— 但**重启后会丢**，
+              请把配置文件改成可写，或手工把 MYSQL_* 补进去。
+            </p>
+          )}
           <Submit label="测试连接并继续" />
         </form>
       ) : step === 2 ? (
@@ -200,6 +207,14 @@ export function SetupWizard({
               <p className="muted">
                 下一步：到「模型训练」训练一个模型即可开始使用；
                 之后每天 22:00 的采集计划会自动增量补齐新开奖。
+              </p>
+              <p className="muted">
+                <strong>「完整重训」计划默认是停用的</strong> ——
+                它一次要跑 4–13 小时（8 个彩种串行），建议先自己跑一次单彩种
+                看看实际耗时，再去「后台 → 训练计划」里启用。
+              </p>
+              <p>
+                <a href="/admin/login" className="setup-go-login">用管理员账号登录 →</a>
               </p>
             </div>
           )}

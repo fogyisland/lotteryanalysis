@@ -13,6 +13,9 @@ import {
   listRunningTrainJobs,
   reapDeadTrainJobs,
 } from '../../src/lib/train/db.js';
+import { toMySQLDatetime } from '../../src/lib/db/util.js';
+
+const pool = getTestPool;
 
 describe('model_train_jobs CRUD', () => {
   function expectDate(value: Date | string | null): void {
@@ -119,14 +122,33 @@ describe('model_train_jobs CRUD', () => {
     expect(stats.failed).toBe(0);
   });
 
-  it('reapDeadTrainJobs 只清理 pid 已死的 running 任务', async () => {
+  it('reapDeadTrainJobs 只清理真的死掉的 running 任务', async () => {
+    // pid 为空、且是**刚建行**的 → 在 60 秒宽限期内，**不算死**。
+    // 早先这里会被立刻判成僵尸：spawnTrain 是「插行(pending) → spawn →
+    // 回写 pid」三步，中间有个几百毫秒的窗口，管理员在训练刚起的几秒内
+    // 打开训练页就会把它标成 failed —— 而训练进程其实已经在跑，
+    // 闸门以为空闲 → 允许第二个训练并发启动。
     await insertTrainJob(baseJob({ jobUuid: 'dead', status: 'running', pid: null }));
     await insertTrainJob(baseJob({ jobUuid: 'alive', status: 'running', pid: process.pid }));
     await insertTrainJob(baseJob({ jobUuid: 'pending', status: 'pending' }));
 
-    expect(await reapDeadTrainJobs()).toBe(1);
-    expect((await getTrainJob('dead'))!.status).toBe('failed');
+    expect(await reapDeadTrainJobs()).toBe(0);
+    expect((await getTrainJob('dead'))!.status).toBe('running');
     expect((await getTrainJob('alive'))!.status).toBe('running');
     expect((await getTrainJob('pending'))!.status).toBe('pending');
+  });
+
+  it('跑得太久的任务会被回收（卡死兜底）', async () => {
+    // 训练进程「活着但卡死」时 pid 一直有效 → 串行闸门永远认为有人在训，
+    // 不训练也不报错。超过最长时长就判为异常卡住，收掉它。
+    await insertTrainJob(baseJob({ jobUuid: 'stuck', status: 'running', pid: process.pid }));
+    const longAgo = new Date(Date.now() - 7 * 60 * 60 * 1000);
+    await pool().query(
+      `UPDATE model_train_jobs SET started_at = ? WHERE job_uuid = 'stuck'`,
+      [toMySQLDatetime(longAgo.toISOString())],
+    );
+
+    expect(await reapDeadTrainJobs()).toBe(1);
+    expect((await getTrainJob('stuck'))!.status).toBe('failed');
   });
 });

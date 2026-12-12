@@ -90,7 +90,7 @@ describe('第 ① 页：数据库连接', () => {
     expect(describeDbConfig().source).toBe('override');
   });
 
-  it('.env 写不进去 → env_write_failed（连接通了，但重启后会丢配置）', async () => {
+  it('.env 写不进去 → 非致命警告（连接通了，向导继续往下走）', async () => {
     const { setupDatabaseAction } = await import('../../app/setup/actions');
     // 指向一个不存在的目录 → 原子写与就地覆写都会 ENOENT
     process.env.LOTTERY_ENV_FILE = join(tmpEnv, 'no-such-dir', '.env');
@@ -101,7 +101,11 @@ describe('第 ① 页：数据库连接', () => {
       password: env.password, database: env.database, poolSize: '10',
     }));
 
-    expect(r).toEqual({ ok: false, error: 'env_write_failed' });
+    // 写不进去**不是死路**：当前进程用上新配置，向导继续（只是提醒重启后会丢）。
+    // 早先这里直接 return，把向导永久卡在第 ① 页 —— 而且没建密钥、没建表，
+    // 错误提示却说「当前进程已生效」，其实什么都没生效。
+    expect(r.ok).toBe(true);
+    expect(r.ok && r.warning).toBe('env_write_failed');
     // 写失败也要让当前进程用上新配置（否则用户得手动重启）
     expect(describeDbConfig().source).toBe('override');
   });

@@ -2,7 +2,7 @@ import type { IronSession, SessionOptions } from 'iron-session';
 import { getIronSession } from 'iron-session';
 import { cookies } from 'next/headers';
 import { randomBytes } from 'node:crypto';
-import { updateEnvFile } from '../db/setup-config';
+import { updateEnvFile, readEnvFile } from '../db/setup-config';
 
 export type UserRole = 'admin' | 'member';
 
@@ -19,16 +19,43 @@ export const SESSION_COOKIE_NAME = 'lottery_session';
 export const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 7; // 7 天
 const MIN_SECRET_BYTES = 32;
 
+/**
+ * 已知的占位密钥 —— **必须当成无效**。
+ *
+ * 为什么：`.env.example` 里曾经写着 `SESSION_SECRET=replace-me-with-openssl-rand-base64-48`，
+ * 那个串长 40 字节 ≥ 32，**长度校验会放行它** —— 于是站点就用一把**全网公开
+ * 的密钥**在跑：任何人按同样的算法签一个 lottery_session cookie 就能直接
+ * 拿到管理员权限。而 install-systemd.sh 会**自动**把 .env.example 复制成正式
+ * 配置，运维只改 MYSQL_* 而漏掉这一行的概率很高。
+ *
+ * 所以：不只是「长度够」，还必须**不是已知的占位值**。
+ */
+const PLACEHOLDER_SECRETS = new Set([
+  'replace-me-with-openssl-rand-base64-48',
+  'change-me',
+  'replace-me',
+]);
+
+/** 这个值能不能当会话密钥用。 */
+export function isUsableSessionSecret(secret: string | undefined | null): boolean {
+  if (typeof secret !== 'string' || secret.length < MIN_SECRET_BYTES) return false;
+  return !PLACEHOLDER_SECRETS.has(secret);
+}
+
 export function sessionOptions(): SessionOptions {
   const secret = process.env.SESSION_SECRET;
-  if (!secret || secret.length < MIN_SECRET_BYTES) {
+  if (!isUsableSessionSecret(secret)) {
     throw new Error(
-      `SESSION_SECRET must be ≥ ${MIN_SECRET_BYTES} bytes (got ${secret?.length ?? 0})`
+      `SESSION_SECRET must be ≥ ${MIN_SECRET_BYTES} bytes and not a placeholder`
+      + ` (got ${secret?.length ?? 0})`,
     );
   }
+  // isUsableSessionSecret 已经保证了 secret 是非空字符串（这里再断言一次，
+  // 让类型收窄 —— 不然 secret 仍然是 string | undefined）。
+  const password = secret as string;
   const isProd = process.env.NODE_ENV === 'production';
   return {
-    password: secret,
+    password,
     cookieName: SESSION_COOKIE_NAME,
     cookieOptions: {
       httpOnly: true,
@@ -46,13 +73,12 @@ export function validateSessionSecret(): void {
 }
 
 /**
- * 当前进程里有没有可用的会话密钥（够长）。
+ * 当前进程里有没有可用的会话密钥（够长、且不是占位值）。
  *
  * 用它做「要不要生成一个」的判断 —— 避免每次渲染都去构造 sessionOptions() 抛错。
  */
 export function hasSessionSecret(): boolean {
-  const secret = process.env.SESSION_SECRET;
-  return typeof secret === 'string' && secret.length >= MIN_SECRET_BYTES;
+  return isUsableSessionSecret(process.env.SESSION_SECRET);
 }
 
 /** 生成一个够长的会话密钥（48 字节 → 64 字符 base64）。 */
@@ -73,12 +99,27 @@ export function generateSessionSecret(): string {
  *   · 落盘（重启后仍然有效，session 不会因为重启全失效）
  *   · 写 process.env（当前进程立刻可用，向导能继续往下走）
  *
+ * **先看配置文件再决定要不要生成**：standalone 运行时进程环境里没有密钥，
+ * 但文件里可能有 —— 那时应该**采纳文件里那把**（它才是权威），
+ * 而不是生成一把新的把文件覆盖掉（那会让所有已签发的 cookie 全部失效，
+ * 而且每次打开 /setup 都会换一把）。
+ *
  * 返回值：null = 已经有可用密钥（什么都没动）；字符串 = 新生成的密钥。
  */
 export function ensureSessionSecret(): string | null {
+  // ① 文件里已有可用密钥 → 采纳它（进程环境里没有也要用这一把）。
+  const fromFile = readEnvFile().SESSION_SECRET;
+  if (isUsableSessionSecret(fromFile)) {
+    if (process.env.SESSION_SECRET !== fromFile) {
+      process.env.SESSION_SECRET = fromFile;
+    }
+    return null;
+  }
+  // ② 进程环境里已有可用密钥 → 什么都不做。
   if (hasSessionSecret()) return null;
+
+  // ③ 没有 → 生成一把，写进配置文件 + 当前进程。
   const secret = generateSessionSecret();
-  // 先让当前进程可用 —— 落盘失败也不能卡住向导（只是重启后会换一把新钥匙）。
   process.env.SESSION_SECRET = secret;
   try {
     updateEnvFile({ SESSION_SECRET: secret });

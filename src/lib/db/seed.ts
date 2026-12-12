@@ -245,29 +245,36 @@ export async function seedCollectPlans(db: Db): Promise<number> {
 /**
  * 播种默认训练计划（预设）。
  *
- * 训练时间几乎完全由 epochs 决定：纯 JS 后端下 100 轮要 2–3 小时，10 轮只要
- * 十几分钟。所以给三档预设：
+ * 训练时间几乎完全由 epochs 决定。实测（4 核 Linux，同一份数据）：
+ * 原生后端约 19 秒/轮、纯 JS 约 57 秒/轮 —— 100 轮就是 31 分钟 / 95 分钟
+ * 一个彩种，8 个彩种串行是 4.1 小时 / 12.7 小时。所以给三档预设：
  *   quick  快速验证（10 轮 / 大 batch）——先看能不能收敛，默认不自动跑
  *   daily  日常训练（30 轮）——每周一 03:00 自动跑（用前一天 22:00 采到的数据）
- *   full   完整重训（100 轮）——每周六 03:00 自动跑
+ *   full   完整重训（100 轮）——每周六 03:00，**默认不启用**
  *
- * 已经存在的同名计划不动——用户改过的轮数不能被默认值冲掉。
+ * 为什么「完整重训」默认不启用：一装好就自动开跑一个 4–13 小时的任务，
+ * 是很糟的默认行为（尤其它可能正好赶上你刚部署完）。管理员应该先跑一次
+ * 单彩种看看实际耗时，再决定要不要放开 —— 后台「训练计划」页面一键启用。
+ * 「日常训练」（30 轮、每周一、约 3.8 小时）作为日常维护的默认值保留启用。
+ *
+ * 已经存在的同名计划不动——用户改过的轮数与启用状态不能被默认值冲掉。
  */
 export async function seedTrainPlans(db: Db): Promise<number> {
   const presets = [
-    { code: 'quick', name: '快速验证', epochs: 10, batchSize: 64, fireAt: '', fireDays: null },
-    { code: 'daily', name: '日常训练', epochs: 30, batchSize: 32, fireAt: '03:00', fireDays: [1] },
-    { code: 'full', name: '完整重训', epochs: 100, batchSize: 32, fireAt: '03:00', fireDays: [6] },
+    { code: 'quick', name: '快速验证', epochs: 10, batchSize: 64, fireAt: '', fireDays: null, enabled: 1 },
+    { code: 'daily', name: '日常训练', epochs: 30, batchSize: 32, fireAt: '03:00', fireDays: [1], enabled: 1 },
+    { code: 'full', name: '完整重训', epochs: 100, batchSize: 32, fireAt: '03:00', fireDays: [6], enabled: 0 },
   ];
   let inserted = 0;
   for (const preset of presets) {
     const [result] = await db.query(
       `INSERT IGNORE INTO train_plans
          (code, name, enabled, epochs, batch_size, scope, games, fire_at, fire_days)
-       VALUES (?, ?, 1, ?, ?, 'all', ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, 'all', ?, ?, ?)`,
       [
         preset.code,
         preset.name,
+        preset.enabled,
         preset.epochs,
         preset.batchSize,
         JSON.stringify([]),

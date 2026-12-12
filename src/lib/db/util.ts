@@ -2,8 +2,26 @@
 // `new Date().toISOString()` produces. The slice(0, 19) drops the milliseconds and `Z`;
 // replace('T', ' ') matches MySQL's expected 'YYYY-MM-DD HH:MM:SS' format. Millisecond
 // precision is lossy but jobs.finished_at is human-readable wall-clock, not measurement.
+//
+// ⚠ 关键是**时区**：ISO 串是 UTC 时刻，而 DATETIME 列存的是「墙上时间」。
+// 这里统一转成**本地时区**再落库 —— 应用里所有时间戳必须落在同一个时区里。
+//
+// 为什么不直接截 ISO 串（= UTC）：那会出现三个时区混用 ——
+//   · finished_at：应用的 UTC（本文件）
+//   · started_at：MySQL 的 DEFAULT CURRENT_TIMESTAMP（= MySQL 服务器时区）
+//   · 「今天训过」的判定：应用的**本地**日期（ymd(now)）
+// 在「MySQL 在 UTC、容器在 Asia/Shanghai」这种最常见的组合下，
+// 每天 00:00–08:00 这段窗口里 DATE(started_at) 永远不等于本地日期
+// → 「今天已训过」判定失效 → 周计划反复重训同一个彩种，其余彩种轮不到。
 export function toMySQLDatetime(iso: string): string {
-  return iso.slice(0, 19).replace('T', ' ');
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) {
+    // 解析不了就按原来的方式截（至少不会写进一个 Invalid Date）。
+    return iso.slice(0, 19).replace('T', ' ');
+  }
+  const pad = (n: number): string => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+    + ` ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 }
 
 // mysql2 returns `pool.query()` rows as `RowDataPacket[]`. The pattern
