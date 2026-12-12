@@ -1,0 +1,183 @@
+// test/setup/fresh-db.test.ts
+//
+// 初始化向导在**全新空库**上的完整流程（回归测试）。
+//
+// 为什么要有这个测试：早先建表（ensureSchema）只放在向导第 ④ 页，
+// 而第 ② 页（建管理员）要用 users 表、第 ③ 页（写设置）要用 settings 表 ——
+// 于是在全新空库上，第 ② 页直接报
+// 「Table 'xxx.users' doesn't exist」崩掉，向导永远走不到第 ④ 页。
+// 这个 bug 只在「真的空库」上才出现，共享测试 schema 永远测不出来
+// （globalSetup 已经把表建好了）。
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { createPool, type Pool } from 'mysql2/promise';
+import { mkdtempSync, rmSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+// 全新库上建 15 张表的 DDL 实测要 ~17 秒（每个用例都要重建一次库），
+// 默认 20 秒超时不够。
+vi.setConfig({ testTimeout: 90_000 });
+
+// 这个文件**故意不引入** mock-client.js：它要把应用指向一个自己新建的空库，
+// 而不是共享的测试 schema（共享 schema 的表早就建好了，测不出问题）。
+vi.mock('next/headers', () => ({ headers: vi.fn(async () => new Headers()) }));
+vi.mock('next/cache', () => ({ revalidatePath: () => {} }));
+vi.mock('../../src/lib/auth/session', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/lib/auth/session')>();
+  // createSession 需要请求上下文（cookies()）；这里只测「账号真的建出来了」。
+  return { ...actual, createSession: vi.fn(async () => {}) };
+});
+
+const FRESH_DB = 'lottery_fresh_setup_test';
+
+function fd(fields: Record<string, string>): FormData {
+  const f = new FormData();
+  for (const [k, v] of Object.entries(fields)) f.set(k, v);
+  return f;
+}
+
+let adminPool: Pool;
+let tmpEnv: string;
+let savedSecret: string | undefined;
+let savedSeedDir: string | undefined;
+
+beforeEach(async () => {
+  const { getPoolConfig } = await import('../../src/lib/db/config');
+  const cfg = getPoolConfig();
+  adminPool = createPool({
+    host: cfg.host ?? '127.0.0.1',
+    port: cfg.port,
+    user: cfg.user ?? '',
+    password: cfg.password ?? '',
+  });
+  await adminPool.query(`DROP DATABASE IF EXISTS \`${FRESH_DB}\``);
+  await adminPool.query(
+    `CREATE DATABASE \`${FRESH_DB}\` DEFAULT CHARSET utf8mb4 COLLATE utf8mb4_unicode_ci`,
+  );
+  tmpEnv = join(mkdtempSync(join(tmpdir(), 'fresh-setup-')), '.env');
+  process.env.LOTTERY_ENV_FILE = tmpEnv;
+  savedSecret = process.env.SESSION_SECRET;
+  savedSeedDir = process.env.LOTTERY_SEED_DIR;
+  delete process.env.SESSION_SECRET;   // 模拟「服务器上没配密钥」
+});
+
+afterEach(async () => {
+  const { resetPool } = await import('../../src/lib/db/client');
+  const { clearDbConnectionOverride } = await import('../../src/lib/db/config');
+  resetPool();
+  clearDbConnectionOverride();
+  if (savedSecret === undefined) delete process.env.SESSION_SECRET;
+  else process.env.SESSION_SECRET = savedSecret;
+  if (savedSeedDir === undefined) delete process.env.LOTTERY_SEED_DIR;
+  else process.env.LOTTERY_SEED_DIR = savedSeedDir;
+  delete process.env.LOTTERY_ENV_FILE;
+  await adminPool.query(`DROP DATABASE IF EXISTS \`${FRESH_DB}\``).catch(() => undefined);
+  await adminPool.end().catch(() => undefined);
+  rmSync(tmpEnv, { force: true });
+  vi.restoreAllMocks();
+});
+
+/** 用新建的空库跑第 ① 步（写配置 + 建表 + 补密钥）。 */
+async function connectToFreshDb(): Promise<void> {
+  const { setupDatabaseAction } = await import('../../app/setup/actions');
+  const { getPoolConfig } = await import('../../src/lib/db/config');
+  const cfg = getPoolConfig();
+  const result = await setupDatabaseAction(null, fd({
+    host: cfg.host ?? '127.0.0.1',
+    port: String(cfg.port ?? 3306),
+    user: cfg.user ?? '',
+    password: cfg.password ?? '',
+    database: FRESH_DB,
+    poolSize: '10',
+  }));
+  expect(result.ok).toBe(true);
+}
+
+describe('全新空库上的初始化流程', () => {
+  it('第 ① 步连上后就把表建好 —— 否则第 ② 步（建管理员）必然崩', async () => {
+    await connectToFreshDb();
+
+    // 建表必须在第 ① 步就完成 —— 第 ② 步要用 users 表。
+    const [tables] = await adminPool.query(
+      'SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = ?',
+      [FRESH_DB],
+    );
+    const names = (tables as Array<{ TABLE_NAME: string }>).map((t) => t.TABLE_NAME);
+    expect(names).toContain('users');
+    expect(names).toContain('settings');
+    expect(names.length).toBeGreaterThanOrEqual(15);
+
+    // 第 ② 步：建管理员（以前在这里直接崩：Table 'users' doesn't exist）
+    const { setupAdminAction } = await import('../../app/setup/actions');
+    const r2 = await setupAdminAction(null, fd({
+      email: 'admin@test.local', password: 'Passw0rd!2026', confirm: 'Passw0rd!2026',
+    }));
+    expect(r2.ok).toBe(true);
+
+    const [users] = await adminPool.query(`SELECT email, role FROM \`${FRESH_DB}\`.users`);
+    expect(users).toHaveLength(1);
+    expect((users as unknown as Array<{ role: string }>)[0]!.role).toBe('admin');
+  });
+
+  it('缺 SESSION_SECRET 时第 ① 步自动补一个（写进配置 + 当前进程立刻生效）', async () => {
+    expect(process.env.SESSION_SECRET).toBeUndefined();
+    await connectToFreshDb();
+
+    // 当前进程立刻可用（不用重启）
+    expect(process.env.SESSION_SECRET).toBeTruthy();
+    expect((process.env.SESSION_SECRET ?? '').length).toBeGreaterThanOrEqual(32);
+  });
+
+  it('四步走完：彩种 / 设置 / 计划都播种好了，管理员也在', async () => {
+    const { setupAdminAction, setupSiteAction, setupInitAction } =
+      await import('../../app/setup/actions');
+
+    await connectToFreshDb();
+    await setupAdminAction(null, fd({
+      email: 'admin@test.local', password: 'Passw0rd!2026', confirm: 'Passw0rd!2026',
+    }));
+    await setupSiteAction(null, fd({ siteName: '验证站', siteTagline: '标语' }));
+    const r4 = await setupInitAction(null, new FormData());
+    expect(r4.ok).toBe(true);
+
+    const count = async (table: string): Promise<number> => {
+      const [rows] = await adminPool.query(
+        `SELECT COUNT(*) n FROM \`${FRESH_DB}\`.\`${table}\``,
+      );
+      const first = (rows as unknown as Array<{ n: number }>)[0];
+      return first?.n ?? 0;
+    };
+    expect(await count('games')).toBe(8);
+    expect(await count('settings')).toBeGreaterThanOrEqual(10);
+    expect(await count('users')).toBe(1);
+    expect(await count('collect_plans')).toBeGreaterThanOrEqual(2);
+    expect(await count('train_plans')).toBe(3);
+
+    // 站点名写进去了
+    const [siteRows] = await adminPool.query(
+      `SELECT value FROM \`${FRESH_DB}\`.settings WHERE \`key\` = 'site'`,
+    );
+    const site = (siteRows as unknown as Array<{ value: string }>)[0]!;
+    expect(JSON.parse(site.value).name).toBe('验证站');
+  });
+
+  it('历史数据包在目录里时会被导入（没有就跳过 —— 数据包不进 git）', async () => {
+    const { setupInitAction } = await import('../../app/setup/actions');
+    await connectToFreshDb();
+
+    const seedDir = join(process.cwd(), 'data', 'backups');
+    const hasZip = existsSync(join(seedDir, 'lottery-backup-2026-12-11-2244.zip'));
+    if (hasZip) process.env.LOTTERY_SEED_DIR = seedDir;
+
+    const r4 = await setupInitAction(null, new FormData());
+    expect(r4.ok).toBe(true);
+
+    if (hasZip && r4.ok && 'seedData' in r4) {
+      const imported = r4.seedData.find((f) => f.file.includes('lottery-backup'));
+      expect(imported?.ok).toBe(true);
+    }
+    const [rows] = await adminPool.query(`SELECT COUNT(*) n FROM \`${FRESH_DB}\`.draws`);
+    const draws = (rows as unknown as Array<{ n: number }>)[0]?.n ?? 0;
+    expect(draws).toBeGreaterThan(0);
+  });
+});

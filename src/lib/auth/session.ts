@@ -1,6 +1,8 @@
 import type { IronSession, SessionOptions } from 'iron-session';
 import { getIronSession } from 'iron-session';
 import { cookies } from 'next/headers';
+import { randomBytes } from 'node:crypto';
+import { updateEnvFile } from '../db/setup-config';
 
 export type UserRole = 'admin' | 'member';
 
@@ -41,6 +43,53 @@ export function sessionOptions(): SessionOptions {
 export function validateSessionSecret(): void {
   if (process.env.NODE_ENV !== 'production') return;
   sessionOptions(); // 抛错即失败
+}
+
+/**
+ * 当前进程里有没有可用的会话密钥（够长）。
+ *
+ * 用它做「要不要生成一个」的判断 —— 避免每次渲染都去构造 sessionOptions() 抛错。
+ */
+export function hasSessionSecret(): boolean {
+  const secret = process.env.SESSION_SECRET;
+  return typeof secret === 'string' && secret.length >= MIN_SECRET_BYTES;
+}
+
+/** 生成一个够长的会话密钥（48 字节 → 64 字符 base64）。 */
+export function generateSessionSecret(): string {
+  return randomBytes(48).toString('base64');
+}
+
+/**
+ * 确保有可用的会话密钥：没有就生成一个、落盘、**并让当前进程立刻生效**。
+ *
+ * 为什么需要它（实测踩到的）：
+ * SESSION_SECRET 缺失时 `sessionOptions()` 会抛 → `getSession()` / `createSession()`
+ * 全挂 → **`/admin/login` 直接 500**，而且**初始化向导第 ② 页（建管理员账号）
+ * 也失败** —— 整个部署流程被卡在「数据库配好了但管理员建不出来」。
+ *
+ * 为什么不能只靠「写进 .env」：Next **只在启动时读一次 .env**，
+ * 向导运行时写进去的密钥，当前进程并不认。所以这里同时做两件事：
+ *   · 落盘（重启后仍然有效，session 不会因为重启全失效）
+ *   · 写 process.env（当前进程立刻可用，向导能继续往下走）
+ *
+ * 返回值：null = 已经有可用密钥（什么都没动）；字符串 = 新生成的密钥。
+ */
+export function ensureSessionSecret(): string | null {
+  if (hasSessionSecret()) return null;
+  const secret = generateSessionSecret();
+  // 先让当前进程可用 —— 落盘失败也不能卡住向导（只是重启后会换一把新钥匙）。
+  process.env.SESSION_SECRET = secret;
+  try {
+    updateEnvFile({ SESSION_SECRET: secret });
+  } catch (error) {
+    // 写不进配置文件（目录只读等）：当前进程仍然能用，但重启后会变。
+    console.error(
+      '[session] 无法把 SESSION_SECRET 写入配置文件（重启后会失效）：',
+      error instanceof Error ? error.message : String(error),
+    );
+  }
+  return secret;
 }
 
 /**

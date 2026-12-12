@@ -14,8 +14,42 @@ export default async function LoginPage({
 }: {
   searchParams: Promise<{ mode?: string }>;
 }) {
+  // 会话密钥缺失时 getSession() 会抛（sessionOptions 要求 ≥32 字节）。
+  //
+  // 不让它变成一个冷冰冰的 500：这里是部署完成后最可能先被访问的页面，
+  // 给一句「系统还没配好密钥、去 /setup 第 ① 页」比 500 有用得多。
+  // 只捕获密钥这一类错，其它异常照旧抛出（别把真问题藏起来）。
+  let session = null;
+  try {
+    session = await getSession();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (!message.includes('SESSION_SECRET')) throw error;
+    return (
+      <main className="login-shell">
+        <section className="login-panel">
+          <div className="login-panel-inner">
+            <h1 style={{ fontSize: 20, marginBottom: 12 }}>系统尚未完成配置</h1>
+            <p style={{ lineHeight: 1.8, opacity: 0.85 }}>
+              缺少 <code>SESSION_SECRET</code>（需 ≥ 32 字节），会话无法建立，
+              所以登录页打不开。
+            </p>
+            <p style={{ lineHeight: 1.8, opacity: 0.85 }}>
+              解决办法：访问 <a href="/setup">/setup 初始化向导</a> 的第 ① 页 ——
+              它会自动生成一个密钥并写进配置文件；如果数据库也已配好，
+              这一步能立刻完成，无需重启。
+            </p>
+            <p style={{ lineHeight: 1.8, opacity: 0.7, fontSize: 13 }}>
+              也可以手动在配置文件里加一行
+              <code>SESSION_SECRET=&lt;openssl rand -base64 48&gt;</code>
+              ，然后重启服务。
+            </p>
+          </div>
+        </section>
+      </main>
+    );
+  }
   // 已登录 → 直接进个人空间
-  const session = await getSession();
   if (session) redirect('/app');
   const { mode } = await searchParams;
   const initialMode = mode === 'register' ? 'register' : 'signin';

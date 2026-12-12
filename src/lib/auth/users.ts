@@ -29,9 +29,27 @@ export interface UserSummary {
   last_login_at: string | null;
 }
 
+/**
+ * 用户数。
+ *
+ * 表还不存在时返回 0，而不是抛错。
+ *
+ * 为什么：初始化向导第 ② 页（建管理员）会先问「已经初始化过了吗」——
+ * 而在**全新空库**上 users 表要到建表那一步才存在。不兜住的话，
+ * 第 ② 页会直接崩成 "Table 'xxx.users' doesn't exist"，
+ * 向导卡死在第 ① 页后面，后面几步永远走不到。
+ */
 export async function countUsers(db: Db): Promise<number> {
-  const [rows] = await db.query('SELECT count(*) AS n FROM users', []);
-  return firstRow<{ n: number }>(rows)?.n ?? 0;
+  try {
+    const [rows] = await db.query('SELECT count(*) AS n FROM users', []);
+    return firstRow<{ n: number }>(rows)?.n ?? 0;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (message.includes("doesn't exist") || message.includes('ER_NO_SUCH_TABLE')) {
+      return 0; // 还没建表 = 还没有用户
+    }
+    throw error;
+  }
 }
 
 export async function countAdmins(db: Db): Promise<number> {

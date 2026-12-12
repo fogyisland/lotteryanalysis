@@ -22,6 +22,7 @@ const SETUP_ERRORS: Record<string, string> = {
   invalid_database: '请填写数据库名',
   connect_failed: '连接失败：请检查地址、端口、账号与密码',
   env_write_failed: '连接成功，但 .env 写入失败（文件不可写）：当前进程已生效，重启后会丢失',
+  schema_failed: '连接成功，但建表失败：数据库账号需要 CREATE / ALTER 权限（或该库是只读的）',
   invalid_name: '网站名称不能为空（不超过 64 字）',
   db_unavailable: '数据库还连不上，请回到第一步确认连接配置',
   unknown: '操作失败，请重试',
@@ -116,6 +117,11 @@ export function SetupWizard({
             当前生效的配置来源：<strong>{SOURCE_LABEL[dbSource] ?? dbSource}</strong>
             {dbSource === 'env' && '（环境变量优先于文件 —— 改了文件也要改环境变量才生效）'}
             {dbSource === 'missing' && '（下面填完点「测试连接并继续」即可）'}
+          </p>
+          <p className="muted">
+            提示：<strong>空库第一次点下去会先建 15 张表，实测约 15–20 秒</strong>
+            （MySQL 建表的 DDL 比较慢），属正常现象，别重复点。
+            表建好后第 ② 步才能创建管理员账号。
           </p>
 
           <div className="setup-field-grid">

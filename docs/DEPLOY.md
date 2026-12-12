@@ -331,7 +331,25 @@ sudo ss -ltnp | grep 6660      # 确认在监听
 | ① 数据库连接 | 主机 / 端口 / 用户名 / 密码 / 库名 / 连接池大小 | 配置文件（只改 `MYSQL_*` 这几行） |
 | ② 管理员账号 | 邮箱 + 密码（≥8 位），建立会话 | `users` |
 | ③ 网站名称 | 网站名 + 一句话介绍 | `settings.site` |
-| ④ 初始化与 seeds | 建表 + 播种 + **导入开奖历史**，并给出结果摘要 | 全部 15 张表 |
+| ④ 初始化与 seeds | 播种 + **导入开奖历史**，并给出结果摘要 | 全部 15 张表 |
+
+**第 ① 步会做三件事**（都是为了「第一次部署能一路走通」）：
+
+1. **建表**（`ensureSchema`，15 张表）。必须在第 ① 步做 —— 第 ② 步要写 `users`、
+   第 ③ 步要写 `settings`，它们都需要表已经存在。
+   早先把建表放在第 ④ 页，于是**空库上向导在第 ② 步就崩**
+   （`Table 'xxx.users' doesn't exist`），根本走不到第 ④ 页。
+   > 空库首次建表实测 **15–20 秒**（MySQL 建表 DDL 慢），属正常，别重复点。
+2. **生成 `SESSION_SECRET`**（缺失时）。没有它 `sessionOptions()` 会抛 →
+   `/admin/login` 直接 500，而且第 ② 页建管理员也会失败。
+   生成后**同时**写进配置文件（重启仍有效）和 `process.env`（当前进程立刻生效，
+   不用重启）。Next 只在启动时读一次 `.env`，只写文件是不够的。
+3. **写 `MYSQL_*`** 到配置文件，并立刻重连生效（不用重启服务）。
+
+> 空库上完整跑一遍的实测耗时：① 约 17 秒（建表）· ② 约 3 秒 · ④ 约 16 秒
+> （导入 38,543 期 + 229,443 奖级 + 13,875 中奖地区）。
+> nginx 默认 `proxy_read_timeout` 是 60 秒，都在范围内；超时了点「重新初始化」即可
+> （建表与播种都是幂等的）。
 
 ### 8.1 把开奖历史作为种子灌进去
 
@@ -625,6 +643,7 @@ npx tsx --env-file=/var/lib/lottery/lottery.env src/scripts/collect.ts --replay
 | 启动报 `Command /usr/bin/node is not executable` | node 用 nvm 装的 → 用 `sudo scripts/install-systemd.sh` 装单元（它会按 `command -v node` 改写 ExecStart） |
 | 502 Bad Gateway | `systemctl status lottery`；6660 端口是否监听（`ss -ltnp \| grep 6660`）；nginx upstream 端口要与应用的 6660 一致 |
 | SESSION_SECRET 报错 | 配置文件里 `SESSION_SECRET` ≥32 字节 |
+| `/admin/login` 返回 500 + 日志里 `SESSION_SECRET must be ≥ 32 bytes` | 配置文件里没有 `SESSION_SECRET`。**走一遍 `/setup` 第 ① 页即可**（它会自动生成并写进配置 + 当前进程立即生效）；或手动加一行 `SESSION_SECRET=<openssl rand -base64 48>` 后重启 |
 | /admin 无限重定向 | 浏览器清 cookie；MySQL `users` 表是否被清 |
 | 页面无样式 / 按钮点击无反应 | 漏了 `cp -r .next/static .next/standalone/.next/`；看浏览器 console 是否 `/_next/static/...` 404 |
 | MySQL 连接错误（`ETIMEDOUT` / `ECONNREFUSED`） | `MYSQL_HOST` / `MYSQL_PORT`；`systemctl status mysql` 或 `mysqladmin ping` |

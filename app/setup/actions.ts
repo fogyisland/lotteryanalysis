@@ -6,7 +6,7 @@ import { pool, resetPool } from '../../src/lib/db/client';
 import { updateEnvFile, dbEnvValues, envFilePath } from '../../src/lib/db/setup-config';
 import { setDbConnectionOverride } from '../../src/lib/db/config';
 import { countUsers, registerUser } from '../../src/lib/auth/users';
-import { createSession } from '../../src/lib/auth/session';
+import { createSession, ensureSessionSecret } from '../../src/lib/auth/session';
 import { writeSetting, getSiteConfig } from '../../src/lib/settings';
 import { seedDatabase } from '../../src/lib/db/seed';
 import { ensureSchema } from '../../src/lib/db/client';
@@ -77,10 +77,36 @@ export async function setupDatabaseAction(
       resetPool();
       return { ok: false, error: 'env_write_failed' };
     }
+
+    // 会话密钥：没有就生成一个（写进 .env + 当前进程立刻生效）。
+    //
+    // 为什么必须在这里做：SESSION_SECRET 缺失时 sessionOptions() 会抛，
+    // getSession()/createSession() 全挂 —— **/admin/login 直接 500**，
+    // 而且向导第 ② 页（建管理员账号）也会失败，部署流程会被卡死。
+    // 让人手动改配置文件再重启才能绕过，对第一次部署的人太不友好。
+    const generatedSecret = ensureSessionSecret();
+    if (generatedSecret) {
+      console.log('[setup] 未检测到 SESSION_SECRET，已自动生成一个并写入配置文件。');
+    }
     // 当前进程立刻生效（环境变量是启动时读的，改 .env 不会自动刷新），
     // 下次重启则由 systemd 的 EnvironmentFile 读同一份 .env。
     setDbConnectionOverride(config);
     resetPool();
+
+    // 建表：第 ② 页要建管理员（users 表）、第 ③ 页要写设置（settings 表），
+    // 它们都需要表已经存在。
+    //
+    // 早先把建表放在第 ④ 页 —— 于是在**全新空库**上向导根本走不到第 ④ 页：
+    // 第 ② 页查 users 表就报「Table 'xxx.users' doesn't exist」直接崩，
+    // 整个初始化流程卡死。现在第 ① 页连上就建表，后面三页才有的可用。
+    // ensureSchema 全是幂等的（CREATE TABLE IF NOT EXISTS / 补列 / 补索引），
+    // 重复执行安全。
+    try {
+      await ensureSchema();
+    } catch (schemaError) {
+      console.error('[setup] 建表失败：', schemaError);
+      return { ok: false, error: 'schema_failed' };
+    }
 
     return {
       ok: true,

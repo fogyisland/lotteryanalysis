@@ -18,6 +18,9 @@ export type DbSetupResult =
         | 'invalid_database'
         | 'connect_failed'
         | 'env_write_failed'
+        // 连上了但建表失败（第 ① 页）：数据库账号可能没有 CREATE 权限，
+        // 或者库是只读的。跟第 ④ 页的 db_unavailable（连不上）分开报。
+        | 'schema_failed'
         | 'unknown';
     };
 

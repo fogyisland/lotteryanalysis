@@ -62,6 +62,16 @@ export async function register(): Promise<void> {
     console.warn('[boot] 尚未配置数据库连接 —— 请访问 /setup 完成初始化向导。');
     console.warn('[boot] 跳过建表与播种（没有连接参数可试）。');
 
+    // 会话密钥也提示一下：没有它，/admin/login 会直接 500（而不是给一句
+    // 人话）。向��第 ① 页会自动生成一个。
+    const { hasSessionSecret } = await import('./lib/auth/session');
+    if (!hasSessionSecret()) {
+      console.warn(
+        '[boot] 缺少 SESSION_SECRET（需 ≥ 32 字节）—— /admin/login 会返回 500。'
+        + '访问 /setup 的第 ① 页会自动生成一个；或手动写进配置文件后重启。',
+      );
+    }
+
     // 调度器照常启动：/setup 第 ① 页填好连接后，下一个 tick 就能正常干活，
     // 不需要重启服务。tick 自己会在「还没配置」时安静跳过。
     const interval = setInterval(() => {
