@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -38,5 +38,35 @@ describe('启动钩子 instrumentation.ts', () => {
       .map((line) => line.trim())
       .filter((line) => /^import\s+(?!type\b)/.test(line));
     expect(staticValueImports).toEqual([]);
+  });
+
+  it('没配数据库时不去试连（不打出 Access denied 噪音）', async () => {
+    const config = await import('../src/lib/db/config');
+    vi.spyOn(config, 'describeDbConfig').mockReturnValue({ source: 'missing', config: null });
+
+    const previousRuntime = process.env.NEXT_RUNTIME;
+    process.env.NEXT_RUNTIME = 'nodejs';
+    // 全局闸门：register() 只跑一次，这里强制清掉才能重入。
+    const globals = globalThis as { __lotterySchedulerStarted?: boolean };
+    const previousStarted = globals.__lotterySchedulerStarted;
+    globals.__lotterySchedulerStarted = false;
+
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const { register } = await import('../src/instrumentation');
+      await register();
+
+      const messages = warn.mock.calls.map((call) => String(call[0]));
+      expect(messages.some((m) => m.includes('尚未配置数据库连接'))).toBe(true);
+      // 关键：没有「schema ensure failed」/「seed failed」这类噪音。
+      expect(error).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+      error.mockRestore();
+      globals.__lotterySchedulerStarted = previousStarted;
+      if (previousRuntime === undefined) delete process.env.NEXT_RUNTIME;
+      else process.env.NEXT_RUNTIME = previousRuntime;
+    }
   });
 });

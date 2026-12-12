@@ -20,6 +20,23 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe('还没配置数据库时', () => {
+  it('安静跳过，不抛连接错误（/setup 填好连接前的常态）', async () => {
+    const config = await import('../../src/lib/db/config');
+    vi.spyOn(config, 'describeDbConfig').mockReturnValue({ source: 'missing', config: null });
+    const collect = vi.spyOn(runSched, 'runScheduledCollect').mockResolvedValue({
+      jobUuids: [], skippedGames: [],
+    });
+
+    const r = await tick(new Date('2026-08-12T02:30:00'));
+    // 一条计划都没触发，也没有异常 —— 服务照常可用，只是没有库可操作。
+    expect(r.plansTriggered).toBe(0);
+    expect(r.trainPlansTriggered).toBe(0);
+    expect(r.scheduleTriggered).toBe(false);
+    expect(collect).not.toHaveBeenCalled();
+  });
+});
+
 describe('tick 调度分支', () => {
   it('未到点 → 不触发', async () => {
     const pool = getTestPool();

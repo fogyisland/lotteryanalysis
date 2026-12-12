@@ -46,6 +46,17 @@ export async function tick(now: Date): Promise<TickResult> {
     backupTriggered: false,
   };
 
+  // 还没配置数据库连接时安静跳过。
+  //
+  // 为什么：/setup 第 ① 页填好连接之前，调度器每分钟都会去查库，
+  // 每次都抛「Access denied for user ''@'localhost'」——
+  // 一片噪音，看起来像服务坏了，其实只是还没配置。
+  // 填好连接后的下一个 tick 就正常了（不需要重启服务）。
+  const { describeDbConfig } = await import('../db/config');
+  if (describeDbConfig().source === 'missing') {
+    return result;
+  }
+
   // 调度分支（计划优先）：有启用中的采集计划时，按各自的时间表触发；
   // 一个计划都没有启用时，才回退到 settings.schedule.fireAt 这个老开关。
   const plans = await listCollectPlans(pool);

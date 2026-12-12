@@ -52,9 +52,23 @@ export async function register(): Promise<void> {
   }
 
   // 未配置数据库连接时提示一次：这时只有 /setup（初始化向导）能用。
+  //
+  // 关键：**没有连接参数就不要去试连**。否则会打出一串让人以为「服务坏了」的
+  // 错误（Access denied for user ''@'localhost'），而真相只是「还没配」。
+  // 建表与播种都跳过 —— /setup 第 ④ 页会做同样的事。
   const { describeDbConfig } = await import('./lib/db/config');
-  if (describeDbConfig().source === 'missing') {
+  const dbConfigured = describeDbConfig().source !== 'missing';
+  if (!dbConfigured) {
     console.warn('[boot] 尚未配置数据库连接 —— 请访问 /setup 完成初始化向导。');
+    console.warn('[boot] 跳过建表与播种（没有连接参数可试）。');
+
+    // 调度器照常启动：/setup 第 ① 页填好连接后，下一个 tick 就能正常干活，
+    // 不需要重启服务。tick 自己会在「还没配置」时安静跳过。
+    const interval = setInterval(() => {
+      void runTickSafely();
+    }, 60_000);
+    interval.unref?.();
+    return;
   }
 
   // 升级自检：建表、补列、补索引全部幂等。数据库暂时不可用时只记录日志，
