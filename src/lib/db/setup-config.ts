@@ -147,6 +147,12 @@ export function parseEnvFile(content: string): Record<string, string> {
     const eq = withoutExport.indexOf('=');
     if (eq <= 0) continue;
     const key = withoutExport.slice(0, eq).trim();
+    // 键名规则与 dotenv 一致：`[\w.-]+`（ASCII 字母数字下划线、点、短横线）。
+    // 不合法的行整行跳过 —— `BAD KEY=1`、`好=2`、`=novalue` 都不该进结果。
+    //
+    // 为什么必须一样：同一份文件被 dotenv（Next.js 的加载器）与本模块各读一次，
+    // 键名规则不同的话，两边看到的键集合就不一样。
+    if (!/^[\w.-]+$/.test(key)) continue;
     let value = withoutExport.slice(eq + 1).trim();
     // 去掉行尾注释（引号内不算）
     if (!/^["']/.test(value)) {

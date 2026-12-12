@@ -86,6 +86,18 @@ describe('值转义（写 → 读往返）', () => {
     expect(parsed.MYSQL_USER).toBe('lottery');
     expect(parsed.MYSQL_DATABASE).toBe('lottery');
   });
+
+  it('键名规则与 dotenv 一致：非法键名整行跳过', () => {
+    // dotenv 的键名是 [\w.-]+（纯 ASCII）。两边规则不同的话，
+    // 「Next 看到的键」与「应用自己看到的键」就会不一致。
+    const parsed = parseEnvFile([
+      '=novalue',
+      'BAD KEY=1',
+      '好=2',
+      'OK=3',
+    ].join('\n'));
+    expect(parsed).toEqual({ OK: '3' });
+  });
 });
 
 describe('与 Next.js 自己的 dotenv 加载器一致', () => {
