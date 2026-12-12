@@ -33,6 +33,16 @@ if [[ ! -f "$ENV_FILE" ]]; then
   fi
 fi
 
+# 允许在纯 JS 后端上训练。
+#
+# 默认生产部署用 `npm ci --omit=optional`（不装 tfjs-node 原生后端）：
+# 推理快 5.6 倍、依赖树少 390 MB 与 5 个安装期漏洞，代价是训练慢 3.1 倍。
+# 不开这个开关的话，训练脚本会直接拒绝（退出码 2）。
+if ! grep -q '^LOTTERY_ALLOW_SLOW_TRAINING=' "$ENV_FILE"; then
+  echo "LOTTERY_ALLOW_SLOW_TRAINING=1" >> "$ENV_FILE"
+  echo "已在 $ENV_FILE 里打开 LOTTERY_ALLOW_SLOW_TRAINING=1（纯 JS 后端下允许训练）"
+fi
+
 # 服务的运行用户是 lottery，配置里全是密钥：
 #   · 必须由它自己可写（初始化向导第 ① 页要改 MYSQL_*）
 #   · 权限收紧到 600（属主可读写，别人一律不行）

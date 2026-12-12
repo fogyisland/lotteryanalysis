@@ -2,6 +2,7 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import {
   checkTrainingBackend,
+  slowBackendAllowed,
   SLOW_BACKEND_NOTICE,
   trainingAllowedHere,
 } from '../../src/lib/train/backend';
@@ -18,10 +19,32 @@ describe('训练准入检查', () => {
     expect(result.message).toContain('拒绝训练');
     expect(result.message).toContain('/admin/train');
     expect(result.message).toContain('--allow-slow-backend');
+    // 服务器用纯 JS 后端部署时的开关也要写在提示里
+    expect(result.message).toContain('LOTTERY_ALLOW_SLOW_TRAINING');
   });
 
   it('显式 --allow-slow-backend → 放行（本机冒烟验证用）', () => {
     expect(checkTrainingBackend(false, true)).toEqual({ allowed: true, message: null });
+  });
+});
+
+describe('慢后端的放行开关', () => {
+  it('没有命令行参数也没有环境变量 → 不放行', () => {
+    expect(slowBackendAllowed(undefined, {})).toBe(false);
+    expect(slowBackendAllowed(false, {})).toBe(false);
+  });
+
+  it('命令行 --allow-slow-backend → 放行', () => {
+    expect(slowBackendAllowed(true, {})).toBe(true);
+  });
+
+  it('环境变量 LOTTERY_ALLOW_SLOW_TRAINING=1 → 放行（服务器纯 JS 部署用）', () => {
+    expect(slowBackendAllowed(undefined, { LOTTERY_ALLOW_SLOW_TRAINING: '1' })).toBe(true);
+  });
+
+  it('环境变量是别的值 → 不放行（必须精确等于 1）', () => {
+    expect(slowBackendAllowed(undefined, { LOTTERY_ALLOW_SLOW_TRAINING: '0' })).toBe(false);
+    expect(slowBackendAllowed(undefined, { LOTTERY_ALLOW_SLOW_TRAINING: 'true' })).toBe(false);
   });
 });
 

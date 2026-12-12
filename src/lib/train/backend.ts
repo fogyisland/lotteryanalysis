@@ -16,6 +16,8 @@ export const SLOW_BACKEND_NOTICE = [
   '    · 后台：/admin/train → 选择彩种 → 「开始训练」',
   '    · 命令行（服务器上）：npm run train:lstm -- <gameCode>',
   '  确实要在本机冒烟验证时，显式加 --allow-slow-backend。',
+  '  服务器**故意用纯 JS 后端**部署（为了少 390MB 依赖、少一批安装期漏洞）时，',
+  '  在配置文件里设 LOTTERY_ALLOW_SLOW_TRAINING=1 —— 后台按钮与计划训练都会放行。',
 ].join('\n');
 
 export interface BackendCheck {
@@ -23,6 +25,24 @@ export interface BackendCheck {
   allowed: boolean;
   /** 拒绝时的提示（允许时为 null）。 */
   message: string | null;
+}
+
+/**
+ * 慢后端（纯 JS）是否被允许训练。
+ *
+ * 两种放行方式：
+ *   · 命令行 `--allow-slow-backend` —— 本机冒烟验证用
+ *   · 环境变量 `LOTTERY_ALLOW_SLOW_TRAINING=1` —— **服务器用纯 JS 后端部署时用**
+ *
+ * 为什么需要环境变量这一条：命令行参数只对**命令行**生效，
+ * 而后台按钮与计划训练都是 Next 进程 spawn 出来的子进程 —— 它们继承的是
+ * `process.env`，拿不到命令行参数。环境变量是唯一能同时覆盖三条路径的开关。
+ */
+export function slowBackendAllowed(
+  flag: boolean | undefined,
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  return (flag ?? false) || env.LOTTERY_ALLOW_SLOW_TRAINING === '1';
 }
 
 /**

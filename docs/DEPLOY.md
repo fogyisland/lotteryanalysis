@@ -41,7 +41,7 @@ UP_DEST=/tmp/up python scripts/copy-to-up.py  # 改目标目录（默认 ./Up）
 tar -czf lottery-up-$(date +%Y%m%d).tar.gz Up/
 scp lottery-up-*.tar.gz user@server:/opt/
 # 服务器
-cd /opt/lottery && sudo -u lottery npm ci && sudo -u lottery npm run build
+cd /opt/lottery && sudo -u lottery npm ci --omit=optional && sudo -u lottery npm run build
 sudo -u lottery cp -r .next/static .next/standalone/.next/
 sudo systemctl restart lottery
 ```
@@ -53,26 +53,50 @@ sudo systemctl restart lottery
 
 ### 服务器端的两个硬性前提
 
-1. **`npm ci` 不要加 `--omit=optional`。** `@tensorflow/tfjs-node`（原生训练后端，
-   装上快一个数量级）和 `better-sqlite3`（只被一次性迁移脚本用）都在
-   optionalDependencies：
-   - 装上了 → 训练走原生 C++ 后端；
-   - 装不上（平台没有预编译包 / 拿不到 storage.googleapis.com）→ npm 会跳过它们，
-     **安装不会失败**，训练自动退回纯 JS 后端（慢，但功能一致）。
+1. **`npm ci` 要加 `--omit=optional`** —— 也就是说**不装** `@tensorflow/tfjs-node`
+   （原生训练后端）和 `better-sqlite3`（只被一次性迁移脚本用）。
 
-   `src/types/tfjs-node.d.ts` 提供了一个最小类型声明，保证「原生后端装不上」
-   只影响速度、不会让 `next build` 的类型检查失败。
+   理由是实测数据（同机同数据，Linux）：
 
-   > ⚠ **optional 依赖失败是静默的** —— `npm ci` 会显示「added N packages」，
-   > 一片正常，但 tfjs-node 可能根本没装上。装完**务必验一下**：
+   | | 原生（tfjs-node） | 纯 JS（tfjs） |
+   |---|---|---|
+   | 训练 100 轮 × 8 彩种串行 | 4.1 小时 | 12.7 小时（慢 3.1 倍） |
+   | **单次推理**（用户每次预测） | 55.3 ms | **9.9 ms**（快 5.6 倍） |
+   | 依赖树漏洞 | 5（1 high + 4 moderate，全在安装期工具链） | **0** |
+   | 服务器磁盘 | **+390 MB** | 0 |
+   | 额外下载 | 30–44 MB，来自 `storage.googleapis.com`（国内常失败） | 无 |
+
+   关键取舍：**推理是每天都在发生的高频操作**（纯 JS 更快），训练是每周一次的
+   低频任务（慢 8.6 小时无所谓，反正「完整重训」本来就跑一整夜）。
+
+   > ⚠ **optional 依赖失败是静默的** —— 如果你决定装原生后端（不加
+   > `--omit=optional`），`npm ci` 可能显示「added N packages」一片正常，
+   > 但 tfjs-node 根本没装上（optional 失败被跳过）。装完**务必验一下**：
    >
    > ```bash
    > cd /opt/lottery
    > node -e "const t=require('@tensorflow/tfjs-node'); console.log('原生后端:', t.version['tfjs-node'])"
    > ```
    >
-   > 报 `Cannot find module '@tensorflow/tfjs-node'` 就是没装上（optional 失败被跳过）。
-   > 这时训练会退回纯 JS，**慢一个数量级**，而且没有任何报错提示。
+   > 报 `Cannot find module '@tensorflow/tfjs-node'` 就是没装上。
+
+   **用了纯 JS 后端就要开训练开关**（否则训练脚本会拒绝，退出码 2）：
+   在配置文件里加一行
+
+   ```
+   LOTTERY_ALLOW_SLOW_TRAINING=1
+   ```
+
+   它是进程级环境变量，后台按钮 spawn 出来的训练子进程会继承它，
+   所以「手动训练」与「计划训练」两条路径都放行。
+
+   > 纯 JS 后端**不装** tfjs-node 也意味着少 5 个安装期漏洞。但要注意：
+   > `npm audit` 读的是 lockfile，不是磁盘实际状态 —— 服务器上跑
+   > `npm audit` 仍会报那 5 个（因为 lockfile 里写着它们）。
+   > 磁盘上它们**确实不存在**。
+
+   `src/types/tfjs-node.d.ts` 提供了一个最小类型声明，保证「原生后端装不上」
+   只影响速度、不会让 `next build` 的类型检查失败。
 
 2. **`next build` 不需要数据库。** 读实时开奖数据的页面（`/game` 等）都标了
    `export const dynamic = 'force-dynamic'`，构建期不会查库。数据库连接只在
@@ -152,7 +176,7 @@ npm 为了消掉 `tar` 的公告，会认为「降级 tfjs-node」是修复手�
 ```bash
 sudo -u lottery git clone <repo-url> /opt/lottery
 cd /opt/lottery
-sudo -u lottery npm ci
+sudo -u lottery npm ci --omit=optional
 ```
 
 ### 2. 配置环境变量
@@ -509,7 +533,7 @@ location /admin/logs/ {
 sudo systemctl stop lottery.service
 # 切回旧 build：
 cd /opt/lottery && git checkout <previous-commit>
-sudo -u lottery npm ci && sudo -u lottery npm run build
+sudo -u lottery npm ci --omit=optional && sudo -u lottery npm run build
 sudo -u lottery cp -r .next/static .next/standalone/.next/
 sudo systemctl start lottery.service
 ```
@@ -525,7 +549,7 @@ SQLite 归档 `data/lottery.db` 仅在仓库 checkout 时存在（被 .gitignore
 ```bash
 sudo systemctl stop lottery.service
 cd /opt/lottery && git pull
-sudo -u lottery npm ci
+sudo -u lottery npm ci --omit=optional
 sudo -u lottery npm run build
 sudo -u lottery cp -r .next/static .next/standalone/.next/
 sudo systemctl start lottery.service
@@ -1078,9 +1102,20 @@ stdout/stderr），不是靠父进程把 stdout 重定向到文件句柄。Windo
   pure-JS backend (much slower). Install with native bindings where possible
   (linux-x64, darwin-arm64, etc.) — do **not** use `npm ci --omit=optional`
   if you want native training.
+- The default production deployment here is the **opposite**: `npm ci --omit=optional`
+  (no native backend). Measured on the same box: inference is **5.6× faster** in
+  pure JS (9.9 ms vs 55.3 ms — the native path pays a JS↔C++ boundary cost per
+  op, which dominates on a `[1, 20, 34]` input), training is 3.1× slower
+  (12.7 h vs 4.1 h for 100 epochs × 8 games), the dependency tree drops
+  390 MB and 5 install-time advisories, and nothing has to be downloaded from
+  `storage.googleapis.com`. Rationale: inference is the high-frequency path,
+  training is a weekly background job.
+- With the pure-JS backend you must set `LOTTERY_ALLOW_SLOW_TRAINING=1` in the
+  config file, otherwise the training script refuses to run (exit code 2).
 - The admin training button spawns `npx tsx scripts/train-lstm.ts` from the
-  Next.js process, so `tsx` (currently in `devDependencies`) must remain
-  installed in the runtime environment. Keep the full `npm ci` output.
+  Next.js process, so `tsx` must remain installed in the runtime environment —
+  it is a **runtime** dependency (moved out of `devDependencies` on purpose).
+  Keep the full `npm ci` output.
 - If the native binding is missing, inference still works: `DlProvider` loads
   models through the pure-JS backend instead of falling back to Bayes + Markov only.
 

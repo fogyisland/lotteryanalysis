@@ -30,7 +30,7 @@ import { makeVersion, deleteModelVersion, MAX_MODEL_VERSIONS } from '../src/lib/
 import { loadTf, saveModelToDir, withTrainingMeta } from '../src/lib/predict/tf';
 import { deriveSeed, withSeededRandom } from '../src/lib/train/reproducible';
 import { CpuGuard, maxCpuRatioFromEnv } from '../src/lib/train/cpu-guard';
-import { checkTrainingBackend, SLOW_BACKEND_NOTICE } from '../src/lib/train/backend';
+import { checkTrainingBackend, slowBackendAllowed, SLOW_BACKEND_NOTICE } from '../src/lib/train/backend';
 import type { Db } from '../src/lib/db/client';
 import type { ModelTrainingMeta } from '../src/lib/predict/types';
 import {
@@ -181,7 +181,15 @@ export async function trainOne(
     `[train-lstm] TensorFlow 后端：${native ? 'tfjs-node（原生）' : 'tfjs（纯 JS，明显较慢）'}`,
   );
   // 没有原生后端时默认拒绝训练：训练应该在服务器上跑（本机 = 开发机）。
-  const backend = checkTrainingBackend(native, options.allowSlowBackend ?? false);
+  // 没有原生后端时默认拒绝训练（纯 JS 慢一个数量级以上，且会在开发机上跑）。
+  //
+  // 放行有两种方式：
+  //   · 命令行显式加 --allow-slow-backend（本机冒烟验证用）
+  //   · 环境变量 LOTTERY_ALLOW_SLOW_TRAINING=1
+  //     ← **服务器用纯 JS 后端部署时用这个**：它是进程级环境变量，
+  //       后台按钮 spawn 出来的训练子进程会继承它（spawn 传的是 process.env），
+  //       所以「计划训练」与「手动训练」两条路径都放行。
+  const backend = checkTrainingBackend(native, slowBackendAllowed(options.allowSlowBackend));
   if (!backend.allowed) refuseSlowBackend();
   const { pool } = await import('../src/lib/db/client');
 
