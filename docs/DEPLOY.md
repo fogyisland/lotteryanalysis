@@ -63,6 +63,17 @@ sudo systemctl restart lottery
    `src/types/tfjs-node.d.ts` 提供了一个最小类型声明，保证「原生后端装不上」
    只影响速度、不会让 `next build` 的类型检查失败。
 
+   > ⚠ **optional 依赖失败是静默的** —— `npm ci` 会显示「added N packages」，
+   > 一片正常，但 tfjs-node 可能根本没装上。装完**务必验一下**：
+   >
+   > ```bash
+   > cd /opt/lottery
+   > node -e "const t=require('@tensorflow/tfjs-node'); console.log('原生后端:', t.version['tfjs-node'])"
+   > ```
+   >
+   > 报 `Cannot find module '@tensorflow/tfjs-node'` 就是没装上（optional 失败被跳过）。
+   > 这时训练会退回纯 JS，**慢一个数量级**，而且没有任何报错提示。
+
 2. **`next build` 不需要数据库。** 读实时开奖数据的页面（`/game` 等）都标了
    `export const dynamic = 'force-dynamic'`，构建期不会查库。数据库连接只在
    **运行期**需要——也就是说部署顺序可以是「先构建、后初始化」：
@@ -72,6 +83,58 @@ sudo systemctl restart lottery
 
 > 打包前请确保本机**没有**跑着本项目的 `next dev`：Next 16 不允许同一目录
 > 并存两个 dev server，会让 `test/auth/e2e.test.ts` 起不来并让门禁失败。
+
+### ⚠ 依赖安全：不要在服务器上跑 `npm audit fix`
+
+**`npm audit fix` 会把 `@tensorflow/tfjs-node` 降级到 0.1.11**（2019 年的版本）：
+
+```
+Will install @tensorflow/tfjs-node@0.1.11, which is a breaking change
+```
+
+npm 为了消掉 `tar` 的公告，会认为「降级 tfjs-node」是修复手段 —— 结果是
+**原生训练后端直接废掉**，训练退回纯 JS（慢一个数量级），而且不报错。
+`npm audit fix --force` 更危险。
+
+**要升级依赖就在本地改 `package.json` → 跑完整门禁 → 重新打包**，别在服务器上修。
+
+### 依赖安全现状（`npm audit`）
+
+| 级别 | 数量 | 说明 |
+| --- | --- | --- |
+| critical | 0 | — |
+| high | 1 | `tar` —— 见下 |
+| moderate | 4 | `rimraf` / `glob` / `@mapbox/node-pre-gyp` / `@tensorflow/tfjs-node` —— 见下 |
+
+已修（都是真的会影响运行时的）：
+
+- `next` 16.3.0 → **16.5.1**：critical —— 未认证远程代码执行
+  （Image Optimization 的 AVIF/SVG、`use cache`、Server Actions），16.0.0–16.4.4 全中
+- `cross-spawn` → 7.1.2（override）：critical —— Windows 命令注入，
+  经 `@modelcontextprotocol/sdk` 引入，**是生产依赖**
+- `source-map-js` → 1.3.0、`brace-expansion` → 1.1.22、`adm-zip` → 0.6.1（override）
+- `tar` 6.2.1 → 7.5.24（override）：critical —— 归档路径穿越 / 解压 DoS
+- `react` / `react-dom` → 19.3.1、`mysql2` → 3.26.6、`iron-session` → 9.1.1、
+  `nodemailer` → 10.6.6、`pdfjs-dist` → 6.5.438、`recharts` → 3.11.3、
+  `vitest` → 5.1.2（critical RCE）、`typescript` → 7.0.2（原生实现，类型检查快 9 倍）
+
+**故意没修的 5 个 —— 全部同一条链，都在 `npm install` 的安装期，运行期不可达**：
+
+`@tensorflow/tfjs-node` → `@mapbox/node-pre-gyp` → `rimraf` / `glob` / `tar`
+
+- `rimraf` 升不了：tfjs-node 的 `scripts/install.js` 里是
+  `const rimrafPromise = util.promisify(rimraf)` —— 要求 rimraf 必须是**函数**；
+  rimraf 4 的 CJS 导出是对象，`util.promisify` 直接抛 TypeError，
+  **原生训练后端根本装不上**。rimraf 3.0.2 是最后一个函数式版本，
+  恰好落在漏洞区间里。
+- `tar` 剩下的公告要 tar 8 才彻底修，但 **tar 8 改了 API**：
+  `tar.extract()` 在 tar 6/7 返回 Writable 流（可以 pipe），tar 8 返回 Promise ——
+  tfjs-node 解 libtensorflow 用的正是 `pipe(response, tar.extract(...))`，
+  换 tar 8 会让安装脚本失败。所以停在 tar 7.5.24（API 兼容，且修掉了 critical）。
+
+拿「安装期的 5 个 moderate/high」换「服务器上原生训练后端可用」，这个取舍是有意的：
+训练慢一个数量级是**每天都在发生**的成本，而那几个公告只在 `npm install`
+解包第三方预编译文件时才有暴露面。
 
 ## 前置条件
 

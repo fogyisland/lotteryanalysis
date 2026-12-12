@@ -61,6 +61,6 @@
     "source-map-js": "^1.2.2",
     "brace-expansion": "^1.1.21",
     "adm-zip": "^0.6.1",
-    "tar": "^8.0.2"
+    "tar": "^7.5.20"
   }
 }
