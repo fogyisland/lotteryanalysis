@@ -402,10 +402,11 @@ def main() -> None:
     print(f'  tar -czf lottery-up-$(date +%Y%m%d).tar.gz {os.path.relpath(DEST, ROOT)}/')
     print('  scp lottery-up-*.tar.gz user@server:/opt/')
     print('\n服务器只做三件事：')
-    print('  sudo -u lottery npm ci')
-    print('  sudo -u lottery npm run build')
+    print('  sudo -u lottery npm ci --omit=optional   # 纯 JS 后端：0 漏洞、少 390MB')
+    print('  sudo -u lottery npm run build            # 不做类型检查（本地门禁已做）')
     print('  sudo -u lottery cp -r .next/static .next/standalone/.next/')
     print('（类型检查 / 单元测试已在本地打包门禁跑过，服务器不重跑）')
+    print('配置文件里加一行 LOTTERY_ALLOW_SLOW_TRAINING=1（纯 JS 后端下允许训练）')
 
 
 if __name__ == '__main__':
