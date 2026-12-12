@@ -99,10 +99,20 @@ export function loadTf(): Promise<TfRuntime> {
         probeNativeBackend(tf);
         return { tf, native: true };
       } catch (error) {
-        console.warn(
-          '[tf] tfjs-node 不可用，退回纯 JS 后端（功能一致，但训练/推理会明显变慢）：',
-          error instanceof Error ? error.message : String(error),
-        );
+        const message = error instanceof Error ? error.message : String(error);
+        // 「压根没装」是**正常状态**（纯 JS 部署），「装了但原生后端起不来」才是问题。
+        // 分开说：前者用 log 一句话带过，别每次启动都甩一段警告。
+        if (/Cannot find package|Cannot find module|ERR_MODULE_NOT_FOUND/.test(message)) {
+          console.log(
+            '[tf] 未安装 @tensorflow/tfjs-node —— 使用纯 JS 后端'
+            + '（功能一致：训练慢 3 倍，但单次推理快 5.6 倍；且依赖树里少 390 MB 与一批安装期漏洞）',
+          );
+        } else {
+          console.warn(
+            '[tf] tfjs-node 不可用，退回纯 JS 后端（功能一致，但训练/推理会明显变慢）：',
+            message,
+          );
+        }
         const tf = await import('@tensorflow/tfjs');
         return { tf, native: false };
       }

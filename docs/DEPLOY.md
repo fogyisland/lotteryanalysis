@@ -53,10 +53,13 @@ sudo systemctl restart lottery
 
 ### 服务器端的两个硬性前提
 
-1. **`npm ci` 要加 `--omit=optional`** —— 也就是说**不装** `@tensorflow/tfjs-node`
-   （原生训练后端）和 `better-sqlite3`（只被一次性迁移脚本用）。
+> 部署命令统一是 **`npm ci --omit=optional`**：跳过 `better-sqlite3`
+> （只被一次性迁移脚本 scripts/migrate-sqlite-to-mysql.ts 用的旧库工具，
+> 服务器上用不到，省 12 MB，也免得它在没有预编译包时去现场编译）。
 
-   理由是实测数据（同机同数据，Linux）：
+1. **默认就是纯 JS 后端** —— `@tensorflow/tfjs-node`（原生训练后端）**不在依赖里**了。
+
+   实测数据（同机同数据，Linux）：
 
    | | 原生（tfjs-node） | 纯 JS（tfjs） |
    |---|---|---|
@@ -69,34 +72,27 @@ sudo systemctl restart lottery
    关键取舍：**推理是每天都在发生的高频操作**（纯 JS 更快），训练是每周一次的
    低频任务（慢 8.6 小时无所谓，反正「完整重训」本来就跑一整夜）。
 
-   > ⚠ **optional 依赖失败是静默的** —— 如果你决定装原生后端（不加
-   > `--omit=optional`），`npm ci` 可能显示「added N packages」一片正常，
-   > 但 tfjs-node 根本没装上（optional 失败被跳过）。装完**务必验一下**：
+   顺带解决了一个隐患：原生 binding 要从 `storage.googleapis.com` 下载，
+   国内服务器经常失败，而它是 optional 依赖 —— **失败是静默的**
+   （`npm ci` 显示一切正常，训练悄悄退回纯 JS，你根本不知道为什么慢）。
+
+   **想换回原生后端**（机器能连 Google CDN、且更看重训练速度）时：
+   ```bash
+   npm i @tensorflow/tfjs-node@^4.22.0 --no-save
+   ```
+   并把配置里的 `LOTTERY_ALLOW_SLOW_TRAINING=1` 去掉。
+
+   > 用了纯 JS 后端就要开训练开关（否则训练脚本会拒绝，退出码 2）：
+   > 在配置文件里加一行
    >
-   > ```bash
-   > cd /opt/lottery
-   > node -e "const t=require('@tensorflow/tfjs-node'); console.log('原生后端:', t.version['tfjs-node'])"
+   > ```
+   > LOTTERY_ALLOW_SLOW_TRAINING=1
    > ```
    >
-   > 报 `Cannot find module '@tensorflow/tfjs-node'` 就是没装上。
+   > 它是进程级环境变量，后台按钮 spawn 出来的训练子进程会继承它，
+   > 所以「手动训练」与「计划训练」两条路径都放行。
 
-   **用了纯 JS 后端就要开训练开关**（否则训练脚本会拒绝，退出码 2）：
-   在配置文件里加一行
-
-   ```
-   LOTTERY_ALLOW_SLOW_TRAINING=1
-   ```
-
-   它是进程级环境变量，后台按钮 spawn 出来的训练子进程会继承它，
-   所以「手动训练」与「计划训练」两条路径都放行。
-
-   > 纯 JS 后端**不装** tfjs-node 也意味着少 5 个安装期漏洞。但要注意：
-   > `npm audit` 读的是 lockfile，不是磁盘实际状态 —— 服务器上跑
-   > `npm audit` 仍会报那 5 个（因为 lockfile 里写着它们）。
-   > 磁盘上它们**确实不存在**。
-
-   `src/types/tfjs-node.d.ts` 提供了一个最小类型声明，保证「原生后端装不上」
-   只影响速度、不会让 `next build` 的类型检查失败。
+   `src/types/tfjs-node.d.ts` 保留着 —— 手动装了原生后端时类型检查照样过。
 
 2. **`next build` 不需要数据库。** 读实时开奖数据的页面（`/game` 等）都标了
    `export const dynamic = 'force-dynamic'`，构建期不会查库。数据库连接只在
@@ -1112,19 +1108,17 @@ stdout/stderr），不是靠父进程把 stdout 重定向到文件句柄。Windo
 
 ### Production deployment
 
-- `@tensorflow/tfjs-node` is declared in `optionalDependencies`: `npm ci` keeps
-  working on platforms without prebuilt bindings, but training then uses the
-  pure-JS backend (much slower). Install with native bindings where possible
-  (linux-x64, darwin-arm64, etc.) — do **not** use `npm ci --omit=optional`
-  if you want native training.
-- The default production deployment here is the **opposite**: `npm ci --omit=optional`
-  (no native backend). Measured on the same box: inference is **5.6× faster** in
-  pure JS (9.9 ms vs 55.3 ms — the native path pays a JS↔C++ boundary cost per
-  op, which dominates on a `[1, 20, 34]` input), training is 3.1× slower
-  (12.7 h vs 4.1 h for 100 epochs × 8 games), the dependency tree drops
-  390 MB and 5 install-time advisories, and nothing has to be downloaded from
-  `storage.googleapis.com`. Rationale: inference is the high-frequency path,
-  training is a weekly background job.
+- `@tensorflow/tfjs-node` is **not a dependency any more** — the default
+  deployment uses the pure-JS backend. Measured on the same box: inference is
+  **5.6× faster** in pure JS (9.9 ms vs 55.3 ms — the native path pays a
+  JS↔C++ boundary cost per op, which dominates on a `[1, 20, 34]` input),
+  training is 3.1× slower (12.7 h vs 4.1 h for 100 epochs × 8 games), the
+  dependency tree drops 390 MB and 5 install-time advisories, and nothing has
+  to be downloaded from `storage.googleapis.com`. Rationale: inference is the
+  high-frequency path, training is a weekly background job.
+- To go back to the native backend (when the box can reach Google's CDN and
+  training throughput matters more): `npm i @tensorflow/tfjs-node@^4.22.0 --no-save`
+  and drop `LOTTERY_ALLOW_SLOW_TRAINING=1` from the config.
 - With the pure-JS backend you must set `LOTTERY_ALLOW_SLOW_TRAINING=1` in the
   config file, otherwise the training script refuses to run (exit code 2).
 - The admin training button spawns `npx tsx scripts/train-lstm.ts` from the
