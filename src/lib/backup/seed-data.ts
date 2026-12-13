@@ -142,8 +142,15 @@ export function findSeedDataFiles(dirs: readonly string[]): SeedDataFile[] {
       }
     }
   }
-  // 同一个文件可能在多个目录出现（不太可能，但按路径去重更稳）
-  const unique = new Map(found.map((f) => [f.path, f]));
+  // 同一个文件可能在多个目录出现（不太可能，但按**文件名**去重更稳）。
+  //
+  // 为什么按文件名而不是按路径：应用目录与 data/backups 里可能各有一份
+  // 同名的备份（比如开发机上 Up/ 里也有一份打包时带进去的）——
+  // 内容一样，导入两次只是白白多花一分钟（38,543 期）。
+  const unique = new Map<string, SeedDataFile>();
+  for (const f of found) {
+    if (!unique.has(f.name)) unique.set(f.name, f);
+  }
   return [...unique.values()].sort((a, b) => b.mtimeMs - a.mtimeMs);
 }
 

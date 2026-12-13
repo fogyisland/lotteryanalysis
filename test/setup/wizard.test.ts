@@ -238,7 +238,9 @@ describe('第 ④ 页：初始化与 seeds', () => {
     expect(r.settings).toBeGreaterThan(0);
     expect(r.collectPlans).toBeGreaterThan(0);
     expect(r.trainPlans).toBeGreaterThan(0);
-  });
+    // 超时要放宽：第 ④ 页现在会**真的导入历史数据包**（种子搜索路径里有
+    // data/backups），38,543 期入库要几十秒（默认 20 秒会超时）。
+  }, 180_000);
 
   it('重复执行是幂等的（不会重复插入彩种）', async () => {
     const { setupInitAction } = await import('../../app/setup/actions');
@@ -249,7 +251,7 @@ describe('第 ④ 页：初始化与 seeds', () => {
     expect(second.games).toBe(0); // 第二次没有新增
     const [rows] = await getTestPool().query('SELECT COUNT(*) AS n FROM games');
     expect((rows as Array<{ n: number }>)[0]!.n).toBe(8);
-  });
+  }, 180_000);
 
   it('管理员可重复创建（首个账号仍是 admin）', async () => {
     const { setupAdminAction } = await import('../../app/setup/actions');
