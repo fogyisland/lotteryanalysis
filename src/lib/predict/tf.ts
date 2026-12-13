@@ -11,6 +11,8 @@
 
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import type { LayersModel } from '@tensorflow/tfjs';
 import { toFileUrl } from './model-paths';
@@ -95,16 +97,22 @@ export const FORCE_PURE_JS_ENV = 'LOTTERY_FORCE_PURE_JS';
 /**
  * 原生后端（@tensorflow/tfjs-node）**装没装**。
  *
- * 只做「能不能找到包」的静态检查 —— 不加载它（加载要几百 MB 内存 + 几百毫秒，
+ * 只做「文件在不在」的检查 —— 不加载它（加载要几百 MB 内存 + 几百毫秒，
  * 而这个函数是在页面渲染时调用的）。
+ *
+ * ⚠ **不能写 `require.resolve('@tensorflow/tfjs-node')`**：
+ *   · 打包器会试图解析这个可选包 → build 时报「Module not found」警告；
+ *   · Next 的服务端 bundle 里也没有 require。
+ * 所以直接看 node_modules 里的文件在不在（路径是拼出来的，打包器不会去解析 ✓）。
  *
  * 「装了」≠「能用」：装了但 binding 起不来时，训练脚本会自己退回纯 JS
  * （见 loadTf 的 catch），并把原因写进日志 ✓。
  */
 export function nativeBackendInstalled(): boolean {
   try {
-    require.resolve('@tensorflow/tfjs-node');
-    return true;
+    return existsSync(join(
+      process.cwd(), 'node_modules', '@tensorflow', 'tfjs-node', 'package.json',
+    ));
   } catch {
     return false;
   }
