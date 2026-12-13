@@ -42,6 +42,37 @@ export function trainLogPath(jobUuid: string): string {
   return rawPath('train', '.log', `${jobUuid}.log`);
 }
 
+/**
+ * 拼后台训练任务的命令行参数。
+ *
+ * ⚠ **只放脚本自己的参数**（`--game=…` 那些），**不要**再放 'tsx' 与脚本路径 ——
+ * spawnNodeScript 已经负责把它们放到正确位置（`node <tsx cli> <脚本> <参数…>`）。
+ *
+ * 早先这里多传了 'tsx' 与脚本路径 → 子进程收到
+ * `… train-lstm.ts tsx train-lstm.ts --game=ssq …` → 训练脚本的参数解析是
+ * **严格**的（多余的位置参数直接报错）→ main() 在装 tee 之前就抛异常退出 →
+ *   · 日志文件是 runner 建的（0 字节）→ 「训练日志为空」，看不出任何原因；
+ *   · 错误走 stderr，而 stdio 是 'ignore' → 错误被丢掉，哪都看不到；
+ *   · 任务行没被更新 → 最后由看门狗写成「pid dead」，完全指错方向。
+ *
+ * （采集脚本的参数解析不严格，多余的位置参数被忽略 → 同样的写法在采集那边
+ * 一直没暴露，直到训练也用上严格解析才炸出来。）
+ */
+export function buildTrainArgs(
+  opts: { gameCode: string; epochs?: number; batchSize?: number },
+  jobUuid: string,
+  logPath: string,
+): string[] {
+  const args = [
+    `--game=${opts.gameCode}`,
+    `--job-id=${jobUuid}`,
+    `--log-file=${logPath}`,
+  ];
+  if (opts.epochs !== undefined) args.push(`--epochs=${opts.epochs}`);
+  if (opts.batchSize !== undefined) args.push(`--batch-size=${opts.batchSize}`);
+  return args;
+}
+
 export async function spawnTrain(opts: SpawnTrainOptions): Promise<SpawnTrainResult> {
   // 串行闸门：同一台服务器上同一时刻只允许一个训练任务在跑。
   //
@@ -94,14 +125,7 @@ export async function spawnTrain(opts: SpawnTrainOptions): Promise<SpawnTrainRes
     // stdout/stderr 直接写文件：不经过父进程管道，避免长时间训练把管道缓冲写满。
     logFd = openSync(logPath, 'a');
 
-    const args = [
-      'tsx', TRAIN_TS,
-      `--game=${opts.gameCode}`,
-      `--job-id=${jobUuid}`,
-      `--log-file=${logPath}`,
-    ];
-    if (opts.epochs !== undefined) args.push(`--epochs=${opts.epochs}`);
-    if (opts.batchSize !== undefined) args.push(`--batch-size=${opts.batchSize}`);
+    const args = buildTrainArgs(opts, jobUuid, logPath);
 
     const spawnOpts: NodeSpawnOptions = {
       detached: true,

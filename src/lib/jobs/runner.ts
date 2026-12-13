@@ -37,8 +37,44 @@ export class JobRunningError extends Error {
   }
 }
 
-export async function spawnCollect(opts: SpawnOptions): Promise<SpawnResult> {
-  const existing = await findRunningJobForGame(opts.gameCode);
+/**
+ * 拼后台采集任务的命令行参数。
+ *
+ * ⚠ **只放脚本自己的参数**（`--game=…` 那些），**不要**再放 'tsx' 与脚本路径 ——
+ * spawnNodeScript 已经负责把它们放到正确位置（`node <tsx cli> <脚本> <参数…>`）。
+ *
+ * 早先这里多传了 'tsx' 与脚本路径 → 子进程收到多余的位置参数。采集脚本的
+ * 参数解析**不严格**（多余的位置参数被忽略）→ 一直没出事；但训练脚本的解析
+ * 是严格的 → 同样的写法在训练那边直接让脚本在装 tee 之前就退出
+ * （日志 0 字节、错误被 stdio:'ignore' 丢掉、任务行最后只剩「pid dead」）。
+ */
+export function buildCollectArgs(
+  opts: {
+    gameCode: string;
+    planCode?: string | null;
+    full?: boolean;
+    replay?: boolean;
+    recentDraws: number;
+  },
+  batchId: string,
+  logPath: string,
+  jobUuid: string,
+): string[] {
+  const args = [
+    `--game=${opts.gameCode}`,
+    `--batch-id=${batchId}`,
+    `--log-file=${logPath}`,
+    `--job-id=${jobUuid}`,
+  ];
+  if (opts.planCode) args.push(`--plan=${opts.planCode}`);
+  // --full 会让 collect.ts 的 maxDraws 变成 null（抓全量历史），与 --recent 互斥，
+  // 同时传会让日志里的「抓取范围」说明前后矛盾，因此二选一。
+  args.push(opts.full ? '--full' : `--recent=${opts.recentDraws}`);
+  if (opts.replay) args.push('--replay');
+  return args;
+}
+
+export async function spawnCollect(opts: SpawnOptions): Promise<SpawnResult> {  const existing = await findRunningJobForGame(opts.gameCode);
   if (existing) throw new JobRunningError(existing.jobUuid);
 
   const jobUuid = randomUUID();
@@ -82,18 +118,18 @@ export async function spawnCollect(opts: SpawnOptions): Promise<SpawnResult> {
     }
   }
 
-  const args = [
-    'tsx', COLLECT_TS,
-    `--game=${opts.gameCode}`,
-    `--batch-id=${batchId}`,
-    `--log-file=${logPath}`,
-    `--job-id=${jobUuid}`,
-  ];
-  if (opts.planCode) args.push(`--plan=${opts.planCode}`);
-  // --full 会让 collect.ts 的 maxDraws 变成 null（抓全量历史），与 --recent 互斥，
-  // 同时传会让日志里的「抓取范围」说明前后矛盾，因此二选一。
-  args.push(opts.full ? '--full' : `--recent=${recentDraws}`);
-  if (opts.replay) args.push('--replay');
+  const args = buildCollectArgs(
+    {
+      gameCode: opts.gameCode,
+      planCode: opts.planCode,
+      full: opts.full,
+      replay: opts.replay,
+      recentDraws,
+    },
+    batchId,
+    logPath,
+    jobUuid,
+  );
 
   const spawnOpts: NodeSpawnOptions = {
     detached: true,
