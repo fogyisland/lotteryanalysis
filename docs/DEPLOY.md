@@ -67,7 +67,7 @@ sudo systemctl restart lottery
 
 ```bash
 # 1. 解包 + 覆盖应用目录
-cd /www/lottery && tar -xzf lottery-up-20261213-758fe02.tar.gz && cp -a Up/. . && rm -rf Up
+cd /www/lottery && tar -xzf lottery-up-20261213-dbc656c.tar.gz && cp -a Up/. . && rm -rf Up
 # 交付包是**自包含**的：开奖历史数据包就在包内的 data/backups/ 里，
 # 解包即到位，第 ④ 页会自动找到并导入（不用另外 scp）。
 chown -R lottery:lottery /www/lottery
@@ -76,11 +76,15 @@ chown -R lottery:lottery /www/lottery
 rm -rf node_modules && sudo -u lottery npm ci --omit=optional
 sudo -u lottery npm run build
 
+# 2b. 可选：装原生训练后端（训练快 3 倍；需要能连 storage.googleapis.com）
+sudo -u lottery npm i @tensorflow/tfjs-node@^4.22.0 --no-save
+
 # 3. 纯 JS 后端要手动开训练开关（install-systemd.sh 在这里用不上）
 grep -q LOTTERY_ALLOW_SLOW_TRAINING .env || echo "LOTTERY_ALLOW_SLOW_TRAINING=1" >> .env
 
 # 4. 换掉可能公开的密钥（.env.example 的占位串长 40 ≥ 32，会被当合法密钥）
 sed -i "s|^SESSION_SECRET=.*|SESSION_SECRET=$(openssl rand -base64 48)|" /www/lottery/.env
+chmod 600 /www/lottery/.env
 ```
 
 宝塔「NodeJS 项目」里的配置：
