@@ -158,11 +158,11 @@ export default async function SystemPage() {
             <div>
               <dt>状态</dt>
               <dd>
-                {schema?.upToDate
-                  ? '已是最新 ✓'
-                  : schema?.dbVersion
-                    ? '数据库比程序旧 —— 重启应用会自动补齐'
-                    : '未记录 —— 重启应用会自动建表并记录版本'}
+                {schema?.state === 'up-to-date' && '已是最新 ✓'}
+                {schema?.state === 'behind' && '数据库比程序旧 —— 重启应用会自动补齐'}
+                {schema?.state === 'ahead' && '数据库比程序新 —— 程序可能被回滚了，请确认版本'}
+                {schema?.state === 'unrecorded' && '未记录 —— 重启应用会自动建表并记录版本'}
+                {!schema && '—'}
               </dd>
             </div>
             <div>
@@ -171,8 +171,13 @@ export default async function SystemPage() {
             </div>
           </dl>
           <p className="muted" style={{ marginTop: 10 }}>
-            每次启动应用都会自动把结构补到当前版本（建表 / 补列 / 补索引，全幂等），
+            每次启动应用都会自动补齐结构（<strong>建表 / 加列 / 加索引</strong>，全幂等），
             并在这里记账 —— 不用手工跑迁移。
+            <br />
+            ⚠ <strong>改列类型 / 改列名 / 删列不在自动迁移范围内</strong>：
+            这类变更要手工 <code>ALTER TABLE</code>，改完把
+            <code>APP_SCHEMA_VERSION</code> 抬上去，否则这里会显示「已是最新」，
+            而实际结构是旧的。
           </p>
         </article>
       </div>

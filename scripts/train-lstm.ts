@@ -339,18 +339,24 @@ export async function trainOne(
             if (typeof loss === 'number' && Number.isFinite(loss)) metrics.finalLoss = loss;
             const step = epoch + 1;
 
-            // 占空比检查：超上限就同步补睡（不占 CPU），把整体占用压回上限内。
+            // ⚠ **每轮都写一行日志**（不是每 10 轮）。
+            //
+            // 看门狗判「训练卡死」的依据是「日志多久没更新」（见 src/lib/train/db.ts）。
+            // 原来每 10 轮才写一次 → 纯 JS 后端（57 秒/轮）日志间隔 ≈ 9.5 分钟，
+            // 而阈值是 30 分钟 —— 余量只有 3 倍。机器比参考机慢 3 倍时，
+            // **合法的训练会被看门狗误判成卡死并杀掉**（然后串行闸门放行第二个训练
+            // → 两个 LSTM 抢 CPU，正是这段代码要避免的）。
+            //
+            // 每轮一行日志的开销可以忽略（一行几十字节），换来的余量是 10 倍以上。
             const sleptMs = cpuGuard.pace();
 
-            if (step === 1 || step % 10 === 0 || step === epochs) {
-              console.log(
-                `[train-lstm] ${gameCode}: epoch ${step}/${epochs}`
-                + (typeof loss === 'number' && Number.isFinite(loss) ? ` loss=${loss.toFixed(4)}` : '')
-                + (sleptMs > 0
-                  ? `  [CPU 让出 ${sleptMs}ms，上限 ${Math.round(cpuMaxRatio * 100)}%（≤ ${cpuGuard.limit.toFixed(1)} 核 / 共 ${cpuGuard.coreCount} 核）]`
-                  : ''),
-              );
-            }
+            console.log(
+              `[train-lstm] ${gameCode}: epoch ${step}/${epochs}`
+              + (typeof loss === 'number' && Number.isFinite(loss) ? ` loss=${loss.toFixed(4)}` : '')
+              + (sleptMs > 0
+                ? `  [CPU 让出 ${sleptMs}ms，上限 ${Math.round(cpuMaxRatio * 100)}%（≤ ${cpuGuard.limit.toFixed(1)} 核 / 共 ${cpuGuard.coreCount} 核）]`
+                : ''),
+            );
           },
         },
       }),
@@ -539,6 +545,18 @@ async function main(): Promise<void> {
   // 命令行训练不经过 Next.js，需要显式加载 .env.local（后台任务继承进程 env）。
   loadEnvFiles();
 
+  // ⚠ **先装 tee，再解析参数**。
+  //
+  // 之前是「解析成功后才装 tee」→ 参数错（多余的参数 / --epochs=abc）时，
+  // 错误信息走 stderr，而后台 spawn 的 stdio 是 'ignore' → **错误被丢掉**，
+  // 日志文件（runner 建的）保持 0 字节，任务行最后只剩「pid dead」——
+  // 完全看不出是参数问题。所以这里先从原始 argv 里把 --log-file 捞出来装上。
+  const rawLogFile = process.argv.slice(2)
+    .find((a) => a.startsWith('--log-file='))
+    ?.slice('--log-file='.length)
+    .trim();
+  if (rawLogFile) teeOutput(rawLogFile);
+
   let args: TrainArgs;
   try {
     args = parseTrainArgs(process.argv.slice(2));
@@ -551,8 +569,6 @@ async function main(): Promise<void> {
     }
     throw error;
   }
-
-  if (args.logFile) teeOutput(args.logFile);
 
   const options: TrainOneOptions = {
     epochs: args.epochs ?? undefined,

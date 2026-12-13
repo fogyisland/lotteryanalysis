@@ -309,29 +309,19 @@ export async function saveFetchProxyAction(input: {
   const guard = await requireAdminAction();
   if (!guard.ok) return { ok: false, error: guard.error };
 
-  const base = normalizeProxyUrl(input.proxy);
-  const username = String(input.username ?? '').trim();
-  const submittedPassword = String(input.password ?? '');
-
-  // 密码留空 = 沿用已保存的（UI 不回显密码，用户不重打也不该被清掉）。
-  // 用户名清空 = 去掉认证（连密码一起清）。
-  let password = submittedPassword;
-  if (!username) {
-    password = '';
-  } else if (!submittedPassword) {
-    const current = await getProxyConfig(pool);
-    const stored = splitProxyCredentials(current.url);
-    password = stored.username === username && stored.hasPassword ? decodeURIComponent(
-      (() => {
-        try {
-          return new URL(current.url!).password;
-        } catch {
-          return '';
-        }
-      })(),
-    ) : '';
+  // ⚠ 地址校验会**抛错**（格式不对、协议不支持）—— 必须在 try 外面接住，
+  // 否则 server action 直接抛 → 客户端拿到的是错误页，而不是那句人话
+  // （invalid_proxy 这个错误码以前从来没被 return 过，等于死代码）。
+  let base: string | null;
+  try {
+    base = normalizeProxyUrl(input.proxy);
+  } catch (error) {
+    console.error('[settings] 代理地址不合法：', error);
+    return { ok: false, error: 'invalid_proxy' };
   }
 
+  const username = String(input.username ?? '').trim();
+  const password = await resolveProxyPassword(username, String(input.password ?? ''));
   const proxy = username ? buildProxyUrl(base ?? '', username, password) : base;
   const scopes = normalizeProxyScopes(input.scopes);
 
@@ -359,6 +349,26 @@ export async function saveFetchProxyAction(input: {
 }
 
 /**
+ * 算出要写进地址里的密码。
+ *
+ * - 用户名留空 → 去掉认证（密码一起清）
+ * - 密码留空 → **沿用已保存的**（UI 不回显密码，用户不重打也不该被清掉）
+ * - 其余 → 用新提交的
+ */
+async function resolveProxyPassword(username: string, submitted: string): Promise<string> {
+  if (!username) return '';
+  if (submitted) return submitted;
+  try {
+    const current = await getProxyConfig(pool);
+    const stored = splitProxyCredentials(current.url);
+    if (stored.username !== username || !stored.hasPassword || !current.url) return '';
+    return decodeURIComponent(new URL(current.url).password);
+  } catch {
+    return '';
+  }
+}
+
+/**
  * 测试抓取代理：真发一次请求到开奖数据源，看通不通。
  *
  * 为什么要有：代理地址填对了不代表能用（端口没监听、认证失败、
@@ -374,24 +384,23 @@ export async function testFetchProxyAction(input: {
   const guard = await requireAdminAction();
   if (!guard.ok) return { ok: false, error: guard.error };
 
-  const base = normalizeProxyUrl(input.proxy);
-  const username = String(input.username ?? '').trim();
-  const submittedPassword = String(input.password ?? '');
-  let password = submittedPassword;
-  if (!username) {
-    password = '';
-  } else if (!submittedPassword) {
-    const current = await getProxyConfig(pool);
-    const stored = splitProxyCredentials(current.url);
-    if (stored.username === username && stored.hasPassword) {
-      try {
-        password = decodeURIComponent(new URL(current.url!).password);
-      } catch {
-        password = '';
-      }
-    }
+  let base: string | null;
+  try {
+    base = normalizeProxyUrl(input.proxy);
+  } catch (error) {
+    console.error('[settings] 代理地址不合法：', error);
+    return { ok: false, error: 'invalid_proxy' };
   }
-  const proxy = username ? buildProxyUrl(base ?? '', username, password) : base;
+  // ⚠ 地址为空 → **不能测**：那测的是直连（用户正是因为「服务器出不去网」
+  // 才来配代理，直连必然失败；反过来在能直连的机器上测出来的「通过」
+  // 与代理无关）—— 两种情况都给不出有效结论。
+  if (!base) {
+    return { ok: false, error: 'invalid_proxy', detail: '请先填写代理地址再测试' };
+  }
+
+  const username = String(input.username ?? '').trim();
+  const password = await resolveProxyPassword(username, String(input.password ?? ''));
+  const proxy = username ? buildProxyUrl(base, username, password) : base;
 
   const previousUrl = getFetchProxy();
   const previousScopes = getProxyScopes();

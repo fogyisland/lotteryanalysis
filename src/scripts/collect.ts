@@ -308,10 +308,7 @@ async function main(): Promise<void> {
   } else {
     await finishJob(args, 'done', null, 0);
   }
-
-  // 关掉代理连接：agent 持有 socket，不关的话 **node 进程不会退出**
-  // （调度器那边看到的就是「这个采集任务一直卡在 running」）。
-  await closeFetchProxy();
+  // 代理连接在 main() 的 finally 里关（出错路径也要关 —— 否则进程永不退出）。
 }
 
 async function finishJob(args: CollectArgs, status: 'done' | 'failed' | 'cancelled', error: string | null, exitCode: number): Promise<void> {
@@ -337,6 +334,15 @@ main()
     process.exitCode = 1;
   })
   .finally(async () => {
+    // ⚠ 代理连接必须在 **finally** 里关（原来只在 main() 末尾关）：
+    // main() 一旦抛错（数据库错误等），代理 agent 会一直持有 socket →
+    // **node 进程永不退出** → 调度器那边看到的是「这个采集任务一直卡在 running」，
+    // 而任务行其实已经被标成 failed 了。
+    try {
+      await closeFetchProxy();
+    } catch (err) {
+      console.error(`[!] 关闭代理连接失败：${(err as Error).message}`);
+    }
     try {
       await shutdown();
     } catch (err) {

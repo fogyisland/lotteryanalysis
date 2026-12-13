@@ -69,17 +69,27 @@ describe('与 dotenv 的行为对照', () => {
     ['多行单引号值', "PARITY_A='line1\nline2'"],
     ['引号后跟杂字（dotenv 不认这行）', 'PARITY_A="abc"xyz'],
     ['值里有转义的引号', 'PARITY_A="a\\"b"'],
+    // ⚠ 未闭合引号：早先的实现会把**从这一行到文件末尾的所有键**都吞掉
+    // （SETUP_COMPLETED 被吞 → 站点永远停在 /setup）。
+    ['未闭合引号（后面还有键）', 'PARITY_A="oops\nPARITY_B=2'],
+    ['未闭合单引号（后面还有键）', "PARITY_A='oops\nPARITY_B=2"],
+    ['跨行值后面跟杂字', 'PARITY_A="l1\nl2"xyz\nPARITY_B=2'],
   ];
 
   for (const [label, line] of lines) {
     it(`${label}：两边读出的键值对完全一致`, async () => {
       const mine = parseEnvFile(line);
       const theirs = await dotenvReads(line);
-      // dotenv 会把整个文件都注入 process.env，这里只关心我们这一行
-      const theirValue = theirs.PARITY_A ?? theirs['PARITY.A'] ?? theirs['PARITY-A'];
-      const myValue = mine.PARITY_A ?? mine['PARITY.A'] ?? mine['PARITY-A'];
-      // 键不存在时（整行被跳过）两边都该是 undefined
-      expect(myValue).toBe(theirValue);
+      // ⚠ 比对**整个键集合**，不只比 PARITY_A：
+      // 早先只比一个键 → 「B 键被吞掉」这类问题根本测不出来
+      // （而吞掉 SETUP_COMPLETED 会让站点永远停在 /setup）。
+      const mineKeys = Object.keys(mine).filter((k) => k.startsWith('PARITY')).sort();
+      const theirKeys = Object.keys(theirs).filter((k) => k.startsWith('PARITY')).sort();
+      expect(mineKeys, `键集合不一致（本模块 ${JSON.stringify(mineKeys)} vs dotenv ${JSON.stringify(theirKeys)}）`)
+        .toEqual(theirKeys);
+      for (const key of theirKeys) {
+        expect(mine[key], `键 ${key} 的值不一致`).toBe(theirs[key]);
+      }
     });
   }
 

@@ -38,11 +38,21 @@ export interface SchemaStatus {
   dbVersion: string | null;
   /** 当前程序期望的版本。 */
   appVersion: string;
-  /** 数据库的版本是否已达到程序期望（>=）。 */
-  upToDate: boolean;
+  /** 数据库的版本与程序的关系。 */
+  state: SchemaState;
   /** 已记录的全部版本（新到旧）。 */
   applied: string[];
 }
+
+/**
+ * 数据库版本与程序的关系。
+ *
+ * - `up-to-date`  一致
+ * - `behind`      数据库比程序旧 → 重启应用会自动补齐
+ * - `ahead`       数据库比程序**新** → 程序可能被回滚了（需要立刻知道）
+ * - `unrecorded`  还没记录过（全新库，或老库第一次跑新版本）
+ */
+export type SchemaState = 'up-to-date' | 'behind' | 'ahead' | 'unrecorded';
 
 /**
  * 记录「当前程序期望的结构版本已应用」。
@@ -76,10 +86,20 @@ export async function getSchemaStatus(db: Db): Promise<SchemaStatus> {
     applied = [];
   }
   const dbVersion = applied[0] ?? null;
+  const state: SchemaState = dbVersion === null
+    ? 'unrecorded'
+    : dbVersion < APP_SCHEMA_VERSION
+      ? 'behind'
+      : dbVersion > APP_SCHEMA_VERSION
+        // 数据库比程序新 → **程序被回滚了**（生产事故的常见动作）。
+        // 早先这里只判 >= → 回滚后页面显示「已是最新 ✓」，把最该报警的情况
+        // 伪装成正常 ✗。
+        ? 'ahead'
+        : 'up-to-date';
   return {
     dbVersion,
     appVersion: APP_SCHEMA_VERSION,
-    upToDate: dbVersion !== null && dbVersion >= APP_SCHEMA_VERSION,
+    state,
     applied,
   };
 }

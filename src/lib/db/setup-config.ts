@@ -204,7 +204,17 @@ export function parseEnvFile(content: string): Record<string, string> {
       // 「显示 A、用 B」。
       let end = findClosingQuote(value, quote);
       let spansLines = false;
+      const startIndex = index;
+      const firstLineValue = value;
+      // dotenv 的**裸值回退**：把这一行当未加引号的值处理（保留开头的引号，
+      // 去掉行尾注释）。注意用的是**第一行**的值 —— 跨行的情况下 dotenv 只取
+      // 第一行（`A="l1\nl2"xyz` → A='"l1'）。
+      const bareFallback = (): string => {
+        const hash = firstLineValue.indexOf('#');
+        return (hash >= 0 ? firstLineValue.slice(0, hash) : firstLineValue).trim();
+      };
       if (end === -1) {
+        // 当前行没有收尾引号 → 试试后面的行（dotenv 的 `[^"]*` 能匹配换行）。
         let combined = value;
         let cursor = index;
         while (cursor + 1 < lines.length) {
@@ -213,26 +223,37 @@ export function parseEnvFile(content: string): Record<string, string> {
           end = findClosingQuote(combined, quote);
           if (end !== -1) break;
         }
-        index = cursor; // 消费掉接上的那些行
-        value = combined;
-        spansLines = true;
-        if (end === -1) continue; // 没有收尾引号 → dotenv 也解析不出这一行
+        if (end === -1) {
+          // ⚠ **整份文件里都没有收尾引号** → 这一行不是合法的引号值。
+          //
+          // dotenv 的回退：把这一行当**未加引号的裸值**处理（保留开头的引号，
+          // 去掉行尾注释）—— 它**不会**吞掉后面的行。
+          //
+          // 早先这里 `continue`（跳过本行 + 已推进的 index ✗）→ 从这一行到
+          // 文件末尾的**所有键都丢了**。后果很严重：SETUP_COMPLETED 标记被吞掉
+          // → 站点永远停在 /setup（而向导第 ④ 页却显示「初始化完成」）。
+          value = bareFallback();
+        } else {
+          index = cursor; // 消费掉接上的那些行
+          value = combined;
+          spansLines = true;
+        }
       }
-      const inner = value.slice(1, end);
-      const after = value.slice(end + 1);
-      if (/^\s*(?:#.*)?$/.test(after)) {
-        // 双引号：与 dotenv 一致 —— 只解 \n 与 \r；
-        // 单引号 / 反引号：字面量（不反转义）。
-        value = quote === '"' ? inner.replace(/\\n/g, '\n').replace(/\\r/g, '\r') : inner;
-      } else if (spansLines) {
-        continue; // 跨行值的尾部不合法 → dotenv 也认不出这一行
-      } else {
-        // ⚠ dotenv 的**回退**：收尾引号后面跟了别的字符（`A="abc"xyz`）时，
-        // 它会放弃引号形式，把整行当**未加引号的裸值**（去掉行尾注释），
-        // 于是值是 `"abc"xyz`（**带引号**）。
-        // 不跟着回退就会变成「dotenv 认、我这行不认」→ 两边键集合不同。
-        const hash = value.indexOf('#');
-        value = (hash >= 0 ? value.slice(0, hash) : value).trim();
+      if (end !== -1) {
+        const inner = value.slice(1, end);
+        const after = value.slice(end + 1);
+        if (/^\s*(?:#.*)?$/.test(after)) {
+          // 双引号：与 dotenv 一致 —— 只解 \n 与 \r；
+          // 单引号 / 反引号：字面量（不反转义）。
+          value = quote === '"' ? inner.replace(/\\n/g, '\n').replace(/\\r/g, '\r') : inner;
+        } else {
+          // ⚠ 收尾引号后面跟了别的字符（`A="abc"xyz`）→ dotenv 放弃引号形式，
+          // 把整行当**未加引号的裸值**（去掉行尾注释），于是值是 `"abc"xyz`（带引号）。
+          // 跨行的情况也一样：dotenv 只取**第一行**，不消费后面的行
+          // （实测：`A="l1\nl2"xyz` → dotenv 读成 A='"l1'，后面那行当普通行处理）。
+          value = bareFallback();
+          if (spansLines) index = startIndex; // 撤销 index 的推进（dotenv 不跨行）
+        }
       }
     } else {
       // 无引号：# 之后是行尾注释（dotenv 里 # 无需前面有空格就开始注释）

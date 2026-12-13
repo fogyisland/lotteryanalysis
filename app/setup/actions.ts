@@ -12,8 +12,9 @@ import {
   markSetupCompletedInEnvFile,
   clearSetupCompletedInEnvFile,
   readEnvFile,
+  readDbConfigFromEnvFile,
 } from '../../src/lib/db/setup-config';
-import { setDbConnectionOverride, isDbConfigured, readEnvDbConfig } from '../../src/lib/db/config';
+import { setDbConnectionOverride, readEnvDbConfig } from '../../src/lib/db/config';
 import {
   countAdmins,
   findUserByEmail,
@@ -43,6 +44,39 @@ export type {
 
 function delay(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
+}
+
+/**
+ * 当前配置的数据库连不连得上。
+ *
+ * 用途：初始化向导第 ① 页的守卫 —— 标记存在时，若当前库**连不上**，
+ * 说明站点本来就是坏的（改过密码 / 换了 IP / MySQL 重装），这时必须允许
+ * 重新配置，否则用户既进不去后台、也改不了连接参数（死胡同）。
+ *
+ * 连得上 → 返回 true（站点是好的 → 保持安全护栏，拒绝重配）。
+ */
+async function canConnectCurrentDb(): Promise<boolean> {
+  const config = readEnvDbConfig() ?? readDbConfigFromEnvFile();
+  if (!config) return false; // 压根没配 → 连不上
+  const probe = createPool({
+    host: config.host,
+    port: config.port,
+    user: config.user,
+    password: config.password,
+    database: config.database,
+    connectionLimit: 1,
+    connectTimeout: 5000,
+  });
+  try {
+    await probe.query('SELECT 1');
+    return true;
+  } catch {
+    return false;
+  } finally {
+    void probe.end().catch(() => {
+      // 关不掉也无所谓：进程退出时会被回收
+    });
+  }
 }
 
 /**
@@ -94,18 +128,21 @@ export async function setupDatabaseAction(
   // 进一步的调用 —— 否则未认证的人可以直接 POST 改写配置文件里的 MYSQL_*，
   // 把应用连到他自己的库，再建一个 admin 行就能接管站点。
   //
-  // ⚠ 但「标记残留 + 数据库没配」是个**死胡同**：标记还在（拒绝），
-  // 而库没配（连不上、登录页也用不了）—— 用户被卡在第 ① 页，
+  // ⚠ 但「标记还在、而数据库连不上」是个**死胡同**：标记挡住第 ① 页，
+  // 登录页又因为连不上库而用不了 → 用户既进不去后台、也改不了连接参数，
   // 只能手工去 .env 删 SETUP_COMPLETED 才能脱困。
-  // 所以：数据库**没配**时放行第 ① 步（让它能重新配置）——
-  // 风险可控：那种状态下本来就没有可被接管的数据。
+  //
+  // 所以：标记存在时先**试连当前配置** ——
+  //   · 连得上 → 站点是好的 → 拒绝（保持安全护栏）；
+  //   · 连不上 → 站点本来就是坏的 → 允许重新配置，并清掉标记
+  //     （重新配置 = 「从头再来」，清标记后第 ②、③ 页才不会被挡住）。
   if (isSetupCompletedInEnvFile()) {
-    if (isDbConfigured()) {
+    if (await canConnectCurrentDb()) {
       return { ok: false, error: 'already_initialized' };
     }
-    // 重新配置数据库 = 「从头再来」→ 顺手把「初始化完成」标记清掉，
-    // 否则第 ②、③ 页仍被标记挡着 → 管理员账号建不出来 → 还是死局。
-    console.warn('[setup] 检测到「初始化完成」标记但数据库未配置 —— 允许重新配置并清除标记。');
+    console.warn(
+      '[setup] 检测到「初始化完成」标记但当前数据库连不上 —— 允许重新配置并清除标记。',
+    );
     clearSetupCompletedInEnvFile();
   }
 

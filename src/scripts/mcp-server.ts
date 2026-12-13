@@ -19,6 +19,21 @@ async function main(): Promise<void> {
   );
   const { createMcpServer } = await import('../lib/mcp/server');
 
+  // 代理设置：和采集脚本一样，从数据库里读（stdio 进程不经过 Next 的启动钩子，
+  // 不读的话「企业微信通知走代理」这一项永远不生效 —— 用户在后台勾了也没用）。
+  try {
+    const { getProxyConfig } = await import('../lib/settings');
+    const { setFetchProxy, setProxyScopes } = await import('../lib/http');
+    const { pool } = await import('../lib/db/client');
+    const cfg = await getProxyConfig(pool);
+    setFetchProxy(cfg.url);
+    setProxyScopes(cfg.scopes);
+    if (cfg.url) console.error(`[mcp] 代理：${cfg.url.replace(/:\/\/[^@]*@/, '://***@')}`);
+  } catch (error) {
+    // 读不到代理设置不该让 MCP 起不来（直连也能用）
+    console.error('[mcp] 读取代理设置失败（按直连处理）：', error);
+  }
+
   const server = createMcpServer('manage');
   const transport = new StdioServerTransport();
   await server.connect(transport);

@@ -170,7 +170,9 @@ function FetchProxyPanel({ defaults }: { defaults: ProxyConfig }) {
       setPassword('');
       setNotice(result.proxy
         ? `代理已保存：${maskProxyUrl(result.proxy)}（下次采集生效）`
-        : '代理已清空 —— 下次采集直连');
+        // ⚠ 说清楚：环境变量里的 LOTTERY_FETCH_PROXY 仍然生效（地址清空只是
+        // 「不再用数据库里这个」，不是「彻底关掉代理」）。
+        : '代理地址已清空（若 .env 里设了 LOTTERY_FETCH_PROXY，仍会走那个代理）');
       router.refresh();
     });
   };

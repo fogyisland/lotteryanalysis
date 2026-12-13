@@ -27,7 +27,7 @@ describe('数据库结构版本', () => {
     const status = await getSchemaStatus(pool());
     expect(status.appVersion).toBe(APP_SCHEMA_VERSION);
     expect(status.dbVersion).toBe(APP_SCHEMA_VERSION);
-    expect(status.upToDate).toBe(true);
+    expect(status.state).toBe('up-to-date');
     expect(status.applied).toContain(APP_SCHEMA_VERSION);
   });
 
@@ -46,7 +46,7 @@ describe('数据库结构版本', () => {
     await pool().query('DROP TABLE IF EXISTS schema_migrations');
     const status = await getSchemaStatus(pool());
     expect(status.dbVersion).toBeNull();
-    expect(status.upToDate).toBe(false);
+    expect(status.state).toBe('unrecorded');
     expect(status.applied).toEqual([]);
   });
 
@@ -59,7 +59,20 @@ describe('数据库结构版本', () => {
     );
     const status = await getSchemaStatus(pool());
     expect(status.dbVersion).toBe('2020-01-01');
-    expect(status.upToDate).toBe(false);
+    expect(status.state).toBe('behind');
     expect(status.appVersion).toBe(APP_SCHEMA_VERSION);
+  });
+
+  it('数据库比程序新（程序被回滚）→ 单独一种状态，不能显示「已是最新」', async () => {
+    // 回滚是生产事故的常见动作 —— 早先只判 >= → 回滚后显示「已是最新 ✓」，
+    // 把最该报警的情况伪装成正常。
+    await ensureSchema();
+    await pool().query('DELETE FROM schema_migrations');
+    await pool().query(
+      "INSERT INTO schema_migrations (version, applied_at) VALUES ('2999-01-01', NOW())",
+    );
+    const status = await getSchemaStatus(pool());
+    expect(status.dbVersion).toBe('2999-01-01');
+    expect(status.state).toBe('ahead');
   });
 });

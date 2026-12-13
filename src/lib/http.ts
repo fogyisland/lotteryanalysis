@@ -16,26 +16,45 @@ export function sleep(ms: number): Promise<void> {
 export class HttpError extends Error {}
 
 /**
- * 显式设置的抓取代理（null = 不覆盖，走环境变量）。
+ * 代理的运行时状态。
  *
- * 为什么是「显式 > 环境变量」：环境变量是服务器级的默认（写在 .env 里），
- * 数据库里的设置是运行期可改的（后台页面）—— 后台改了要能立刻生效，
- * 不能被 .env 里的旧值压住。
- */
-let explicitProxyUrl: string | null = null;
-
-/**
- * 哪些出站请求走代理。
+ * ⚠ **必须挂在 globalThis 上**，不能用模块级变量：
  *
- * 为什么要「范围」：代理往往只对某些目标有用（服务器在香港时，开奖数据源
- * 要经大陆代理，而企业微信通知直连更快）。一个总开关会把所有出站流量
- * 都拖进代理。
+ * Next 16 有**两套 Turbopack 运行时**（nodejs 与 ssr），同一份源码模块会被
+ * **各自实例化一次** → 模块级变量在两个运行时里各有一份、互不可见。
+ * 而它们的分工正好把这件事放大：
+ *   · server action（后台「保存代理」）→ **ssr 运行时**
+ *   · 调度器（企微告警 / 告警 webhook）与 /api 路由 → **nodejs 运行时**
+ * 于是「后台改了代理 → 调度器还在用旧的」—— 与文档里「改完立刻生效」的
+ * 承诺直接矛盾。globalThis 是同一个进程里两个运行时**共享**的 ✓
+ * （src/instrumentation.ts 的 __lotterySchedulerStarted 就是同样的用法）。
  */
-let enabledScopes: ProxyScope[] = [...DEFAULT_PROXY_SCOPES];
+interface ProxyRuntimeState {
+  /** 显式设置的代理地址（null = 不覆盖，走环境变量）。 */
+  explicitProxyUrl: string | null;
+  /** 哪些出站请求走代理。 */
+  enabledScopes: ProxyScope[];
+  /** 复用的代理 agent（每次新建会漏连接）。 */
+  agent: Dispatcher | null;
+  /** agent 对应的代理地址（换代理要换 agent）。 */
+  agentUrl: string | null;
+}
 
-/** 代理 agent（复用一个：每次请求新建会漏连接）。 */
-let proxyAgent: Dispatcher | null = null;
-let proxyAgentUrl: string | null = null;
+const PROXY_STATE_KEY = '__lotteryProxyRuntimeState';
+
+function proxyState(): ProxyRuntimeState {
+  const holder = globalThis as unknown as Record<string, ProxyRuntimeState | undefined>;
+  const existing = holder[PROXY_STATE_KEY];
+  if (existing) return existing;
+  const created: ProxyRuntimeState = {
+    explicitProxyUrl: null,
+    enabledScopes: [...DEFAULT_PROXY_SCOPES],
+    agent: null,
+    agentUrl: null,
+  };
+  holder[PROXY_STATE_KEY] = created;
+  return created;
+}
 
 /**
  * 设置抓取代理（传 null / 空串 = 不覆盖，回落到环境变量）。
@@ -45,20 +64,21 @@ let proxyAgentUrl: string | null = null;
  */
 export function setFetchProxy(url: string | null | undefined): void {
   const normalized = normalizeProxyUrl(url);
-  if (normalized === explicitProxyUrl) return;
-  explicitProxyUrl = normalized;
+  const state = proxyState();
+  if (normalized === state.explicitProxyUrl) return;
+  state.explicitProxyUrl = normalized;
   // 换代理必须换 agent（agent 绑定了目标代理）
   void closeFetchProxy();
 }
 
 /** 设置哪些出站请求走代理。 */
 export function setProxyScopes(scopes: readonly ProxyScope[]): void {
-  enabledScopes = normalizeProxyScopes([...scopes]);
+  proxyState().enabledScopes = normalizeProxyScopes([...scopes]);
 }
 
 /** 当前勾选了哪些范围。 */
 export function getProxyScopes(): ProxyScope[] {
-  return [...enabledScopes];
+  return [...proxyState().enabledScopes];
 }
 
 /**
@@ -67,12 +87,13 @@ export function getProxyScopes(): ProxyScope[] {
  * @param scope 这个请求属于哪一类（采集 / 企业微信 / 告警 webhook）
  */
 export function scopeUsesProxy(scope: ProxyScope): boolean {
-  return enabledScopes.includes(scope) && getFetchProxy() !== null;
+  return proxyState().enabledScopes.includes(scope) && getFetchProxy() !== null;
 }
 
 /** 当前生效的代理地址（null = 直连）。 */
 export function getFetchProxy(): string | null {
-  if (explicitProxyUrl) return explicitProxyUrl;
+  const explicit = proxyState().explicitProxyUrl;
+  if (explicit) return explicit;
   const fromEnv = process.env[PROXY_ENV_VAR];
   if (!fromEnv || fromEnv.trim() === '') return null;
   try {
@@ -91,9 +112,10 @@ export function getFetchProxy(): string | null {
  * （采集脚本会永远挂着，调度器那边看到的是「任务一直在跑」）。
  */
 export async function closeFetchProxy(): Promise<void> {
-  const agent = proxyAgent;
-  proxyAgent = null;
-  proxyAgentUrl = null;
+  const state = proxyState();
+  const agent = state.agent;
+  state.agent = null;
+  state.agentUrl = null;
   if (!agent) return;
   try {
     await agent.close();
@@ -130,12 +152,13 @@ async function request(url: string, referer: string, scope: ProxyScope): Promise
     return { ok: res.ok, status: res.status, text: await res.text() };
   }
 
-  if (!proxyAgent || proxyAgentUrl !== proxy) {
+  const state = proxyState();
+  if (!state.agent || state.agentUrl !== proxy) {
     await closeFetchProxy();
-    proxyAgent = new ProxyAgent(proxy);
-    proxyAgentUrl = proxy;
+    state.agent = new ProxyAgent(proxy);
+    state.agentUrl = proxy;
   }
-  const res = await undiciFetch(url, { headers, dispatcher: proxyAgent });
+  const res = await undiciFetch(url, { headers, dispatcher: state.agent });
   return { ok: res.ok, status: res.status, text: await res.text() };
 }
 
@@ -157,12 +180,13 @@ export async function fetchExternal(
     const res = await fetch(url, { ...init, headers });
     return { ok: res.ok, status: res.status, text: await res.text() };
   }
-  if (!proxyAgent || proxyAgentUrl !== proxy) {
+  const state = proxyState();
+  if (!state.agent || state.agentUrl !== proxy) {
     await closeFetchProxy();
-    proxyAgent = new ProxyAgent(proxy);
-    proxyAgentUrl = proxy;
+    state.agent = new ProxyAgent(proxy);
+    state.agentUrl = proxy;
   }
-  const res = await undiciFetch(url, { ...init, headers, dispatcher: proxyAgent });
+  const res = await undiciFetch(url, { ...init, headers, dispatcher: state.agent });
   return { ok: res.ok, status: res.status, text: await res.text() };
 }
 
