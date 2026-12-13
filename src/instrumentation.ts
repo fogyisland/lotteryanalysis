@@ -107,6 +107,27 @@ export async function register(): Promise<void> {
     console.error('[boot] seed failed:', error);
   }
 
+  // 代理设置：进程启动时加载一次（后台改设置时会即时刷新，这里只是兜底
+  // ——比如改了配置但没重启，通知类的出站请求也能用上新代理）。
+  //
+  // 采集脚本是独立的进程，它自己会读一遍数据库 ✓。
+  try {
+    const { getProxyConfig } = await import('./lib/settings');
+    const { setFetchProxy, setProxyScopes, getFetchProxy } = await import('./lib/http');
+    const { maskProxyUrl } = await import('./lib/proxy');
+    const cfg = await getProxyConfig(pool);
+    setFetchProxy(cfg.url);
+    setProxyScopes(cfg.scopes);
+    const proxy = getFetchProxy();
+    if (proxy) {
+      console.log(
+        `[boot] 代理：${maskProxyUrl(proxy)}，范围：${cfg.scopes.join('、') || '（无）'}`,
+      );
+    }
+  } catch (error) {
+    console.error('[boot] 加载代理设置失败（按直连处理）：', error);
+  }
+
   const interval = setInterval(() => {
     void runTickSafely();
   }, 60_000);

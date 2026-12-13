@@ -1,6 +1,7 @@
 import type { Db } from '../db/client';
 import { getAlertsConfig } from '../settings';
 import { dispatchWecom, dispatchEmail } from '../notify/dispatch';
+import { fetchExternal } from '../http';
 import type { AlertEvent, AlertPayload, NotifyEvent } from '../notify/types';
 
 // 类型已迁移到 src/lib/notify/types.ts；这里再导出保持旧 import 路径兼容。
@@ -18,11 +19,12 @@ export async function fireWebhook(db: Db, payload: AlertPayload): Promise<void> 
   const cfg = await getAlertsConfig(db);
   if (cfg.enabled && cfg.webhookUrl) {
     try {
-      await fetch(cfg.webhookUrl, {
+      // 走不走代理由「代理范围」里的「通用告警 webhook」决定（默认不走）。
+      await fetchExternal(cfg.webhookUrl, {
         method: 'POST',
         body: JSON.stringify(payload),
         signal: AbortSignal.timeout(5_000),
-      });
+      }, 'alerts');
     } catch (e) {
       console.error('[alert] webhook failed:', cfg.webhookUrl, e);
     }

@@ -24,9 +24,11 @@ import type {
   BackupScheduleConfig, CollectConfig, RetentionConfig, SmtpConfig,
 } from '../../../../src/lib/settings';
 import {
-  fetchJson, setFetchProxy, getFetchProxy, closeFetchProxy,
+  fetchJson, setFetchProxy, getFetchProxy, closeFetchProxy, setProxyScopes, getProxyScopes,
 } from '../../../../src/lib/http';
-import { normalizeProxyUrl, maskProxyUrl } from '../../../../src/lib/proxy';
+import {
+  normalizeProxyUrl, maskProxyUrl, normalizeProxyScopes,
+} from '../../../../src/lib/proxy';
 import type {
   SaveResult, RunNowResult, TestAlertResult,
   WecomSaveResult, WecomTestResult, SmtpSaveResult, SmtpTestResult,
@@ -267,13 +269,9 @@ export async function saveCollectRangeAction(input: { recentDraws: number }): Pr
   }
 
   try {
-    // ⚠ 只改期数，**保留已有的抓取代理** ——
-    // 这个配置是一个 JSON 整体存进 settings 的，整份覆盖会把代理抹掉。
-    const current = await getCollectConfig(pool);
-    await writeSetting(pool, 'collect', {
-      recentDraws: input.recentDraws,
-      fetchProxy: current.fetchProxy,
-    });
+    // 采集配置只有一个键（recentDraws），代理是**另一个键**（proxy）——
+    // 两者互不影响，各自保存。
+    await writeSetting(pool, 'collect', { recentDraws: input.recentDraws });
     await writeAudit(pool, {
       actorId: guard.session.userId,
       actorEmail: guard.session.email,
@@ -293,11 +291,14 @@ export async function saveCollectRangeAction(input: { recentDraws: number }): Pr
 }
 
 /**
- * 保存抓取代理（HTTP 代理地址）。
+ * 保存抓取代理（HTTP 代理地址 + 哪些出站请求走代理）。
  *
  * 为什么单独一个 action：代理与采集期数是两回事，独立保存互不覆盖。
  */
-export async function saveFetchProxyAction(input: { proxy: string }): Promise<ProxySaveResult> {
+export async function saveFetchProxyAction(input: {
+  proxy: string;
+  scopes: string[];
+}): Promise<ProxySaveResult> {
   const guard = await requireAdminAction();
   if (!guard.ok) return { ok: false, error: guard.error };
 
@@ -308,20 +309,20 @@ export async function saveFetchProxyAction(input: { proxy: string }): Promise<Pr
     console.error('[settings] 代理地址不合法：', error);
     return { ok: false, error: 'invalid_proxy' };
   }
+  const scopes = normalizeProxyScopes(input.scopes);
 
   try {
-    const current = await getCollectConfig(pool);
-    await writeSetting(pool, 'collect', {
-      recentDraws: current.recentDraws,
-      fetchProxy: proxy,
-    });
+    await writeSetting(pool, 'proxy', { url: proxy, scopes });
+    // 立刻生效：不用重启服务，通知类的出站请求马上就能用上新代理。
+    setFetchProxy(proxy);
+    setProxyScopes(scopes);
     await writeAudit(pool, {
       actorId: guard.session.userId,
       actorEmail: guard.session.email,
       action: 'settings.save',
       targetType: 'settings',
-      targetId: 'collect',
-      detail: `抓取代理：${maskProxyUrl(proxy)}`,
+      targetId: 'proxy',
+      detail: `代理：${maskProxyUrl(proxy)}，范围：${scopes.join('、') || '（无）'}`,
       ip: guard.ip,
     });
     revalidatePath('/admin/settings');
@@ -340,7 +341,10 @@ export async function saveFetchProxyAction(input: { proxy: string }): Promise<Pr
  * 代理自己也访问不了目标站）。不给「试一下」的按钮，用户只能
  * 去跑一次完整采集才能发现代理不通 —— 那要好几分钟。
  */
-export async function testFetchProxyAction(input: { proxy: string }): Promise<ProxyTestResult> {
+export async function testFetchProxyAction(input: {
+  proxy: string;
+  scopes?: string[];
+}): Promise<ProxyTestResult> {
   const guard = await requireAdminAction();
   if (!guard.ok) return { ok: false, error: guard.error };
 
@@ -352,16 +356,22 @@ export async function testFetchProxyAction(input: { proxy: string }): Promise<Pr
     return { ok: false, error: 'invalid_proxy' };
   }
 
-  const previous = getFetchProxy();
+  const previousUrl = getFetchProxy();
+  const previousScopes = getProxyScopes();
   const started = Date.now();
   try {
     setFetchProxy(proxy);
+    // 测试时强制把「采集」这一项打开 —— 不然用户勾的只是「通知」，
+    // 点测试却什么都没测到。
+    setProxyScopes(
+      normalizeProxyScopes([...(input.scopes ?? []), 'collect']),
+    );
     // 探针用福彩官方接口（pageSize=1，返回体很小）：
     // 它需要 Referer 才能返回 JSON，跟真实抓取走的是同一套规则。
     const url =
       'https://www.cwl.gov.cn/cwl_admin/front/cwlkj/search/kjxx/findDrawNotice'
       + '?name=ssq&pageNo=1&pageSize=1&systemType=PC';
-    const payload = await fetchJson(url, 'https://www.cwl.gov.cn/ygkj/wqkjgg/', 1);
+    const payload = await fetchJson(url, 'https://www.cwl.gov.cn/ygkj/wqkjgg/', 1, 'collect');
     const ms = Date.now() - started;
     const count = Array.isArray((payload as { result?: unknown[] })?.result)
       ? (payload as { result: unknown[] }).result.length
@@ -373,7 +383,8 @@ export async function testFetchProxyAction(input: { proxy: string }): Promise<Pr
     return { ok: false, error: 'unreachable', detail };
   } finally {
     // 复原：测试用的代理不能留在进程里影响别的请求
-    setFetchProxy(previous);
+    setFetchProxy(previousUrl);
+    setProxyScopes(previousScopes);
     await closeFetchProxy();
   }
 }

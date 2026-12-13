@@ -2,29 +2,33 @@ import type { Db } from './db/client';
 import type { NotifyConfig, NotifyEvent } from './notify/types';
 import { NOTIFY_EVENTS } from './notify/types';
 import { isDbConfigured } from './db/config';
-import { normalizeProxyUrl } from './proxy';
+import {
+  normalizeProxyUrl, normalizeProxyScopes, DEFAULT_PROXY_SCOPES, type ProxyScope,
+} from './proxy';
 
 export type SettingsKey =
   | 'schedule' | 'alerts' | 'poll' | 'last_triggered_date' | 'notify' | 'smtp'
-  | 'collect' | 'retention' | 'backup' | 'last_backup_date' | 'cpu' | 'site';
+  | 'collect' | 'retention' | 'backup' | 'last_backup_date' | 'cpu' | 'site'
+  | 'proxy';
 
 export interface ScheduleConfig { fireAt: string }
 export interface AlertsConfig { enabled: boolean; webhookUrl: string | null }
 export interface PollConfig { logPollMs: number; heartbeatMs: number }
 
 /** 采集范围：默认每次只抓每个彩种最近 N 期（N=3）。 */
-export interface CollectConfig {
-  recentDraws: number;
-  /**
-   * 抓取代理（HTTP 代理地址，如 `http://127.0.0.1:7890`）；null = 直连。
-   *
-   * 为什么需要：服务器的出口网络访问不到开奖数据源
-   * （www.cwl.gov.cn / jc.zhcw.com / webapi.sporttery.cn），
-   * 必须经由代理出网。
-   *
-   * 只支持 http:// 与 https:// 的 HTTP 代理（Clash / V2Ray 的 mixed 端口）。
-   */
-  fetchProxy: string | null;
+export interface CollectConfig { recentDraws: number }
+
+/**
+ * 代理配置：地址 + **哪些出站请求走代理**。
+ *
+ * 为什么单独一个设置键（而不是塞进 collect）：代理影响的不止采集
+ * （还有企业微信通知、告警 webhook），它是一份全局的出网配置。
+ */
+export interface ProxyConfig {
+  /** HTTP 代理地址；null = 直连。 */
+  url: string | null;
+  /** 哪些出站请求走代理（见 src/lib/proxy.ts 的 PROXY_SCOPES）。 */
+  scopes: ProxyScope[];
 }
 
 /** 数据保留策略（单位：天）。0 表示不自动清理。 */
@@ -78,7 +82,8 @@ export const DEFAULTS = {
   poll: { logPollMs: 250, heartbeatMs: 15_000 },
   last_triggered_date: null,
   notify: { channels: [] } as NotifyConfig,
-  collect: { recentDraws: 3, fetchProxy: null } as CollectConfig,
+  collect: { recentDraws: 3 } as CollectConfig,
+  proxy: { url: null, scopes: [...DEFAULT_PROXY_SCOPES] } as ProxyConfig,
   retention: { loginAttemptDays: 30, logDays: 30, jobDays: 90 } as RetentionConfig,
   backup: { enabled: false, fireAt: '03:30', keep: 7 } as BackupScheduleConfig,
   last_backup_date: null,
@@ -203,20 +208,23 @@ function parseCollect(raw: string): CollectConfig {
   if (!Number.isInteger(j.recentDraws) || j.recentDraws! < 1 || j.recentDraws! > 100) {
     throw new Error('bad recentDraws');
   }
-  // 代理地址：老配置没有这个字段 → null（直连）。
-  //
-  // ⚠ 格式不对时**只忽略这一个字段**，不能整个配置打回默认值 ——
-  // 否则「采集期数」也会被重置成 3（用户会发现自己的设置莫名变了）。
-  let fetchProxy: string | null = null;
-  if (typeof j.fetchProxy === 'string' && j.fetchProxy.trim() !== '') {
+  return { recentDraws: j.recentDraws! };
+}
+
+function parseProxy(raw: string): ProxyConfig {
+  const j = JSON.parse(raw) as Partial<ProxyConfig>;
+  let url: string | null = null;
+  if (typeof j.url === 'string' && j.url.trim() !== '') {
     try {
-      fetchProxy = normalizeProxyUrl(j.fetchProxy);
+      url = normalizeProxyUrl(j.url);
     } catch (error) {
-      console.error('[settings] 采集配置里的代理地址格式不对，按直连处理：', error);
-      fetchProxy = null;
+      // 代理地址格式不对 → 只当直连，**不要**把整个配置打回默认值
+      // （那样用户勾选的范围也会被清掉）。
+      console.error('[settings] 代理地址格式不对，按直连处理：', error);
+      url = null;
     }
   }
-  return { recentDraws: j.recentDraws!, fetchProxy };
+  return { url, scopes: normalizeProxyScopes(j.scopes) };
 }
 
 function parseRetention(raw: string): RetentionConfig {
@@ -241,6 +249,11 @@ function parseBackup(raw: string): BackupScheduleConfig {
 
 export async function getCollectConfig(db: Db): Promise<CollectConfig> {
   return readSetting(db, 'collect', DEFAULTS.collect, parseCollect);
+}
+
+/** 代理配置：地址 + 哪些出站请求走代理。 */
+export async function getProxyConfig(db: Db): Promise<ProxyConfig> {
+  return readSetting(db, 'proxy', DEFAULTS.proxy, parseProxy);
 }
 
 export async function getRetentionConfig(db: Db): Promise<RetentionConfig> {

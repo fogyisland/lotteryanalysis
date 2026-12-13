@@ -3,8 +3,11 @@
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import type {
-  BackupScheduleConfig, CollectConfig, CpuConfig, RetentionConfig,
+  BackupScheduleConfig, CollectConfig, CpuConfig, ProxyConfig, RetentionConfig,
 } from '../../../../src/lib/settings';
+import {
+  PROXY_SCOPES, PROXY_SCOPE_LABELS, type ProxyScope,
+} from '../../../../src/lib/proxy';
 import {
   backupNowAction, cleanupNowAction, saveBackupScheduleAction,
   saveCollectRangeAction, saveCpuQuotaAction, saveRetentionAction,
@@ -38,11 +41,13 @@ function Feedback({ error, notice }: { error: string | null; notice: string | nu
 
 export function AutomationPanels({
   collect,
+  proxy,
   retention,
   backup,
   cpu,
 }: {
   collect: CollectConfig;
+  proxy: ProxyConfig;
   retention: RetentionConfig;
   backup: BackupScheduleConfig;
   cpu: CpuConfig;
@@ -50,7 +55,7 @@ export function AutomationPanels({
   return (
     <div className="settings-sections">
       <CollectRangePanel defaults={collect} />
-      <FetchProxyPanel defaults={collect} />
+      <FetchProxyPanel defaults={proxy} />
       <RetentionPanel defaults={retention} />
       <BackupSchedulePanel defaults={backup} />
       <CpuQuotaPanel defaults={cpu} />
@@ -121,30 +126,41 @@ function CollectRangePanel({ defaults }: { defaults: CollectConfig }) {
 /**
  * 抓取代理：服务器的出口网络访问不到开奖数据源时，走 HTTP 代理出网。
  *
- * 为什么要单独一块：代理地址填对不代表能用（端口没监听、认证失败、
- * 代理自己也访问不了目标站）—— 所以配了「测试」按钮，真发一次请求
- * 到福彩接口看通不通，而不是让用户去跑一次完整采集才发现（那要好几分钟）。
+ * 为什么要「勾选范围」：代理往往只对某些目标有用（服务器在香港时，
+ * 开奖数据源要经大陆代理，而企业微信通知直连更快）。一个总开关会把
+ * 所有出站流量都拖进代理。
+ *
+ * 为什么要「测试」按钮：代理地址填对不代表能用（端口没监听、认证失败、
+ * 代理自己也访问不了目标站）—— 不给试一下的按钮，用户只能去跑一次
+ * 完整采集才发现，那要好几分钟。
  */
-function FetchProxyPanel({ defaults }: { defaults: CollectConfig }) {
+function FetchProxyPanel({ defaults }: { defaults: ProxyConfig }) {
   const router = useRouter();
-  const [proxy, setProxy] = useState(defaults.fetchProxy ?? '');
+  const [proxy, setProxy] = useState(defaults.url ?? '');
+  const [scopes, setScopes] = useState<ProxyScope[]>(defaults.scopes);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
   const [isTesting, startTest] = useTransition();
 
+  const toggleScope = (scope: ProxyScope) => {
+    setScopes((prev) => (prev.includes(scope)
+      ? prev.filter((s) => s !== scope)
+      : [...prev, scope]));
+  };
+
   const onSave = () => {
     setError(null);
     setNotice(null);
     startTransition(async () => {
-      const result = await saveFetchProxyAction({ proxy });
+      const result = await saveFetchProxyAction({ proxy, scopes });
       if (!result.ok) {
         setError(ERROR_LABELS[result.error] ?? '操作失败，请稍后重试');
         return;
       }
       setNotice(result.proxy
-        ? `抓取代理已保存：${result.proxy}（下次采集生效）`
-        : '抓取代理已清空 —— 下次采集直连');
+        ? `代理已保存：${result.proxy}（下次采集生效）`
+        : '代理已清空 —— 下次采集直连');
       router.refresh();
     });
   };
@@ -153,7 +169,7 @@ function FetchProxyPanel({ defaults }: { defaults: CollectConfig }) {
     setError(null);
     setNotice(null);
     startTest(async () => {
-      const result = await testFetchProxyAction({ proxy });
+      const result = await testFetchProxyAction({ proxy, scopes });
       if (!result.ok) {
         setError(`${ERROR_LABELS[result.error] ?? '测试失败'}${result.detail ? `：${result.detail}` : ''}`);
         return;
@@ -170,12 +186,16 @@ function FetchProxyPanel({ defaults }: { defaults: CollectConfig }) {
           <p className="muted">
             服务器直连不到开奖数据源时（<code>www.cwl.gov.cn</code> /
             <code>jc.zhcw.com</code> / <code>webapi.sporttery.cn</code>），
-            在这里填一个 HTTP 代理地址，采集就走它出网。留空 = 直连。
+            在这里填一个 <strong>HTTP 代理</strong>地址，出站请求就走它。留空 = 直连。
+            <br />
+            可以是<strong>远程代理</strong>（有公网 IP 的，如
+            <code>http://user:pass@1.2.3.4:8080</code>），
+            也可以是服务器本机上的（<code>http://127.0.0.1:7890</code>）。
+            需要账号密码就写在地址里。
             <br />
             只支持 <code>http://</code> 与 <code>https://</code> 的 HTTP 代理
             （Clash / V2Ray / sing-box 的 <strong>mixed 或 http 端口</strong>就是这种；
-            纯 SOCKS5 端口不行）。地址里可以带账号密码，如
-            <code>http://user:pass@127.0.0.1:7890</code>。
+            纯 SOCKS5 端口不行）。
           </p>
         </div>
       </div>
@@ -185,7 +205,7 @@ function FetchProxyPanel({ defaults }: { defaults: CollectConfig }) {
           <input
             type="text"
             value={proxy}
-            placeholder="http://127.0.0.1:7890"
+            placeholder="http://user:pass@1.2.3.4:8080"
             onChange={(event) => setProxy(event.target.value)}
             autoComplete="off"
             spellCheck={false}
@@ -198,6 +218,23 @@ function FetchProxyPanel({ defaults }: { defaults: CollectConfig }) {
           {isTesting ? '测试中…' : '测试代理'}
         </button>
       </div>
+      <fieldset className="settings-proxy-scopes">
+        <legend>哪些请求走代理</legend>
+        <p className="muted">
+          代理往往只对某些目标有用 —— 别的走直连更快（也不会把通知拖慢）。
+          邮件（SMTP）不走这里：它不是 HTTP，机制不一样。
+        </p>
+        {PROXY_SCOPES.map((scope) => (
+          <label key={scope} className="settings-proxy-scope">
+            <input
+              type="checkbox"
+              checked={scopes.includes(scope)}
+              onChange={() => toggleScope(scope)}
+            />
+            <span>{PROXY_SCOPE_LABELS[scope]}</span>
+          </label>
+        ))}
+      </fieldset>
       <Feedback error={error} notice={notice} />
     </section>
   );

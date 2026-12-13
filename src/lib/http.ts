@@ -2,7 +2,10 @@ const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
 
 import { ProxyAgent, fetch as undiciFetch, type Dispatcher } from 'undici';
-import { normalizeProxyUrl, PROXY_ENV_VAR } from './proxy';
+import {
+  normalizeProxyUrl, normalizeProxyScopes, PROXY_ENV_VAR,
+  DEFAULT_PROXY_SCOPES, type ProxyScope,
+} from './proxy';
 
 export const DEFAULT_DELAY_MS = 300;
 
@@ -21,6 +24,15 @@ export class HttpError extends Error {}
  */
 let explicitProxyUrl: string | null = null;
 
+/**
+ * 哪些出站请求走代理。
+ *
+ * 为什么要「范围」：代理往往只对某些目标有用（服务器在香港时，开奖数据源
+ * 要经大陆代理，而企业微信通知直连更快）。一个总开关会把所有出站流量
+ * 都拖进代理。
+ */
+let enabledScopes: ProxyScope[] = [...DEFAULT_PROXY_SCOPES];
+
 /** 代理 agent（复用一个：每次请求新建会漏连接）。 */
 let proxyAgent: Dispatcher | null = null;
 let proxyAgentUrl: string | null = null;
@@ -28,7 +40,8 @@ let proxyAgentUrl: string | null = null;
 /**
  * 设置抓取代理（传 null / 空串 = 不覆盖，回落到环境变量）。
  *
- * 调用方：采集脚本启动时读数据库里的设置；后台的「测试代理」会临时设置。
+ * 调用方：采集脚本启动时读数据库里的设置；后台保存设置后立即刷新；
+ * 后台的「测试代理」会临时设置。
  */
 export function setFetchProxy(url: string | null | undefined): void {
   const normalized = normalizeProxyUrl(url);
@@ -36,6 +49,25 @@ export function setFetchProxy(url: string | null | undefined): void {
   explicitProxyUrl = normalized;
   // 换代理必须换 agent（agent 绑定了目标代理）
   void closeFetchProxy();
+}
+
+/** 设置哪些出站请求走代理。 */
+export function setProxyScopes(scopes: readonly ProxyScope[]): void {
+  enabledScopes = normalizeProxyScopes([...scopes]);
+}
+
+/** 当前勾选了哪些范围。 */
+export function getProxyScopes(): ProxyScope[] {
+  return [...enabledScopes];
+}
+
+/**
+ * 某个范围的请求要不要走代理。
+ *
+ * @param scope 这个请求属于哪一类（采集 / 企业微信 / 告警 webhook）
+ */
+export function scopeUsesProxy(scope: ProxyScope): boolean {
+  return enabledScopes.includes(scope) && getFetchProxy() !== null;
 }
 
 /** 当前生效的代理地址（null = 直连）。 */
@@ -85,14 +117,14 @@ interface FetchOutcome {
  * 塞给它可能出现「dispatcher 不兼容」（两个 undici 大版本不一致时）。
  * 同一个 undici 内部的 fetch + ProxyAgent 就没有这个问题 ✓。
  */
-async function request(url: string, referer: string): Promise<FetchOutcome> {
+async function request(url: string, referer: string, scope: ProxyScope): Promise<FetchOutcome> {
   const headers: Record<string, string> = {
     'User-Agent': UA,
     Referer: referer,
     Accept: 'application/json, text/javascript, */*; q=0.01',
   };
 
-  const proxy = getFetchProxy();
+  const proxy = scopeUsesProxy(scope) ? getFetchProxy() : null;
   if (!proxy) {
     const res = await fetch(url, { headers });
     return { ok: res.ok, status: res.status, text: await res.text() };
@@ -108,6 +140,33 @@ async function request(url: string, referer: string): Promise<FetchOutcome> {
 }
 
 /**
+ * 发一次「非抓取」的外部请求（通知、告警 webhook…），按范围决定走不走代理。
+ *
+ * 与 fetchJson 的区别：这里要自己处理响应体（通知的响应是 JSONP/文本，
+ * 各不相同），所以只提供「发出去」这一步。
+ */
+export async function fetchExternal(
+  url: string,
+  init: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal },
+  scope: ProxyScope,
+): Promise<{ ok: boolean; status: number; text: string }> {
+  const headers: Record<string, string> = { 'User-Agent': UA, ...(init.headers ?? {}) };
+  const proxy = scopeUsesProxy(scope) ? getFetchProxy() : null;
+
+  if (!proxy) {
+    const res = await fetch(url, { ...init, headers });
+    return { ok: res.ok, status: res.status, text: await res.text() };
+  }
+  if (!proxyAgent || proxyAgentUrl !== proxy) {
+    await closeFetchProxy();
+    proxyAgent = new ProxyAgent(proxy);
+    proxyAgentUrl = proxy;
+  }
+  const res = await undiciFetch(url, { ...init, headers, dispatcher: proxyAgent });
+  return { ok: res.ok, status: res.status, text: await res.text() };
+}
+
+/**
  * 带重试的 JSON 抓取。
  *
  * 两个源都会在被限流时返回 HTML 错误页而非 JSON（实测福彩在缺少 Referer 时
@@ -117,12 +176,13 @@ export async function fetchJson(
   url: string,
   referer: string,
   attempts = 3,
+  scope: ProxyScope = 'collect',
 ): Promise<unknown> {
   let lastError: unknown;
 
   for (let attempt = 1; attempt <= attempts; attempt++) {
     try {
-      const res = await request(url, referer);
+      const res = await request(url, referer, scope);
 
       if (!res.ok) throw new HttpError(`HTTP ${res.status}`);
 
@@ -155,12 +215,17 @@ export function stripJsonp(text: string): string {
   return m ? m[1]! : text;
 }
 
-export async function fetchJsonp(url: string, referer: string, attempts = 3): Promise<unknown> {
+export async function fetchJsonp(
+  url: string,
+  referer: string,
+  attempts = 3,
+  scope: ProxyScope = 'collect',
+): Promise<unknown> {
   let lastError: unknown;
 
   for (let attempt = 1; attempt <= attempts; attempt++) {
     try {
-      const res = await request(url, referer);
+      const res = await request(url, referer, scope);
 
       if (!res.ok) throw new HttpError(`HTTP ${res.status}`);
 

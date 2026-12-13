@@ -23,6 +23,40 @@
 export const PROXY_ENV_VAR = 'LOTTERY_FETCH_PROXY';
 
 /**
+ * 哪些出站请求可以走代理。
+ *
+ * 为什么要有「范围」而不是一个总开关：代理往往**只对某些目标有用**——
+ * 比如服务器在香港，开奖数据源要经大陆代理，而企业微信通知直连就很快
+ * （绕一圈反而慢、还可能触发风控）。一个总开关会把所有出站流量都拖进代理。
+ *
+ * 邮件（SMTP）不在列表里：它不是 HTTP，代理机制完全不同
+ * （nodemailer 要的是 SOCKS/HTTP CONNECT 隧道，另一套配置）。
+ */
+export const PROXY_SCOPES = ['collect', 'wecom', 'alerts'] as const;
+
+export type ProxyScope = typeof PROXY_SCOPES[number];
+
+/** 界面上给用户看的名字。 */
+export const PROXY_SCOPE_LABELS: Record<ProxyScope, string> = {
+  collect: '开奖数据采集',
+  wecom: '企业微信通知',
+  alerts: '通用告警 webhook',
+};
+
+/** 默认勾选的范围（只勾采集 —— 那是最常需要代理的）。 */
+export const DEFAULT_PROXY_SCOPES: ProxyScope[] = ['collect'];
+
+/** 把任意字符串数组过滤成合法的 scope（去重、剔除非法值）。 */
+export function normalizeProxyScopes(raw: unknown): ProxyScope[] {
+  if (!Array.isArray(raw)) return [...DEFAULT_PROXY_SCOPES];
+  const valid = raw.filter(
+    (item): item is ProxyScope => typeof item === 'string'
+      && (PROXY_SCOPES as readonly string[]).includes(item),
+  );
+  return [...new Set(valid)];
+}
+
+/**
  * 规范化代理地址；空值 → null（表示直连）。
  *
  * @throws 地址格式不对时抛错（带人话原因）

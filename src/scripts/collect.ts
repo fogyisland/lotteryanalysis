@@ -9,8 +9,8 @@ import { insertJob, updateJobStatus, getJob } from '../lib/jobs/db';
 import type { JobStatusUpdate } from '../lib/jobs/db';
 import { reportCollectResults, isScheduledTrigger, type GameCollectResult } from '../lib/notify/collect-report';
 import { parseCollectArgs, type CollectArgs } from '../lib/collect/args';
-import { getCollectConfig } from '../lib/settings';
-import { setFetchProxy, getFetchProxy, closeFetchProxy } from '../lib/http';
+import { getProxyConfig } from '../lib/settings';
+import { setFetchProxy, getFetchProxy, closeFetchProxy, setProxyScopes } from '../lib/http';
 import { maskProxyUrl } from '../lib/proxy';
 import { getGameDefinition, drawMomentOfToday } from '../lib/lottery/catalog';
 import { judgeEmptyResponse } from '../lib/lottery/collect-outcome';
@@ -112,12 +112,13 @@ async function main(): Promise<void> {
   //
   // 为什么放在这里设置：抓取全走 src/lib/http.ts 的 fetchJson/fetchJsonp，
   // 那里是唯一的出网口 —— 在这里设一次，下面 8 个彩种全走代理。
-  const collectConfig = await getCollectConfig(pool);
-  setFetchProxy(collectConfig.fetchProxy);
+  const proxyConfig = await getProxyConfig(pool);
+  setFetchProxy(proxyConfig.url);
+  setProxyScopes(proxyConfig.scopes);
   const effectiveProxy = getFetchProxy();
   console.log(
     effectiveProxy
-      ? `抓取代理：${maskProxyUrl(effectiveProxy)}（数据库设置：${collectConfig.fetchProxy ? '有' : '无'}，环境变量：${process.env.LOTTERY_FETCH_PROXY ? '有' : '无'}）`
+      ? `抓取代理：${maskProxyUrl(effectiveProxy)}（数据库设置：${proxyConfig.url ? '有' : '无'}，环境变量：${process.env.LOTTERY_FETCH_PROXY ? '有' : '无'}，范围：${proxyConfig.scopes.join('、') || '（无）'}）`
       : '抓取代理：直连',
   );
   console.log(

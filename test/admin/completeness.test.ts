@@ -16,7 +16,8 @@ import {
   countAdminDraws, queryAdminDraws, queryAdminDrawsForExport,
 } from '../../app/lib/admin-data';
 import {
-  DEFAULTS, getBackupConfig, getCollectConfig, getLastBackupDate, getRetentionConfig, writeSetting,
+  DEFAULTS, getBackupConfig, getCollectConfig, getLastBackupDate, getRetentionConfig,
+  getProxyConfig, writeSetting,
 } from '../../src/lib/settings';
 import { bumpSessionEpoch, getSessionEpoch, resetUserPassword } from '../../src/lib/auth/users';
 import * as session from '../../src/lib/auth/session';
@@ -239,27 +240,34 @@ describe('设置项新键', () => {
   it('采集范围可读写，非法值回退默认', async () => {
     const pool = getTestPool();
     await writeSetting(pool, 'collect', { recentDraws: 12 });
-    expect(await getCollectConfig(pool)).toEqual({ recentDraws: 12, fetchProxy: null });
+    expect(await getCollectConfig(pool)).toEqual({ recentDraws: 12 });
 
     await writeSetting(pool, 'collect', { recentDraws: 0 });
     expect(await getCollectConfig(pool)).toEqual(DEFAULTS.collect);
   });
 
-  it('抓取代理可读写；格式不对只忽略代理、不动采集期数', async () => {
+  it('代理配置可读写；地址不对只降级为直连，勾选范围要保住', async () => {
     const pool = getTestPool();
-    await writeSetting(pool, 'collect', { recentDraws: 12, fetchProxy: 'http://127.0.0.1:7890' });
-    expect(await getCollectConfig(pool)).toEqual({
-      recentDraws: 12,
-      fetchProxy: 'http://127.0.0.1:7890',
+    await writeSetting(pool, 'proxy', {
+      url: 'http://user:pass@1.2.3.4:8080',
+      scopes: ['collect', 'wecom'],
+    });
+    expect(await getProxyConfig(pool)).toEqual({
+      url: 'http://user:pass@1.2.3.4:8080',
+      scopes: ['collect', 'wecom'],
     });
 
-    // ⚠ 老配置没有 fetchProxy 字段 → 当直连（不是崩掉）
-    await writeSetting(pool, 'collect', { recentDraws: 9 });
-    expect(await getCollectConfig(pool)).toEqual({ recentDraws: 9, fetchProxy: null });
+    // 没写过 → 默认值（直连 + 只勾采集）
+    await writeSetting(pool, 'proxy', {});
+    expect(await getProxyConfig(pool)).toEqual(DEFAULTS.proxy);
 
-    // 代理地址格式不对 → 只忽略这一个字段，采集期数必须保住
-    await writeSetting(pool, 'collect', { recentDraws: 7, fetchProxy: 'socks5://127.0.0.1:1080' });
-    expect(await getCollectConfig(pool)).toEqual({ recentDraws: 7, fetchProxy: null });
+    // 地址格式不对 → 只降级为直连，**范围不能被清掉**
+    await writeSetting(pool, 'proxy', { url: 'socks5://1.2.3.4:1080', scopes: ['wecom'] });
+    expect(await getProxyConfig(pool)).toEqual({ url: null, scopes: ['wecom'] });
+
+    // 非法范围被剔除
+    await writeSetting(pool, 'proxy', { url: null, scopes: ['collect', '不存在的'] });
+    expect(await getProxyConfig(pool)).toEqual({ url: null, scopes: ['collect'] });
   });
 
   it('保留策略与备份计划非法值回退默认', async () => {

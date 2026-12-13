@@ -8,7 +8,8 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { createServer, type Server } from 'node:http';
 import {
-  fetchJson, setFetchProxy, getFetchProxy, closeFetchProxy,
+  fetchJson, fetchExternal, setFetchProxy, getFetchProxy, closeFetchProxy,
+  setProxyScopes, getProxyScopes,
 } from '../src/lib/http.js';
 import { normalizeProxyUrl, maskProxyUrl, PROXY_ENV_VAR } from '../src/lib/proxy.js';
 
@@ -88,14 +89,17 @@ describe('请求真的走代理', () => {
   let server: Server;
   let proxyUrl: string;
   let connectTarget: string | null = null;
+  let proxyAuthHeader: string | undefined;
 
   beforeEach(async () => {
     connectTarget = null;
+    proxyAuthHeader = undefined;
     // 一个最小可用的 HTTP 代理：支持 CONNECT 隧道（undici 的 ProxyAgent
     // 一律用 CONNECT），握手成功后回一个固定 JSON。
     server = createServer();
     server.on('connect', (req, clientSocket) => {
       connectTarget = req.url ?? null;
+      proxyAuthHeader = req.headers['proxy-authorization'];
       clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
       clientSocket.on('data', () => {
         const body = JSON.stringify({ ok: true, via: 'proxy' });
@@ -116,6 +120,7 @@ describe('请求真的走代理', () => {
   afterEach(async () => {
     await closeFetchProxy();
     setFetchProxy(null);
+    setProxyScopes(['collect']);
     await new Promise<void>((resolve) => server.close(() => resolve()));
   });
 
@@ -127,6 +132,19 @@ describe('请求真的走代理', () => {
     expect(connectTarget).toBe('example.invalid:80');
   });
 
+  it('远程代理 + 账号密码 → 代理收到 proxy-authorization 头', async () => {
+    // 「远程代理（有公网 IP）+ 用户名密码」是实际部署里最常见的形式：
+    // 地址里的用户名密码必须变成 proxy-authorization 头，否则代理会拒绝。
+    const address = server.address();
+    const port = typeof address === 'object' && address ? address.port : 0;
+    setFetchProxy(`http://alice:secret@127.0.0.1:${port}`);
+    const payload = await fetchJson('http://example.invalid/api/data', 'http://example.invalid/', 1);
+    expect(payload).toEqual({ ok: true, via: 'proxy' });
+    expect(proxyAuthHeader).toBe(
+      `Basic ${Buffer.from('alice:secret').toString('base64')}`,
+    );
+  });
+
   it('没配代理 → 走直连（不经过代理）', async () => {
     setFetchProxy(null);
     // 直连 example.invalid 必然失败 → 抛错（说明没有走代理）
@@ -134,5 +152,31 @@ describe('请求真的走代理', () => {
       fetchJson('http://example.invalid/api/data', 'http://example.invalid/', 1),
     ).rejects.toThrow(/抓取失败/);
     expect(connectTarget).toBeNull();
+  });
+
+  it('只勾了「企业微信」→ 采集直连、通知走代理', async () => {
+    // 这就是「代理范围」的意义：代理只对某些目标有用，
+    // 别的走直连更快（也不至于把通知拖慢）。
+    setFetchProxy(proxyUrl);
+    setProxyScopes(['wecom']);
+
+    // 采集（没勾）→ 直连 → example.invalid 连不上 → 抛错
+    await expect(
+      fetchJson('http://example.invalid/api/data', 'http://example.invalid/', 1, 'collect'),
+    ).rejects.toThrow(/抓取失败/);
+    expect(connectTarget).toBeNull();
+
+    // 通知（勾了）→ 走代理 → 拿到假代理的响应
+    const res = await fetchExternal('http://example.invalid/hook', { method: 'POST' }, 'wecom');
+    expect(res.ok).toBe(true);
+    expect(connectTarget).toBe('example.invalid:80');
+  });
+
+  it('勾了「采集」→ 采集走代理', async () => {
+    setFetchProxy(proxyUrl);
+    setProxyScopes(['collect']);
+    const payload = await fetchJson('http://example.invalid/api/data', 'http://example.invalid/', 1, 'collect');
+    expect(payload).toEqual({ ok: true, via: 'proxy' });
+    expect(connectTarget).toBe('example.invalid:80');
   });
 });
