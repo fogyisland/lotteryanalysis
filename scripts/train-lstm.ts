@@ -255,24 +255,34 @@ export async function trainOne(
   );
 
   // 输入是 (SEQUENCE_LENGTH, maxNum+1) 多热向量，标签是下一期。
-  const xs: number[][][] = [];
-  const ys: number[][] = [];
-  for (let i = 0; i < draws.length - SEQUENCE_LENGTH; i++) {
+  //
+  // ⚠ 用**扁平的 Float32Array**，不用嵌套的 number[][][]：
+  // 5000 期 × 30 步 × 34 个号码 = 510 万个数。嵌套 JS 数组要为每个小数组
+  // 付对象头 + 装箱的开销 → 实际占用几百 MB，**小内存的机器会被系统 OOM
+  // 直接杀掉**（症状：训练跑了约一分钟就没了，日志里什么都看不到，
+  // 任务记录只有「pid dead」）。
+  // 扁平数组 + 显式 shape：20 MB，且快得多。
+  const windowSize = draws.length - SEQUENCE_LENGTH;
+  const featureWidth = maxNum + 1;
+  const xData = new Float32Array(windowSize * SEQUENCE_LENGTH * featureWidth);
+  const yData = new Float32Array(windowSize * featureWidth);
+  for (let i = 0; i < windowSize; i++) {
     const sequence = draws.slice(i, i + SEQUENCE_LENGTH);
-    const matrix: number[][] = sequence.map((draw) => {
-      const row = new Array(maxNum + 1).fill(0);
-      for (const num of draw) if (num >= 1 && num <= maxNum) row[num] = 1;
-      return row;
-    });
-    const next = draws[i + SEQUENCE_LENGTH]!;
-    const label = new Array(maxNum + 1).fill(0);
-    for (const num of next) if (num >= 1 && num <= maxNum) label[num] = 1;
-    xs.push(matrix);
-    ys.push(label);
+    const xBase = i * SEQUENCE_LENGTH * featureWidth;
+    for (let s = 0; s < SEQUENCE_LENGTH; s++) {
+      const rowBase = xBase + s * featureWidth;
+      for (const num of sequence[s]!) {
+        if (num >= 1 && num <= maxNum) xData[rowBase + num] = 1;
+      }
+    }
+    const yBase = i * featureWidth;
+    for (const num of draws[i + SEQUENCE_LENGTH]!) {
+      if (num >= 1 && num <= maxNum) yData[yBase + num] = 1;
+    }
   }
 
-  const xTensor = tf.tensor3d(xs);
-  const yTensor = tf.tensor2d(ys);
+  const xTensor = tf.tensor3d(xData, [windowSize, SEQUENCE_LENGTH, featureWidth]);
+  const yTensor = tf.tensor2d(yData, [windowSize, featureWidth]);
 
   // 固定随机源，让训练**可复现**。
   //
