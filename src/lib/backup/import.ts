@@ -82,12 +82,34 @@ async function withTransaction<T>(db: Db, fn: (conn: PoolConnection) => Promise<
 }
 
 /**
+ * 导入进度回调。
+ *
+ * 为什么需要：3.8 万期开奖 + 22 万条奖级 + 1.4 万条中奖地区的导入要几十秒，
+ * 而后台「备份与迁移」页只有一个转圈的按钮 —— 用户不知道是在动还是卡住了，
+ * 很容易重复点（重复导入虽然幂等，但每次都要重新解析整包）。
+ */
+export interface BackupImportProgress {
+  /** 阶段。 */
+  phase: 'parse' | 'draws' | 'tiers' | 'regions' | 'done';
+  /** 已处理的量。 */
+  done: number;
+  /** 总量。 */
+  total: number;
+  /** 给用户看的一句话。 */
+  message: string;
+}
+
+/**
  * 只导入库中不存在的新期号：
  *  - 同一 ZIP 内重复的期号取最后一条；
  *  - 库中已存在的期号整条跳过（不覆盖本地已采集/已校验的数据）；
  *  - 仅对真正新导入的期号写入奖级与中奖地区。
  */
-export async function importBackup(db: Db, backup: BackupFile): Promise<ImportSummary> {
+export async function importBackup(
+  db: Db,
+  backup: BackupFile,
+  onProgress?: (progress: BackupImportProgress) => void,
+): Promise<ImportSummary> {
   const uniqueDraws = new Map<string, BackupDraw>();
   let skippedDuplicate = 0;
   for (const draw of backup.draws) {
@@ -174,6 +196,12 @@ export async function importBackup(db: Db, backup: BackupFile): Promise<ImportSu
            ) VALUES ?`,
           [values],
         );
+        onProgress?.({
+          phase: 'draws',
+          done: Math.min(i + DRAW_CHUNK, missing.length),
+          total: missing.length,
+          message: `正在写入开奖数据 ${Math.min(i + DRAW_CHUNK, missing.length).toLocaleString('zh-CN')} / ${missing.length.toLocaleString('zh-CN')} 期`,
+        });
       }
 
       for (let i = 0; i < tiers.length; i += CHILD_CHUNK) {
@@ -194,6 +222,12 @@ export async function importBackup(db: Db, backup: BackupFile): Promise<ImportSu
            ) VALUES ?`,
           [values],
         );
+        onProgress?.({
+          phase: 'tiers',
+          done: Math.min(i + CHILD_CHUNK, tiers.length),
+          total: tiers.length,
+          message: `正在写入奖级 ${Math.min(i + CHILD_CHUNK, tiers.length).toLocaleString('zh-CN')} / ${tiers.length.toLocaleString('zh-CN')} 条`,
+        });
       }
 
       for (let i = 0; i < regions.length; i += CHILD_CHUNK) {
@@ -207,6 +241,12 @@ export async function importBackup(db: Db, backup: BackupFile): Promise<ImportSu
           `INSERT INTO winner_regions (game_code, issue, region, bet_count) VALUES ?`,
           [values],
         );
+        onProgress?.({
+          phase: 'regions',
+          done: Math.min(i + CHILD_CHUNK, regions.length),
+          total: regions.length,
+          message: `正在写入中奖地区 ${Math.min(i + CHILD_CHUNK, regions.length).toLocaleString('zh-CN')} / ${regions.length.toLocaleString('zh-CN')} 条`,
+        });
       }
     });
   }

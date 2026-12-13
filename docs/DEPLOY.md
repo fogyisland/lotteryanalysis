@@ -261,7 +261,9 @@ npm 为了消掉 `tar` 的公告，会认为「降级 tfjs-node」是修复手�
 ## 前置条件
 
 - Ubuntu 22.04+ / Debian 12+（任意 systemd + Node 22+ 发行版）
-- Node.js 22+
+- Node.js **22.9+**（`npm run seed / migrate:schema / backup:export` 用的
+  `tsx --env-file-if-exists=…` 这个 flag 是 v22.9 / v20.18 才加的；
+  更老的 Node 上那几个脚本会直接报 `bad option`）
 - nginx（可选，用于 TLS）
 - 一个非 root 用户 `lottery`，主目录 `/opt/lottery`
 - 数据目录 `/var/lib/lottery/`

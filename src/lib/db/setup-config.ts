@@ -343,8 +343,15 @@ export function updateEnvFile(values: Record<string, string>): EnvWriteStrategy 
       continue;
     }
     const withoutExport = trimmed.startsWith('export ') ? trimmed.slice(7).trim() : trimmed;
+    // 键名识别：`=` 与 `:` 两种分隔符都认（dotenv 都支持）。
+    // 早先只认 `=` → `MYSQL_HOST: db.local` 这种写法不会被替换，
+    // 结果文件里出现**两个同名键**（老的留着、新的追加在后面）→ 文件脏了，
+    // 运维手工删错行就会删错。
     const eq = withoutExport.indexOf('=');
-    const key = eq > 0 ? withoutExport.slice(0, eq).trim() : '';
+    const colon = withoutExport.indexOf(':');
+    const useColon = eq < 0 && colon > 0;
+    const sepIndex = useColon ? colon : eq;
+    const key = sepIndex > 0 ? withoutExport.slice(0, sepIndex).trim() : '';
     if (key && Object.prototype.hasOwnProperty.call(values, key)) {
       if (!replaced.has(key)) {
         // 值一律加引号 + 转义（见 formatEnvValue 的注释）：

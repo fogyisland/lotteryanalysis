@@ -88,7 +88,7 @@ function SetupProgressPanel({ progressId, fallback }: { progressId: string; fall
     }, 1000);
     const poll = async () => {
       try {
-        const res = await fetch(`/api/setup/progress?id=${encodeURIComponent(progressId)}`, {
+        const res = await fetch(`/api/progress?id=${encodeURIComponent(progressId)}`, {
           cache: 'no-store',
         });
         if (!res.ok) return;

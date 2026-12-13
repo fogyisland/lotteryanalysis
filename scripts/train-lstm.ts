@@ -59,9 +59,16 @@ let cancelled = false;
 let logStream: WriteStream | null = null;
 
 /**
- * 把 stdout/stderr 同时镜像到日志文件（仅命令行手动训练用）。
- * 后台任务由 runner 直接把 fd 重定向到日志文件，不会传 --log-file，
- * 因此两条路径不会重复写同一行。
+ * 把 stdout/stderr 同时镜像到日志文件。
+ *
+ * ⚠ **后台任务也靠这个 tee 写日志**：runner 不再用 fd 重定向（stdio 是 'ignore'，
+ * Windows 上经 shell 启动的子进程也继承不到那个句柄 —— 实测后台训练任务产生
+ * 0 字节日志），而是传 `--log-file=<路径>` 让脚本自己写。
+ * 所以这里是**唯一的**写入方，不会出现同一行写两遍。
+ *
+ * 必须在**解析参数之前**就装上（main() 开头）—— 否则参数错时错误信息
+ * 只走 stderr，而后台的 stderr 被 'ignore' 丢掉 → 日志 0 字节、
+ * 任务行只剩「pid dead」，完全看不出是参数问题。
  */
 function teeOutput(logPath: string): void {
   fs.mkdirSync(path.dirname(logPath), { recursive: true });

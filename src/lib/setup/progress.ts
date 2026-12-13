@@ -58,7 +58,9 @@ export function isValidProgressId(id: string): boolean {
 }
 
 function progressDir(): string {
-  return resolve(rawRoot(), 'setup', 'progress');
+  // 目录名不带 setup —— 这套进度通道现在是**通用**的
+  // （初始化向导的第 ①④ 页、后台的备份导入共用）。
+  return resolve(rawRoot(), 'progress');
 }
 
 function progressPath(id: string): string {

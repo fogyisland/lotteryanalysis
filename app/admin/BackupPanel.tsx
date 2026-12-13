@@ -42,6 +42,15 @@ function formatCount(value: number): string {
   return value.toLocaleString('zh-CN');
 }
 
+/** 生成一个进度 id（服务端用它写进度文件，客户端用它轮询）。 */
+function newProgressId(): string {
+  const g = globalThis.crypto;
+  // ⚠ crypto.randomUUID 只在**安全上下文**里有（https 或 localhost）。
+  // 用 IP + http 访问后台时它是 undefined —— 所以要有兜底。
+  if (g && typeof g.randomUUID === 'function') return g.randomUUID();
+  return `p-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
 export function BackupPanel() {
   const router = useRouter();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -50,6 +59,9 @@ export function BackupPanel() {
   const [isImporting, setIsImporting] = useState(false);
   const [result, setResult] = useState<ImportSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // 进度（导入 3.8 万期要几十秒，不能只有一个转圈按钮）
+  const [importProgress, setImportProgress] = useState<{ percent: number; stage?: string } | null>(null);
+  const [elapsed, setElapsed] = useState(0);
 
   const pickFile = (next: File | null) => {
     setFile(next);
@@ -75,10 +87,36 @@ export function BackupPanel() {
     setError(null);
     setResult(null);
 
+    // 进度：导入 3.8 万期要几十秒，靠 /api/progress 轮询显示「写到第几条了」。
+    const progressId = newProgressId();
+    const startedAt = Date.now();
+    const pollTimer = setInterval(() => {
+      setElapsed(Math.floor((Date.now() - startedAt) / 1000));
+    }, 1000);
+    const poll = async (): Promise<void> => {
+      try {
+        const res = await fetch(`/api/progress?id=${encodeURIComponent(progressId)}`, {
+          cache: 'no-store',
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as { percent?: number; stage?: string };
+        if (typeof data?.percent === 'number') {
+          setImportProgress({ percent: data.percent, stage: data.stage });
+        }
+      } catch {
+        // 网络抖动 → 下次再说（降级成只显示已用时）
+      }
+    };
+    void poll();
+    const pollProgressTimer = setInterval(() => { void poll(); }, 900);
+
     try {
       const formData = new FormData();
       formData.append('file', file);
-      const res = await fetch('/api/backup/import', { method: 'POST', body: formData, cache: 'no-store' });
+      const res = await fetch(
+        `/api/backup/import?progressId=${encodeURIComponent(progressId)}`,
+        { method: 'POST', body: formData, cache: 'no-store' },
+      );
       const body = (await res.json()) as ImportResponse;
 
       if (!res.ok || !body.ok || !body.summary) {
@@ -93,7 +131,11 @@ export function BackupPanel() {
     } catch {
       setError('网络请求失败，请检查连接后重试');
     } finally {
+      clearInterval(pollTimer);
+      clearInterval(pollProgressTimer);
       setIsImporting(false);
+      setElapsed(0);
+      setImportProgress(null);
     }
   };
 
@@ -154,6 +196,28 @@ export function BackupPanel() {
             {isImporting ? (<><span className="spinner" aria-hidden="true" />正在导入…</>) : '开始导入'}
           </button>
         </form>
+
+        {isImporting && (
+          <div className="setup-progress" role="status" aria-live="polite">
+            <div
+              className="setup-progress-bar"
+              role="progressbar"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={importProgress?.percent ?? 0}
+              aria-label="导入进度"
+            >
+              <span style={{ width: `${Math.max(2, importProgress?.percent ?? 0)}%` }} />
+            </div>
+            <p className="setup-progress-stage">
+              {importProgress?.stage || '正在准备…'}
+            </p>
+            <p className="setup-progress-meta">
+              已用时 {elapsed} 秒{importProgress ? ` · 进度 ${importProgress.percent}%` : ''}
+              {' · 不要关闭页面'}
+            </p>
+          </div>
+        )}
 
         {error && (
           <div className="collect-error" role="alert">

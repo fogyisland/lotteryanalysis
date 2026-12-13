@@ -9,8 +9,9 @@
 //   npx tsx scripts/train-lstm.ts --game=ssq --allow-slow-backend   （本机冒烟用，见下）
 //
 // 注意：--job-id 由后台任务 runner 传入，用于把训练进度写回 model_train_jobs；
-// --log-file 只用于命令行手动训练时把 stdout 镜像到文件，后台任务直接
-// 通过 spawn 的文件描述符重定向日志，不需要该参数。
+// --log-file 是**后台任务也要传**的 —— runner 不再用文件描述符重定向
+// （stdio 是 'ignore'，Windows 上经 shell 启动的子进程也继承不到那个句柄），
+// 而是由脚本自己 tee 写日志（见 scripts/train-lstm.ts 的 teeOutput）。
 //
 // --allow-slow-backend：默认**不允许**在没有 tfjs-node 原生 binding 的环境里
 // 训练（Windows 上装不上原生 binding，训练退回纯 JS，慢一个数量级以上）。

@@ -360,6 +360,31 @@ export async function migrateLegacyDefaults(db: Db): Promise<number> {
     }
   }
 
+  // ④ 「完整重训」计划默认停用。
+  //
+  // 早先把默认值改成 enabled=0 只对**新库**生效（播种用 INSERT IGNORE，
+  // 已存在的同名计划不动 —— 那是「不覆盖用户改过的值」的原则）。
+  // 但这条规则是「默认值」而不是「用户的选择」：老库里 `full` 仍然是
+  // enabled=1 → 每周六照样自动跑 4–13 小时，正是这次要避免的默认行为。
+  //
+  // 所以在这里补一次迁移：**只动「仍然是预设值、且从没被改过」的行**
+  // （轮数 100 / batch 32 / 周六 03:00）→ 停用。
+  // 用户自己调过的（轮数或时间不一样）→ 不碰。
+  {
+    const [fullRows] = await db.query(
+      `SELECT id FROM train_plans
+        WHERE code = 'full' AND enabled = 1 AND epochs = 100 AND batch_size = 32
+          AND fire_at = '03:00' AND fire_days = '[6]'`,
+    );
+    for (const row of fullRows as Array<{ id: number }>) {
+      await db.query(
+        `UPDATE train_plans SET enabled = 0, updated_at = NOW() WHERE id = ?`,
+        [row.id],
+      );
+      migrated++;
+    }
+  }
+
   return migrated;
 }
 
