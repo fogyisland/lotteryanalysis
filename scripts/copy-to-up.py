@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -292,6 +293,56 @@ def copy_models(target: str) -> None:
     print(f'  ✓ data/models/ {copied} 个模型拓扑（权重 .bin 由导入流程落盘）')
 
 
+def copy_seed_data(target: str) -> None:
+    """把开奖历史数据包（lottery-backup*.zip|json）打进交付包。
+
+    为什么必须打进去：交付包是**自包含**的部署单元 —— 传上去、解包、
+    走一遍 /setup，第 ④ 页就自动把 3.8 万期历史导进去。
+    早先数据包在包外，要单独 scp 一次；漏传了就出现「初始化成功但没有
+    历史数据」（实测踩过：页面只说「没有找到历史数据包」，用户不知道
+    是没传还是文件名不对）。
+
+    放哪：包内的 `data/backups/` —— 它是应用自己写备份归档的目录，
+    也正是初始化向导第 ④ 页的搜索路径之一（src/lib/backup/seed-data.ts
+    的 seedDataDirs() 里有 <应用目录>/data/backups）。
+
+    源目录（按优先级）：seed-data/ → data/seed/ → data/backups/。
+    一个都没有就跳过（包仍然有效，只是没有历史数据）。
+    """
+    source_dirs = [
+        os.path.join(ROOT, 'seed-data'),
+        os.path.join(ROOT, 'data', 'seed'),
+        os.path.join(ROOT, 'data', 'backups'),
+    ]
+    out_dir = os.path.join(target, 'data', 'backups')
+    os.makedirs(out_dir, exist_ok=True)
+
+    copied: list[tuple[str, int]] = []
+    for src_dir in source_dirs:
+        if not os.path.isdir(src_dir):
+            continue
+        for name in sorted(os.listdir(src_dir)):
+            if not re.match(r'^lottery-backup.*\.(zip|json)$', name, re.IGNORECASE):
+                continue
+            src_path = os.path.join(src_dir, name)
+            if not os.path.isfile(src_path):
+                continue
+            dst_path = os.path.join(out_dir, name)
+            if os.path.exists(dst_path):
+                continue
+            shutil.copy2(src_path, dst_path)
+            copied.append((name, os.path.getsize(dst_path)))
+
+    if not copied:
+        print('  ! 没有找到开奖历史数据包（seed-data/ data/seed/ data/backups/）'
+              ' —— 包内不含历史数据，第 ④ 页会提示「没有找到历史数据包」')
+        return
+    total = sum(size for _, size in copied)
+    print(f'  ✓ data/backups/ {len(copied)} 个历史数据包'
+          f'（{total / 1024 / 1024:.1f} MB）'
+          + ''.join(f'\n      · {name}' for name, _ in copied))
+
+
 def copy_root_files(target: str) -> None:
     copied = 0
     for name in ROOT_FILES:
@@ -384,6 +435,7 @@ def main() -> None:
     copy_scripts(STAGING)
     copy_docs(STAGING)
     copy_models(STAGING)
+    copy_seed_data(STAGING)
     copy_root_files(STAGING)
 
     verify_bundle(STAGING)
