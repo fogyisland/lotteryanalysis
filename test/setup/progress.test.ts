@@ -50,7 +50,7 @@ describe('进度上报', () => {
   it('进度文件写在运行时数据目录里（跨进程也读得到）', () => {
     const reporter = createProgressReporter('files-1', 1);
     reporter!.update(10, 'x');
-    expect(existsSync(join(tmpRoot, 'setup', 'progress', 'files-1.json'))).toBe(true);
+    expect(existsSync(join(tmpRoot, 'progress', 'files-1.json'))).toBe(true);
   });
 
   it('结束时状态是 done / 失败时是 error', () => {

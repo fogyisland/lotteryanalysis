@@ -134,8 +134,8 @@ describe('存活判定（看门狗与串行闸门共用同一口径）', () => {
     // 用总时长去判会误杀正常训练。
     const logPath = join(mkdtempSync(join(tmpdir(), 'train-stall-')), 'stuck.log');
     writeFileSync(logPath, 'x');
-    // 把日志的修改时间改成 1 小时前
-    const old = new Date(Date.now() - 60 * 60 * 1000);
+    // 把日志的修改时间改成 3 小时前 —— 阈值是 120 分钟（见 TRAIN_JOB_STALL_MINUTES）
+    const old = new Date(Date.now() - 3 * 60 * 60 * 1000);
     utimesSync(logPath, old, old);
 
     const job = { ...base, pid: process.pid, logPath };
