@@ -83,13 +83,51 @@ export function probeNativeBackend(tf: TfModule): void {
 }
 
 /**
+ * 强制使用纯 JS 后端的环境变量。
+ *
+ * 什么时候需要：装了原生后端，但**它在这台机器上不稳**（老 glibc、CPU 不支持
+ * 那些指令、或者跟别的库抢线程）→ 训练跑到一半崩。设这个变量就绕开它。
+ *
+ * 代价：训练慢 3 倍（推理反而快 5.6 倍 ✗ 不受影响）。
+ */
+export const FORCE_PURE_JS_ENV = 'LOTTERY_FORCE_PURE_JS';
+
+/**
+ * 原生后端（@tensorflow/tfjs-node）**装没装**。
+ *
+ * 只做「能不能找到包」的静态检查 —— 不加载它（加载要几百 MB 内存 + 几百毫秒，
+ * 而这个函数是在页面渲染时调用的）。
+ *
+ * 「装了」≠「能用」：装了但 binding 起不来时，训练脚本会自己退回纯 JS
+ * （见 loadTf 的 catch），并把原因写进日志 ✓。
+ */
+export function nativeBackendInstalled(): boolean {
+  try {
+    require.resolve('@tensorflow/tfjs-node');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * 加载 TensorFlow.js 运行时（进程内只加载一次）。
  *
  * 先尝试 tfjs-node 以选中原生后端；失败则退回纯 JS 后端。
+ *
+ * 设了 `LOTTERY_FORCE_PURE_JS=1` 就**跳过**原生后端（原生在这台机器上不稳时用）。
  */
 export function loadTf(): Promise<TfRuntime> {
   if (!runtimePromise) {
     runtimePromise = (async (): Promise<TfRuntime> => {
+      const forcePureJs = process.env[FORCE_PURE_JS_ENV] === '1';
+      if (forcePureJs) {
+        console.log(
+          `[tf] ${FORCE_PURE_JS_ENV}=1 —— 强制使用纯 JS 后端（跳过原生后端）`,
+        );
+        const tf = await import('@tensorflow/tfjs');
+        return { tf, native: false };
+      }
       try {
         // 先补 util 再加载：tfjs-node 的发布产物依赖它（见 patchNodeUtil 注释）。
         patchNodeUtil();

@@ -10,6 +10,7 @@ import { pool } from '../../../../src/lib/db/client';
 import { TrainPanel, type TrainGameView, type TrainPlanView } from './TrainPanel';
 import { TrainPlanEditor, type TrainPlanEditView, type TrainPlanGameOption } from './TrainPlanEditor';
 import { ModelImportPanel } from './ModelImportPanel';
+import { nativeBackendInstalled, FORCE_PURE_JS_ENV } from '../../../../src/lib/predict/tf';
 
 export const dynamic = 'force-dynamic';
 
@@ -110,6 +111,8 @@ export default async function TrainPage({ searchParams }: TrainPageProps) {
 
   const trainedCount = games.filter((game) => game.modelExists && game.weightsExists).length;
   const latestDone = recentJobs.find((job) => job.status === 'done') ?? null;
+  // 原生后端装没装（静态检查，不加载它 —— 加载要几百 MB 内存）。
+  const nativeInstalled = nativeBackendInstalled();
 
   return (
     <section className="admin-main">
@@ -145,6 +148,31 @@ export default async function TrainPage({ searchParams }: TrainPageProps) {
           <strong className="metric-value metric-datetime">{formatDateTime(latestDone?.finishedAt ?? null)}</strong>
           <span className="metric-note">最近一次成功训练</span>
         </div>
+      </div>
+
+      <div className="train-backend-note">
+        <strong>训练后端</strong>
+        {nativeInstalled ? (
+          <>
+            ：<span className="train-backend-native">原生（tfjs-node）已安装</span>
+            —— 训练快约 3 倍。训练脚本会优先用它；
+            若它在这台机器上起不来（老 glibc 等），会自动退回纯 JS，
+            真实原因会写进训练日志。
+            <br />
+            想强制只用纯 JS：在配置文件里加
+            <code> {FORCE_PURE_JS_ENV}=1 </code>
+            后重启。
+          </>
+        ) : (
+          <>
+            ：<strong>纯 JS（NodeJS 版）</strong> —— 功能完全一致，
+            训练慢约 3 倍（100 轮约 95 分钟/彩种），单次推理反而快 5.6 倍。
+            <br />
+            想要原生后端（训练快 3 倍），在应用目录执行一次：
+            <code> sudo -u lottery npm i @tensorflow/tfjs-node@^4.22.0 --no-save </code>
+            （需要服务器能连 storage.googleapis.com；重新 <code>npm ci</code> 后要再装一次）
+          </>
+        )}
       </div>
 
       <div className="admin-action-panel train-hint">

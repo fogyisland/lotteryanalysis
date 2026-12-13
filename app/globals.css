@@ -1239,6 +1239,16 @@ code, pre {
 .setup-summary ul { margin: 6px 0 10px; padding-left: 20px; color: var(--muted); font-size: .85rem; line-height: 1.8; }
 .setup-summary strong { color: var(--jade); }
 .setup-field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
+/* 训练页的「训练后端」说明 */
+.train-backend-note {
+  margin: 0 0 18px; padding: 12px 16px; font-size: .85rem; line-height: 1.9;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--jade) 6%, transparent);
+  border: 1px solid color-mix(in srgb, var(--jade) 26%, transparent);
+  border-radius: 8px;
+}
+.train-backend-note strong { color: var(--fg); }
+.train-backend-native { color: var(--jade); font-weight: 700; }
 /* 代理的「哪些请求走代理」勾选区 */
 .settings-proxy-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 14px; align-items: end; }
 .settings-proxy-buttons { display: flex; gap: 8px; align-items: end; }
