@@ -6,7 +6,7 @@ import { dueTrainPlans, markTrainPlanRan, runTrainPlan } from '../train/plans';
 import { trainingAllowedHere } from '../train/backend';
 import { cancelTrainByPid } from '../train/runner';
 import { isTrainingProcess } from '../train/process-guard';
-import { finishTrainJob, listRunningTrainJobs, isTrainJobAlive } from '../train/db';
+import { finishTrainJob, listRunningTrainJobs, isTrainJobAlive, summarizeTrainLog } from '../train/db';
 import { writeAudit } from '../audit';
 import { pidAlive } from './pid-alive';
 import { fireWebhook } from './alerts';
@@ -233,7 +233,14 @@ export async function tick(now: Date): Promise<TickResult> {
     if (job.pid !== null && isTrainingProcess(job.pid, job.jobUuid)) {
       cancelTrainByPid(job.pid);
     }
-    await finishTrainJob(job.jobUuid, 'failed', 'watchdog: pid dead', 1);
+    // 带上日志里的真实原因（只有「pid dead」的话没人知道为什么失败）
+    const reason = summarizeTrainLog(job.logPath);
+    await finishTrainJob(
+      job.jobUuid,
+      'failed',
+      `watchdog: 进程已退出${reason ? ` · ${reason}` : ''}`,
+      1,
+    );
     result.watchdogRecovered++;
   }
 

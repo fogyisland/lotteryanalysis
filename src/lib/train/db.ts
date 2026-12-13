@@ -5,7 +5,7 @@
 // 训练任务没有 batch 概念），因此单独一张 model_train_jobs 表。
 
 import { randomUUID } from 'node:crypto';
-import { statSync } from 'node:fs';
+import { statSync, readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { pool, type Db } from '../db/client';
 import { firstRow, toMySQLDatetime } from '../db/util';
@@ -503,6 +503,32 @@ export async function countTrainJobsByStatus(db: Db = pool): Promise<TrainJobSta
 export { randomUUID };
 
 /**
+ * 从训练日志里摘一句人话出来。
+ *
+ * 为什么需要：训练进程是自己退出的（脚本拒绝、参数错、数据没了…）时，
+ * 任务行的 error 字段会被看门狗写成「watchdog: pid dead」——
+ * **真实原因被吃掉了**，管理员只能自己去翻日志。
+ * 这里把日志里的关键行摘出来，一起写进 error，任务列表里一眼能看懂。
+ *
+ * 找不到日志 / 日志为空 → 返回 null（不编造原因）。
+ */
+export function summarizeTrainLog(logPath: string | null | undefined): string | null {
+  if (!logPath) return null;
+  try {
+    const text = readFileSync(logPath, 'utf8');
+    const lines = text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l !== '');
+    if (lines.length === 0) return null;
+    // 取最后 3 行：只看最后一行常常只拿到「[!] 训练失败」这种没信息量的，
+    // 真正的原因（拒绝训练 / 连不上库 / 参数错）在前几行。
+    const picked = lines.slice(-3).join(' | ');
+    return picked.length > 400 ? `${picked.slice(0, 400)}…` : picked;
+  } catch {
+    // 日志还没建 / 读不到 → 不编造原因
+    return null;
+  }
+}
+
+/**
  * 回收僵尸训练任务：进程已经不在了（**或卡死不退出**）但状态还停在 running。
  *
  * 与采集任务的 watchdog 不同，训练任务由管理员在页面触发，后台调度器
@@ -537,9 +563,15 @@ export async function reapDeadTrainJobs(now = new Date()): Promise<number> {
     }
     const [result] = await pool.query(
       `UPDATE model_train_jobs
-          SET status = 'failed', finished_at = ?, error = 'watchdog: pid dead', exit_code = 1
+          SET status = 'failed', finished_at = ?, error = ?, exit_code = 1
         WHERE job_uuid = ? AND status = 'running'`,
-      [toMySQLDatetime(now.toISOString()), job.jobUuid],
+      [
+        toMySQLDatetime(now.toISOString()),
+        // 把日志里的真实原因一起带上 —— 只有「pid dead」的话，管理员
+        // 根本不知道是脚本拒绝了、参数错了还是数据没了。
+        `watchdog: 进程已退出${summarizeTrainLog(job.logPath) ? ` · ${summarizeTrainLog(job.logPath)}` : ''}`,
+        job.jobUuid,
+      ],
     );
     if ((result as { affectedRows?: number }).affectedRows === 1) reaped += 1;
   }

@@ -17,6 +17,7 @@ import {
   listRecentTrainJobs,
   listRunningTrainJobs,
   reapDeadTrainJobs,
+  summarizeTrainLog,
 } from '../../src/lib/train/db.js';
 
 const pool = getTestPool;
@@ -209,5 +210,35 @@ describe('model_train_jobs CRUD', () => {
     } finally {
       if (child.pid && pidAlive(child.pid)) child.kill('SIGKILL');
     }
+  });
+
+  it('回收时把日志里的真实原因写进 error（不再只有「pid dead」）', async () => {
+    // 训练脚本自己退出时（拒绝训练 / 参数错 / 数据没了…），看门狗原来只写
+    // 「watchdog: pid dead」—— 真实原因被吃掉，管理员只能自己去翻日志。
+    const jobUuid = 'reason-job-0000-0000-0000-000000000000';
+    const logPath = join(mkdtempSync(join(tmpdir(), 'train-reason-')), 'out.log');
+    writeFileSync(logPath, [
+      '[train-lstm] TensorFlow 后端：tfjs（纯 JS，明显较慢）',
+      '[train-lstm] 拒绝训练：当前环境没有 tfjs-node 原生后端。',
+      '[!] 训练失败',
+    ].join('\n'), 'utf8');
+
+    await insertTrainJob(baseJob({
+      // 一个已经不存在的 pid（进程早就退了）→ 判定为「进程已退出」
+      jobUuid, status: 'running', pid: 999_999, logPath,
+    }));
+
+    expect(await reapDeadTrainJobs()).toBe(1);
+    const job = await getTrainJob(jobUuid);
+    expect(job!.status).toBe('failed');
+    expect(job!.error).toContain('拒绝训练');
+  });
+
+  it('summarizeTrainLog：日志没有 / 是空 → 不编造原因', () => {
+    expect(summarizeTrainLog(null)).toBeNull();
+    expect(summarizeTrainLog('/不存在的/日志.log')).toBeNull();
+    const empty = join(mkdtempSync(join(tmpdir(), 'train-empty-')), 'empty.log');
+    writeFileSync(empty, '   \n\n', 'utf8');
+    expect(summarizeTrainLog(empty)).toBeNull();
   });
 });
