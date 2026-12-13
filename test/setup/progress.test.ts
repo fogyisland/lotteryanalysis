@@ -160,4 +160,17 @@ describe('种子目录探查（页面用它解释「为什么没找到」）', (
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('普通配置文件不算「名字不匹配」（别报噪音）', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'seed-probe-'));
+    try {
+      writeFileSync(join(dir, 'package.json'), 'x');
+      writeFileSync(join(dir, 'tsconfig.json'), 'x');
+      writeFileSync(join(dir, 'backup.zip'), 'x');
+      const [probe] = probeSeedDirs([dir]);
+      expect(probe!.others).toEqual(['backup.zip']);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

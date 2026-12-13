@@ -100,7 +100,14 @@ export function probeSeedDirs(dirs: readonly string[]): SeedDirProbe[] {
         probe.matches += 1;
         continue;
       }
-      if (/\.(zip|json)$/i.test(name) && probe.others.length < 3) {
+      // 只列「像是数据包、但命名不对」的文件：
+      //   · 所有 .zip（多半就是想传的备份包，只是名字不对）
+      //   · 名字里带 backup / lottery / history / seed 的 .json
+      // ⚠ 不要把所有 .json 都列出来 —— 应用目录里有 package.json、
+      // tsconfig.json 之类，报「名字不匹配」纯属噪音。
+      const looksLikeData = /\.zip$/i.test(name)
+        || (/\.json$/i.test(name) && /backup|lottery|history|seed/i.test(name));
+      if (looksLikeData && probe.others.length < 3) {
         probe.others.push(name);
       }
     }
