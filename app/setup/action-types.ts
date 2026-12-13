@@ -72,6 +72,18 @@ export type InitSetupResult =
       markerWritten: boolean;
       /** 找过哪些历史数据包目录（页面显示出来，用户才知道该把文件放哪）。 */
       seedDirs: string[];
+      /**
+       * 每个目录的探查结果。
+       *
+       * 用来回答「为什么没找到」：目录不存在？目录里没有匹配的文件？
+       * 还是文件名不对（`others` 里列出来）？—— 只说「没找到」用户无从下手。
+       */
+      seedProbes: Array<{
+        dir: string;
+        exists: boolean;
+        matches: number;
+        others: string[];
+      }>;
       /** 历史数据包（开奖历史）的导入结果；没放数据包时是空数组。 */
       seedData: Array<{
         file: string;

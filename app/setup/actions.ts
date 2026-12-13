@@ -25,7 +25,12 @@ import { createProgressReporter } from '../../src/lib/setup/progress';
 import { writeSetting, getSiteConfig } from '../../src/lib/settings';
 import { seedDatabase } from '../../src/lib/db/seed';
 import { ensureSchema } from '../../src/lib/db/client';
-import { findSeedDataFiles, importSeedData, seedDataDirs } from '../../src/lib/backup/seed-data';
+import {
+  findSeedDataFiles,
+  importSeedData,
+  probeSeedDirs,
+  seedDataDirs,
+} from '../../src/lib/backup/seed-data';
 import { checkRate, recordFailure, resetRate } from '../../src/lib/auth/rate-limit';
 import { clientIp } from '../../src/lib/auth/client-ip';
 import type {
@@ -367,14 +372,13 @@ export async function setupInitAction(
     const seedDirs = seedDataDirs();
     progress?.update(30, '正在查找历史数据包…');
     const seedFiles = findSeedDataFiles(seedDirs);
+    const seedProbes = probeSeedDirs(seedDirs);
     if (seedFiles.length === 0) {
-      // ⚠ 明确告诉用户「没找到数据包」以及**去哪里找** ——
+      // ⚠ 明确告诉用户「没找到数据包」以及**为什么**——
       // 早先这里是静默跳过：页面显示「导入 0 期」，用户根本不知道
-      // 是数据包没找到还是文件坏了（实测踩过：备份就在 data/backups 里，
-      // 但那个目录不在搜索路径里）。
+      // 是数据包没找到、文件名不对、还是文件坏了（实测踩过好几次）。
       console.warn(
-        `[setup] 没有找到历史数据包（找过：${seedDirs.join('、')}）。`
-        + '把 lottery-backup*.zip 放进其中任一目录，或之后在后台「备份与迁移」上传。',
+        `[setup] 没有找到历史数据包。探查结果：${JSON.stringify(seedProbes)}`,
       );
       progress?.update(88, '没有找到历史数据包（可稍后从后台上传）');
     }
@@ -443,6 +447,13 @@ export async function setupInitAction(
       seedData,
       /** 找过哪些目录（页面要显示出来，用户才知道该把文件放哪）。 */
       seedDirs,
+      /** 每个目录的探查结果（存在吗？有没有匹配的文件？文件名不对的是哪些？）。 */
+      seedProbes: seedProbes.map((p) => ({
+        dir: p.dir,
+        exists: p.exists,
+        matches: p.matches,
+        others: p.others,
+      })),
     };
   } catch (error) {
     console.error('[setup] 初始化失败：', error);

@@ -6,7 +6,7 @@
 // （约 16 秒），都是同步的 server action —— 浏览器拿不到中间状态，
 // 用户只看到一个转圈的按钮，很容易以为卡住了而重复点击。
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -15,7 +15,7 @@ import {
   isValidProgressId,
   clearProgress,
 } from '../../src/lib/setup/progress';
-import { seedDataDirs } from '../../src/lib/backup/seed-data';
+import { seedDataDirs, probeSeedDirs } from '../../src/lib/backup/seed-data';
 
 let savedRawRoot: string | undefined;
 let tmpRoot: string;
@@ -109,6 +109,10 @@ describe('历史数据包的搜索目录', () => {
     expect(dirs).toContain(join(process.cwd(), 'data', 'seed'));
   });
 
+  it('包含应用目录本身（部署时最常见的是「把 ZIP scp 到应用目录」）', () => {
+    expect(seedDataDirs()).toContain(process.cwd());
+  });
+
   it('LOTTERY_SEED_DIR 排在最前面', () => {
     const saved = process.env.LOTTERY_SEED_DIR;
     process.env.LOTTERY_SEED_DIR = '/tmp/my-seed';
@@ -117,6 +121,43 @@ describe('历史数据包的搜索目录', () => {
     } finally {
       if (saved === undefined) delete process.env.LOTTERY_SEED_DIR;
       else process.env.LOTTERY_SEED_DIR = saved;
+    }
+  });
+});
+
+describe('种子目录探查（页面用它解释「为什么没找到」）', () => {
+  it('目录不存在 → exists=false', () => {
+    const [probe] = probeSeedDirs([join(tmpdir(), 'no-such-dir-xyz')]);
+    expect(probe!.exists).toBe(false);
+    expect(probe!.matches).toBe(0);
+  });
+
+  it('目录里有匹配的数据包 → matches 计数正确', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'seed-probe-'));
+    try {
+      writeFileSync(join(dir, 'lottery-backup-2026-12-11.zip'), 'x');
+      writeFileSync(join(dir, 'lottery-backup.json'), 'x');
+      const [probe] = probeSeedDirs([dir]);
+      expect(probe!.exists).toBe(true);
+      expect(probe!.matches).toBe(2);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('文件名不匹配 → 列进 others（这正是「明明传了却说没找到」的原因）', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'seed-probe-'));
+    try {
+      writeFileSync(join(dir, 'backup.zip'), 'x');
+      writeFileSync(join(dir, 'lottery-history.json'), 'x');
+      writeFileSync(join(dir, 'lottery-backup-ok.zip'), 'x');
+      const [probe] = probeSeedDirs([dir]);
+      expect(probe!.matches).toBe(1);
+      expect(probe!.others).toContain('backup.zip');
+      expect(probe!.others).toContain('lottery-history.json');
+      expect(probe!.others).not.toContain('lottery-backup-ok.zip');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

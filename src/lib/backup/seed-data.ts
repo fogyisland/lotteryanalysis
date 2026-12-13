@@ -55,7 +55,57 @@ export function seedDataDirs(cwd: string = process.cwd()): string[] {
   // 初始化「成功」了却没导入任何历史数据（实测踩过：页面显示导入 0 期）。
   // 导入是幂等的（只补缺失期号），重复导入没有副作用。
   dirs.push(join(cwd, 'data', 'backups'));
+  // 应用目录本身：部署时最常见的动作就是「把 ZIP scp 到 /www/lottery」——
+  // 早先这个目录不在搜索路径里，于是「明明传上去了」却提示没找到。
+  // 命名规则很严（必须以 lottery-backup 开头），不会误认别的文件。
+  dirs.push(cwd);
   return dirs;
+}
+
+/** 一个种子目录的探查结果（用来告诉用户「为什么没找到」）。 */
+export interface SeedDirProbe {
+  /** 目录路径。 */
+  dir: string;
+  /** 目录存不存在（且能不能列）。 */
+  exists: boolean;
+  /** 目录里**符合命名规则**的文件数。 */
+  matches: number;
+  /**
+   * 目录里像数据包、但**命名不匹配**的文件名（最多 3 个）。
+   *
+   * 为什么要有：用户最常见的困惑是「ZIP 明明在目录里，怎么说没找到」——
+   * 答案往往是文件名不对（`backup.zip`、`lottery.zip`、带中文名…）。
+   * 把这些名字列出来，一眼就能看出问题。
+   */
+  others: string[];
+}
+
+/**
+ * 逐个探查种子目录：存在吗？里面有没有匹配的数据包？
+ *
+ * 用来在页面上说清楚「没找到数据包」的**原因**，而不是只丢一句「没找到」。
+ */
+export function probeSeedDirs(dirs: readonly string[]): SeedDirProbe[] {
+  return dirs.map((dir) => {
+    const probe: SeedDirProbe = { dir, exists: false, matches: 0, others: [] };
+    let names: string[];
+    try {
+      names = readdirSync(dir);
+    } catch {
+      return probe; // 目录不存在或读不到（权限）
+    }
+    probe.exists = true;
+    for (const name of names) {
+      if (SEED_FILE_PATTERN.test(name)) {
+        probe.matches += 1;
+        continue;
+      }
+      if (/\.(zip|json)$/i.test(name) && probe.others.length < 3) {
+        probe.others.push(name);
+      }
+    }
+    return probe;
+  });
 }
 
 /**

@@ -307,9 +307,23 @@ export function SetupWizard({
                 <p className="setup-warning" role="status">
                   <strong>没有找到历史数据包</strong>，所以这次没有导入开奖历史
                   （种子数据已经写好了，站点可以用，只是没有历史数据）。
-                  把 <code>lottery-backup*.zip</code> 放进下面任一目录后重跑这一步即可导入：
+                  <br />
+                  文件名必须以 <code>lottery-backup</code> 开头、后缀 <code>.zip</code> 或
+                  <code>.json</code>；放进下面任一目录后重跑这一步即可导入：
                   <ul>
-                    {initState.seedDirs.map((dir) => (<li key={dir}><code>{dir}</code></li>))}
+                    {initState.seedProbes.map((probe) => (
+                      <li key={probe.dir}>
+                        <code>{probe.dir}</code>
+                        {!probe.exists && ' —— 目录不存在'}
+                        {probe.exists && probe.matches > 0 && ` —— 有 ${probe.matches} 个匹配的数据包`}
+                        {probe.exists && probe.matches === 0 && ' —— 目录存在，但没有匹配的数据包'}
+                        {probe.others.length > 0 && (
+                          <span className="setup-progress-detail">
+                            {' '}（名字不匹配：{probe.others.join('、')}）
+                          </span>
+                        )}
+                      </li>
+                    ))}
                   </ul>
                 </p>
               )}
