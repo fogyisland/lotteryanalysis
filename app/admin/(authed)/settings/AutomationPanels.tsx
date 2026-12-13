@@ -8,6 +8,7 @@ import type {
 import {
   backupNowAction, cleanupNowAction, saveBackupScheduleAction,
   saveCollectRangeAction, saveCpuQuotaAction, saveRetentionAction,
+  saveFetchProxyAction, testFetchProxyAction,
 } from './actions';
 
 const ERROR_LABELS: Record<string, string> = {
@@ -17,6 +18,8 @@ const ERROR_LABELS: Record<string, string> = {
   invalid_retention: '保留天数需为 0–3650 的整数（0 表示不清理）',
   invalid_schedule: '备份时间或保留份数不合法',
   invalid_cpu_ratio: 'CPU 占用上限需为 10–100 之间的百分比',
+  invalid_proxy: '代理地址不合法（要像 http://127.0.0.1:7890，只支持 http/https）',
+  unreachable: '代理测试失败：连不上数据源（详见提示）',
   backup_failed: '备份生成失败，请查看服务端日志',
   unknown: '操作失败，请稍后重试',
 };
@@ -47,6 +50,7 @@ export function AutomationPanels({
   return (
     <div className="settings-sections">
       <CollectRangePanel defaults={collect} />
+      <FetchProxyPanel defaults={collect} />
       <RetentionPanel defaults={retention} />
       <BackupSchedulePanel defaults={backup} />
       <CpuQuotaPanel defaults={cpu} />
@@ -107,6 +111,91 @@ function CollectRangePanel({ defaults }: { defaults: CollectConfig }) {
         </label>
         <button type="button" className="btn" onClick={onSubmit} disabled={isPending}>
           {isPending ? '保存中…' : '保存采集范围'}
+        </button>
+      </div>
+      <Feedback error={error} notice={notice} />
+    </section>
+  );
+}
+
+/**
+ * 抓取代理：服务器的出口网络访问不到开奖数据源时，走 HTTP 代理出网。
+ *
+ * 为什么要单独一块：代理地址填对不代表能用（端口没监听、认证失败、
+ * 代理自己也访问不了目标站）—— 所以配了「测试」按钮，真发一次请求
+ * 到福彩接口看通不通，而不是让用户去跑一次完整采集才发现（那要好几分钟）。
+ */
+function FetchProxyPanel({ defaults }: { defaults: CollectConfig }) {
+  const router = useRouter();
+  const [proxy, setProxy] = useState(defaults.fetchProxy ?? '');
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [isPending, startTransition] = useTransition();
+  const [isTesting, startTest] = useTransition();
+
+  const onSave = () => {
+    setError(null);
+    setNotice(null);
+    startTransition(async () => {
+      const result = await saveFetchProxyAction({ proxy });
+      if (!result.ok) {
+        setError(ERROR_LABELS[result.error] ?? '操作失败，请稍后重试');
+        return;
+      }
+      setNotice(result.proxy
+        ? `抓取代理已保存：${result.proxy}（下次采集生效）`
+        : '抓取代理已清空 —— 下次采集直连');
+      router.refresh();
+    });
+  };
+
+  const onTest = () => {
+    setError(null);
+    setNotice(null);
+    startTest(async () => {
+      const result = await testFetchProxyAction({ proxy });
+      if (!result.ok) {
+        setError(`${ERROR_LABELS[result.error] ?? '测试失败'}${result.detail ? `：${result.detail}` : ''}`);
+        return;
+      }
+      setNotice(`代理可用 ✓ ${result.ms} 毫秒 · ${result.sample}`);
+    });
+  };
+
+  return (
+    <section className="settings-card" aria-labelledby="fetch-proxy-heading">
+      <div className="settings-card-head">
+        <div>
+          <h3 id="fetch-proxy-heading">抓取代理</h3>
+          <p className="muted">
+            服务器直连不到开奖数据源时（<code>www.cwl.gov.cn</code> /
+            <code>jc.zhcw.com</code> / <code>webapi.sporttery.cn</code>），
+            在这里填一个 HTTP 代理地址，采集就走它出网。留空 = 直连。
+            <br />
+            只支持 <code>http://</code> 与 <code>https://</code> 的 HTTP 代理
+            （Clash / V2Ray / sing-box 的 <strong>mixed 或 http 端口</strong>就是这种；
+            纯 SOCKS5 端口不行）。地址里可以带账号密码，如
+            <code>http://user:pass@127.0.0.1:7890</code>。
+          </p>
+        </div>
+      </div>
+      <div className="settings-inline-form">
+        <label className="admin-filter-field">
+          <span>代理地址</span>
+          <input
+            type="text"
+            value={proxy}
+            placeholder="http://127.0.0.1:7890"
+            onChange={(event) => setProxy(event.target.value)}
+            autoComplete="off"
+            spellCheck={false}
+          />
+        </label>
+        <button type="button" className="btn" onClick={onSave} disabled={isPending}>
+          {isPending ? '保存中…' : '保存代理'}
+        </button>
+        <button type="button" className="btn" onClick={onTest} disabled={isTesting}>
+          {isTesting ? '测试中…' : '测试代理'}
         </button>
       </div>
       <Feedback error={error} notice={notice} />

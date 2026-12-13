@@ -239,10 +239,27 @@ describe('设置项新键', () => {
   it('采集范围可读写，非法值回退默认', async () => {
     const pool = getTestPool();
     await writeSetting(pool, 'collect', { recentDraws: 12 });
-    expect(await getCollectConfig(pool)).toEqual({ recentDraws: 12 });
+    expect(await getCollectConfig(pool)).toEqual({ recentDraws: 12, fetchProxy: null });
 
     await writeSetting(pool, 'collect', { recentDraws: 0 });
     expect(await getCollectConfig(pool)).toEqual(DEFAULTS.collect);
+  });
+
+  it('抓取代理可读写；格式不对只忽略代理、不动采集期数', async () => {
+    const pool = getTestPool();
+    await writeSetting(pool, 'collect', { recentDraws: 12, fetchProxy: 'http://127.0.0.1:7890' });
+    expect(await getCollectConfig(pool)).toEqual({
+      recentDraws: 12,
+      fetchProxy: 'http://127.0.0.1:7890',
+    });
+
+    // ⚠ 老配置没有 fetchProxy 字段 → 当直连（不是崩掉）
+    await writeSetting(pool, 'collect', { recentDraws: 9 });
+    expect(await getCollectConfig(pool)).toEqual({ recentDraws: 9, fetchProxy: null });
+
+    // 代理地址格式不对 → 只忽略这一个字段，采集期数必须保住
+    await writeSetting(pool, 'collect', { recentDraws: 7, fetchProxy: 'socks5://127.0.0.1:1080' });
+    expect(await getCollectConfig(pool)).toEqual({ recentDraws: 7, fetchProxy: null });
   });
 
   it('保留策略与备份计划非法值回退默认', async () => {

@@ -2,6 +2,7 @@ import type { Db } from './db/client';
 import type { NotifyConfig, NotifyEvent } from './notify/types';
 import { NOTIFY_EVENTS } from './notify/types';
 import { isDbConfigured } from './db/config';
+import { normalizeProxyUrl } from './proxy';
 
 export type SettingsKey =
   | 'schedule' | 'alerts' | 'poll' | 'last_triggered_date' | 'notify' | 'smtp'
@@ -12,7 +13,19 @@ export interface AlertsConfig { enabled: boolean; webhookUrl: string | null }
 export interface PollConfig { logPollMs: number; heartbeatMs: number }
 
 /** 采集范围：默认每次只抓每个彩种最近 N 期（N=3）。 */
-export interface CollectConfig { recentDraws: number }
+export interface CollectConfig {
+  recentDraws: number;
+  /**
+   * 抓取代理（HTTP 代理地址，如 `http://127.0.0.1:7890`）；null = 直连。
+   *
+   * 为什么需要：服务器的出口网络访问不到开奖数据源
+   * （www.cwl.gov.cn / jc.zhcw.com / webapi.sporttery.cn），
+   * 必须经由代理出网。
+   *
+   * 只支持 http:// 与 https:// 的 HTTP 代理（Clash / V2Ray 的 mixed 端口）。
+   */
+  fetchProxy: string | null;
+}
 
 /** 数据保留策略（单位：天）。0 表示不自动清理。 */
 export interface RetentionConfig {
@@ -65,7 +78,7 @@ export const DEFAULTS = {
   poll: { logPollMs: 250, heartbeatMs: 15_000 },
   last_triggered_date: null,
   notify: { channels: [] } as NotifyConfig,
-  collect: { recentDraws: 3 } as CollectConfig,
+  collect: { recentDraws: 3, fetchProxy: null } as CollectConfig,
   retention: { loginAttemptDays: 30, logDays: 30, jobDays: 90 } as RetentionConfig,
   backup: { enabled: false, fireAt: '03:30', keep: 7 } as BackupScheduleConfig,
   last_backup_date: null,
@@ -186,11 +199,24 @@ export async function getSmtpConfig(db: Db): Promise<SmtpConfig> {
 }
 
 function parseCollect(raw: string): CollectConfig {
-  const j = JSON.parse(raw) as CollectConfig;
-  if (!Number.isInteger(j.recentDraws) || j.recentDraws < 1 || j.recentDraws > 100) {
+  const j = JSON.parse(raw) as Partial<CollectConfig>;
+  if (!Number.isInteger(j.recentDraws) || j.recentDraws! < 1 || j.recentDraws! > 100) {
     throw new Error('bad recentDraws');
   }
-  return j;
+  // 代理地址：老配置没有这个字段 → null（直连）。
+  //
+  // ⚠ 格式不对时**只忽略这一个字段**，不能整个配置打回默认值 ——
+  // 否则「采集期数」也会被重置成 3（用户会发现自己的设置莫名变了）。
+  let fetchProxy: string | null = null;
+  if (typeof j.fetchProxy === 'string' && j.fetchProxy.trim() !== '') {
+    try {
+      fetchProxy = normalizeProxyUrl(j.fetchProxy);
+    } catch (error) {
+      console.error('[settings] 采集配置里的代理地址格式不对，按直连处理：', error);
+      fetchProxy = null;
+    }
+  }
+  return { recentDraws: j.recentDraws!, fetchProxy };
 }
 
 function parseRetention(raw: string): RetentionConfig {

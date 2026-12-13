@@ -1,6 +1,9 @@
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
 
+import { ProxyAgent, fetch as undiciFetch, type Dispatcher } from 'undici';
+import { normalizeProxyUrl, PROXY_ENV_VAR } from './proxy';
+
 export const DEFAULT_DELAY_MS = 300;
 
 export function sleep(ms: number): Promise<void> {
@@ -8,6 +11,101 @@ export function sleep(ms: number): Promise<void> {
 }
 
 export class HttpError extends Error {}
+
+/**
+ * 显式设置的抓取代理（null = 不覆盖，走环境变量）。
+ *
+ * 为什么是「显式 > 环境变量」：环境变量是服务器级的默认（写在 .env 里），
+ * 数据库里的设置是运行期可改的（后台页面）—— 后台改了要能立刻生效，
+ * 不能被 .env 里的旧值压住。
+ */
+let explicitProxyUrl: string | null = null;
+
+/** 代理 agent（复用一个：每次请求新建会漏连接）。 */
+let proxyAgent: Dispatcher | null = null;
+let proxyAgentUrl: string | null = null;
+
+/**
+ * 设置抓取代理（传 null / 空串 = 不覆盖，回落到环境变量）。
+ *
+ * 调用方：采集脚本启动时读数据库里的设置；后台的「测试代理」会临时设置。
+ */
+export function setFetchProxy(url: string | null | undefined): void {
+  const normalized = normalizeProxyUrl(url);
+  if (normalized === explicitProxyUrl) return;
+  explicitProxyUrl = normalized;
+  // 换代理必须换 agent（agent 绑定了目标代理）
+  void closeFetchProxy();
+}
+
+/** 当前生效的代理地址（null = 直连）。 */
+export function getFetchProxy(): string | null {
+  if (explicitProxyUrl) return explicitProxyUrl;
+  const fromEnv = process.env[PROXY_ENV_VAR];
+  if (!fromEnv || fromEnv.trim() === '') return null;
+  try {
+    return normalizeProxyUrl(fromEnv);
+  } catch {
+    // 环境变量写错了不该让整个采集崩掉 —— 按直连处理，并在日志里说清楚
+    console.error(`[http] 环境变量 ${PROXY_ENV_VAR} 的地址格式不对，按直连处理`);
+    return null;
+  }
+}
+
+/**
+ * 关掉代理连接。
+ *
+ * 必须调用：代理 agent 持有 socket，不关的话 **node 进程不会退出**
+ * （采集脚本会永远挂着，调度器那边看到的是「任务一直在跑」）。
+ */
+export async function closeFetchProxy(): Promise<void> {
+  const agent = proxyAgent;
+  proxyAgent = null;
+  proxyAgentUrl = null;
+  if (!agent) return;
+  try {
+    await agent.close();
+  } catch {
+    // 关不掉也无所谓：进程退出时会被回收
+  }
+}
+
+/** 一次 HTTP 请求的结果（把两种 fetch 的响应统一成同一形状）。 */
+interface FetchOutcome {
+  ok: boolean;
+  status: number;
+  text: string;
+}
+
+/**
+ * 发一次请求（直连或走代理）。
+ *
+ * 为什么走代理时用 **undici 自己的 fetch** 而不是全局 fetch：
+ * 全局 fetch 用的是 Node 内置的那份 undici，把外部 undici 的 ProxyAgent
+ * 塞给它可能出现「dispatcher 不兼容」（两个 undici 大版本不一致时）。
+ * 同一个 undici 内部的 fetch + ProxyAgent 就没有这个问题 ✓。
+ */
+async function request(url: string, referer: string): Promise<FetchOutcome> {
+  const headers: Record<string, string> = {
+    'User-Agent': UA,
+    Referer: referer,
+    Accept: 'application/json, text/javascript, */*; q=0.01',
+  };
+
+  const proxy = getFetchProxy();
+  if (!proxy) {
+    const res = await fetch(url, { headers });
+    return { ok: res.ok, status: res.status, text: await res.text() };
+  }
+
+  if (!proxyAgent || proxyAgentUrl !== proxy) {
+    await closeFetchProxy();
+    proxyAgent = new ProxyAgent(proxy);
+    proxyAgentUrl = proxy;
+  }
+  const res = await undiciFetch(url, { headers, dispatcher: proxyAgent });
+  return { ok: res.ok, status: res.status, text: await res.text() };
+}
 
 /**
  * 带重试的 JSON 抓取。
@@ -24,17 +122,11 @@ export async function fetchJson(
 
   for (let attempt = 1; attempt <= attempts; attempt++) {
     try {
-      const res = await fetch(url, {
-        headers: {
-          'User-Agent': UA,
-          Referer: referer,
-          Accept: 'application/json, text/javascript, */*; q=0.01',
-        },
-      });
+      const res = await request(url, referer);
 
       if (!res.ok) throw new HttpError(`HTTP ${res.status}`);
 
-      const text = await res.text();
+      const text = res.text;
       if (text.trim() === '') throw new HttpError('空响应');
 
       try {
@@ -68,17 +160,11 @@ export async function fetchJsonp(url: string, referer: string, attempts = 3): Pr
 
   for (let attempt = 1; attempt <= attempts; attempt++) {
     try {
-      const res = await fetch(url, {
-        headers: {
-          'User-Agent': UA,
-          Referer: referer,
-          Accept: 'application/json, text/javascript, */*; q=0.01',
-        },
-      });
+      const res = await request(url, referer);
 
       if (!res.ok) throw new HttpError(`HTTP ${res.status}`);
 
-      const text = await res.text();
+      const text = res.text;
       if (text.trim() === '') throw new HttpError('空响应');
 
       try {

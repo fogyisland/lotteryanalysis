@@ -1,0 +1,66 @@
+// src/lib/proxy.ts
+//
+// 抓取代理（HTTP 代理）的地址解析与展示。
+//
+// 为什么需要：服务器的出口网络访问不到开奖数据源
+// （实测：www.cwl.gov.cn / jc.zhcw.com / webapi.sporttery.cn 直连超时或被拒），
+// 必须经由一个 HTTP 代理出网。
+//
+// ## 支持什么协议
+//
+// 只支持 **http:// 与 https://** 的 HTTP 代理。
+//
+// 为什么不支持 socks5://：Node 内置 fetch（undici）的 ProxyAgent 只实现了
+// HTTP 代理（CONNECT 隧道 + 绝对 URI 转发），没有 SOCKS 支持。
+// 硬塞一个 socks5 地址进去的表现是「连不上」而不是「明确报错」——
+// 那比不支持更糟。
+//
+// 实际怎么绕开：Clash / V2Ray / sing-box 都提供 **mixed（混合）端口**，
+// 同一个端口同时收 HTTP 和 SOCKS5 —— 用它的 HTTP 端口即可：
+//   Clash 默认 7890（mixed）· V2Ray 默认 10809（http）· sing-box 默认 2080
+
+/** 代理地址的环境变量名（服务器级默认，数据库里的设置优先）。 */
+export const PROXY_ENV_VAR = 'LOTTERY_FETCH_PROXY';
+
+/**
+ * 规范化代理地址；空值 → null（表示直连）。
+ *
+ * @throws 地址格式不对时抛错（带人话原因）
+ */
+export function normalizeProxyUrl(raw: string | null | undefined): string | null {
+  if (raw === null || raw === undefined) return null;
+  const trimmed = raw.trim();
+  if (trimmed === '') return null;
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error('代理地址格式不对（要像 http://127.0.0.1:7890 这样）');
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error(
+      `不支持的代理协议「${parsed.protocol}」—— 只支持 http:// 与 https:// 的 HTTP 代理`
+      + '（Clash / V2Ray 的 mixed 或 http 端口就是这种；SOCKS5 端口不行）',
+    );
+  }
+  // 去掉结尾的斜杠（http://127.0.0.1:7890/ → http://127.0.0.1:7890）
+  return parsed.toString().replace(/\/+$/, '');
+}
+
+/**
+ * 把代理地址里的密码遮掉（只留主机:端口）。
+ *
+ * 用来写日志与显示在页面上 —— 代理地址里可能带账号密码，
+ * 不能原样打进日志（采集日志是后台可下载的）。
+ */
+export function maskProxyUrl(url: string | null): string {
+  if (!url) return '直连';
+  try {
+    const parsed = new URL(url);
+    const user = parsed.username ? `${parsed.username}:***@` : '';
+    return `${parsed.protocol}//${user}${parsed.host}`;
+  } catch {
+    return '（地址格式异常）';
+  }
+}

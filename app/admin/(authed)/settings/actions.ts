@@ -6,7 +6,7 @@ import { requireAdminAction } from '../../../../src/lib/auth/admin-action';
 import { pool } from '../../../../src/lib/db/client';
 import {
   getAlertsConfig, getNotifyConfig, getSmtpConfig,
-  getRetentionConfig, writeSetting,
+  getRetentionConfig, getCollectConfig, writeSetting,
 } from '../../../../src/lib/settings';
 import { runScheduledCollect } from '../../../../src/lib/scheduler/run-scheduled';
 import { fireWebhook } from '../../../../src/lib/scheduler/alerts';
@@ -23,10 +23,15 @@ import type { WecomChannel, NotifyEvent } from '../../../../src/lib/notify/types
 import type {
   BackupScheduleConfig, CollectConfig, RetentionConfig, SmtpConfig,
 } from '../../../../src/lib/settings';
+import {
+  fetchJson, setFetchProxy, getFetchProxy, closeFetchProxy,
+} from '../../../../src/lib/http';
+import { normalizeProxyUrl, maskProxyUrl } from '../../../../src/lib/proxy';
 import type {
   SaveResult, RunNowResult, TestAlertResult,
   WecomSaveResult, WecomTestResult, SmtpSaveResult, SmtpTestResult,
   RangeSaveResult, RetentionSaveResult, BackupSaveResult, CleanupResult, BackupNowResult,
+  ProxySaveResult, ProxyTestResult,
 } from './action-types';
 
 export async function saveSettingsAction(formData: FormData): Promise<SaveResult> {
@@ -248,8 +253,13 @@ function isValidClock(value: string): boolean {
     && Number(value.slice(3, 5)) <= 59;
 }
 
-/** 采集范围：每个彩种每次抓取的最近期数。写入后由任务执行器读取。 */
-export async function saveCollectRangeAction(input: CollectConfig): Promise<RangeSaveResult> {
+/**
+ * 采集范围：每个彩种每次抓取的最近期数。写入后由任务执行器读取。
+ *
+ * 只收期数 —— 抓取代理在同一份配置里，但由另一个 action 单独保存
+ * （见 saveFetchProxyAction），两者互不覆盖。
+ */
+export async function saveCollectRangeAction(input: { recentDraws: number }): Promise<RangeSaveResult> {
   const guard = await requireAdminAction();
   if (!guard.ok) return { ok: false, error: guard.error };
   if (!Number.isInteger(input.recentDraws) || input.recentDraws < 1 || input.recentDraws > 100) {
@@ -257,7 +267,13 @@ export async function saveCollectRangeAction(input: CollectConfig): Promise<Rang
   }
 
   try {
-    await writeSetting(pool, 'collect', { recentDraws: input.recentDraws });
+    // ⚠ 只改期数，**保留已有的抓取代理** ——
+    // 这个配置是一个 JSON 整体存进 settings 的，整份覆盖会把代理抹掉。
+    const current = await getCollectConfig(pool);
+    await writeSetting(pool, 'collect', {
+      recentDraws: input.recentDraws,
+      fetchProxy: current.fetchProxy,
+    });
     await writeAudit(pool, {
       actorId: guard.session.userId,
       actorEmail: guard.session.email,
@@ -273,6 +289,92 @@ export async function saveCollectRangeAction(input: CollectConfig): Promise<Rang
   } catch (e) {
     console.error('[settings] saveCollectRange failed:', e);
     return { ok: false, error: 'unknown' };
+  }
+}
+
+/**
+ * 保存抓取代理（HTTP 代理地址）。
+ *
+ * 为什么单独一个 action：代理与采集期数是两回事，独立保存互不覆盖。
+ */
+export async function saveFetchProxyAction(input: { proxy: string }): Promise<ProxySaveResult> {
+  const guard = await requireAdminAction();
+  if (!guard.ok) return { ok: false, error: guard.error };
+
+  let proxy: string | null;
+  try {
+    proxy = normalizeProxyUrl(input.proxy);
+  } catch (error) {
+    console.error('[settings] 代理地址不合法：', error);
+    return { ok: false, error: 'invalid_proxy' };
+  }
+
+  try {
+    const current = await getCollectConfig(pool);
+    await writeSetting(pool, 'collect', {
+      recentDraws: current.recentDraws,
+      fetchProxy: proxy,
+    });
+    await writeAudit(pool, {
+      actorId: guard.session.userId,
+      actorEmail: guard.session.email,
+      action: 'settings.save',
+      targetType: 'settings',
+      targetId: 'collect',
+      detail: `抓取代理：${maskProxyUrl(proxy)}`,
+      ip: guard.ip,
+    });
+    revalidatePath('/admin/settings');
+    revalidatePath('/admin/system');
+    return { ok: true, proxy };
+  } catch (e) {
+    console.error('[settings] saveFetchProxy failed:', e);
+    return { ok: false, error: 'unknown' };
+  }
+}
+
+/**
+ * 测试抓取代理：真发一次请求到开奖数据源，看通不通。
+ *
+ * 为什么要有：代理地址填对了不代表能用（端口没监听、认证失败、
+ * 代理自己也访问不了目标站）。不给「试一下」的按钮，用户只能
+ * 去跑一次完整采集才能发现代理不通 —— 那要好几分钟。
+ */
+export async function testFetchProxyAction(input: { proxy: string }): Promise<ProxyTestResult> {
+  const guard = await requireAdminAction();
+  if (!guard.ok) return { ok: false, error: guard.error };
+
+  let proxy: string | null;
+  try {
+    proxy = normalizeProxyUrl(input.proxy);
+  } catch (error) {
+    console.error('[settings] 代理地址不合法：', error);
+    return { ok: false, error: 'invalid_proxy' };
+  }
+
+  const previous = getFetchProxy();
+  const started = Date.now();
+  try {
+    setFetchProxy(proxy);
+    // 探针用福彩官方接口（pageSize=1，返回体很小）：
+    // 它需要 Referer 才能返回 JSON，跟真实抓取走的是同一套规则。
+    const url =
+      'https://www.cwl.gov.cn/cwl_admin/front/cwlkj/search/kjxx/findDrawNotice'
+      + '?name=ssq&pageNo=1&pageSize=1&systemType=PC';
+    const payload = await fetchJson(url, 'https://www.cwl.gov.cn/ygkj/wqkjgg/', 1);
+    const ms = Date.now() - started;
+    const count = Array.isArray((payload as { result?: unknown[] })?.result)
+      ? (payload as { result: unknown[] }).result.length
+      : 0;
+    return { ok: true, ms, proxy, sample: `接口返回 ${count} 条记录` };
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    console.error('[settings] 代理测试失败：', detail);
+    return { ok: false, error: 'unreachable', detail };
+  } finally {
+    // 复原：测试用的代理不能留在进程里影响别的请求
+    setFetchProxy(previous);
+    await closeFetchProxy();
   }
 }
 

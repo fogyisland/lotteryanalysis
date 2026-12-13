@@ -9,6 +9,9 @@ import { insertJob, updateJobStatus, getJob } from '../lib/jobs/db';
 import type { JobStatusUpdate } from '../lib/jobs/db';
 import { reportCollectResults, isScheduledTrigger, type GameCollectResult } from '../lib/notify/collect-report';
 import { parseCollectArgs, type CollectArgs } from '../lib/collect/args';
+import { getCollectConfig } from '../lib/settings';
+import { setFetchProxy, getFetchProxy, closeFetchProxy } from '../lib/http';
+import { maskProxyUrl } from '../lib/proxy';
 import { getGameDefinition, drawMomentOfToday } from '../lib/lottery/catalog';
 import { judgeEmptyResponse } from '../lib/lottery/collect-outcome';
 import { writeAudit } from '../lib/audit';
@@ -103,6 +106,20 @@ async function main(): Promise<void> {
   console.log(`数据库：MySQL pool${args.replay ? '（从存档回放）' : ''}`);
   console.log(`batch_id：${args.batchId}`);
   console.log(`log_file：${args.logFile}`);
+
+  // 抓取代理：优先用后台设置的（运行期可改），没有就用环境变量
+  // LOTTERY_FETCH_PROXY（服务器级默认，写在 .env 里）。
+  //
+  // 为什么放在这里设置：抓取全走 src/lib/http.ts 的 fetchJson/fetchJsonp，
+  // 那里是唯一的出网口 —— 在这里设一次，下面 8 个彩种全走代理。
+  const collectConfig = await getCollectConfig(pool);
+  setFetchProxy(collectConfig.fetchProxy);
+  const effectiveProxy = getFetchProxy();
+  console.log(
+    effectiveProxy
+      ? `抓取代理：${maskProxyUrl(effectiveProxy)}（数据库设置：${collectConfig.fetchProxy ? '有' : '无'}，环境变量：${process.env.LOTTERY_FETCH_PROXY ? '有' : '无'}）`
+      : '抓取代理：直连',
+  );
   console.log(
     args.maxDraws === null
       ? '抓取范围：全量历史'
@@ -290,6 +307,10 @@ async function main(): Promise<void> {
   } else {
     await finishJob(args, 'done', null, 0);
   }
+
+  // 关掉代理连接：agent 持有 socket，不关的话 **node 进程不会退出**
+  // （调度器那边看到的就是「这个采集任务一直卡在 running」）。
+  await closeFetchProxy();
 }
 
 async function finishJob(args: CollectArgs, status: 'done' | 'failed' | 'cancelled', error: string | null, exitCode: number): Promise<void> {

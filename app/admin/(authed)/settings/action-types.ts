@@ -32,6 +32,16 @@ export type RangeSaveResult =
   | { ok: true }
   | { ok: false; error: SettingsGuardError | 'invalid_range' | 'unknown' };
 
+/** 抓取代理：保存 / 测试的结果。 */
+export type ProxySaveError = SettingsGuardError | 'invalid_proxy' | 'unknown';
+export type ProxySaveResult =
+  | { ok: true; proxy: string | null }
+  | { ok: false; error: ProxySaveError };
+
+export type ProxyTestResult =
+  | { ok: true; ms: number; proxy: string | null; sample: string }
+  | { ok: false; error: SettingsGuardError | 'invalid_proxy' | 'unreachable' | 'unknown'; detail?: string };
+
 export type RetentionSaveResult =
   | { ok: true }
   | { ok: false; error: SettingsGuardError | 'invalid_retention' | 'unknown' };
