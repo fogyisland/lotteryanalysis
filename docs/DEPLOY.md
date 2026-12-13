@@ -168,6 +168,40 @@ sed -i "s|^SESSION_SECRET=.*|SESSION_SECRET=$(openssl rand -base64 48)|" /www/lo
 > 打包前请确保本机**没有**跑着本项目的 `next dev`：Next 16 不允许同一目录
 > 并存两个 dev server，会让 `test/auth/e2e.test.ts` 起不来并让门禁失败。
 
+### 两种训练后端：原生 vs 纯 JS
+
+系统**两种都支持**，运行时自动选：
+
+| 后端 | 装法 | 训练速度 | 推理速度 | 依赖体积 |
+|---|---|---|---|---|
+| **原生**（tfjs-node） | 额外装一次（见下） | **快 3 倍**（100 轮约 30 分钟/彩种） | 55 ms | +390 MB |
+| **纯 JS**（NodeJS 版） | 默认就是 | 慢 3 倍（100 轮约 95 分钟/彩种） | **快 5.6 倍**（9.9 ms） | 0 |
+
+**默认是纯 JS** —— 少 390 MB 依赖、少一批安装期漏洞、不依赖
+`storage.googleapis.com`（国内常失败）。原生后端是 optional 的，
+**装不上就静默退回纯 JS** —— 所以你在训练日志里第一行就能看到用的是哪个。
+
+**想换成原生**（训练时间敏感时）：
+
+```bash
+cd /www/lottery
+sudo -u lottery npm i @tensorflow/tfjs-node@^4.22.0 --no-save
+# 重启应用（训练子进程才认得到新依赖）
+```
+
+- 需要服务器能连 `storage.googleapis.com`（下载预编译 binding）
+- 装上之后训练日志会打「TensorFlow 后端：tfjs-node（原生）」
+- ⚠ 每次重新 `npm ci` 之后要**再装一次**（`npm ci` 会清空 node_modules）
+
+**原生后端起不来时**（老 glibc / CPU 指令不支持 / 跟别的库抢线程），
+它会自动退回纯 JS，并把原因写进训练日志。想**强制只用纯 JS**：
+
+```bash
+echo "LOTTERY_FORCE_PURE_JS=1" >> /www/lottery/.env   # 重启应用生效
+```
+
+后台「模型训练」页顶部会显示当前用的是哪种后端、怎么切换 ✓。
+
 ### ⚠ 依赖安全：不要在服务器上跑 `npm audit fix`
 
 **`npm audit fix` 会把 `@tensorflow/tfjs-node` 降级到 0.1.11**（2019 年的版本）：
