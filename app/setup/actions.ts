@@ -13,7 +13,7 @@ import {
   clearSetupCompletedInEnvFile,
   readEnvFile,
 } from '../../src/lib/db/setup-config';
-import { setDbConnectionOverride, isDbConfigured } from '../../src/lib/db/config';
+import { setDbConnectionOverride, isDbConfigured, readEnvDbConfig } from '../../src/lib/db/config';
 import {
   countAdmins,
   findUserByEmail,
@@ -65,9 +65,14 @@ export async function setupDatabaseAction(
   // 这次只想改别的」时用户不会重打密码 → 提交上来是空串。
   //
   // 空密码直接落盘会把配置文件里存好的密码**清空**，而且当前进程也切成
-  // 空密码（随后连库失败）。所以：提交为空且配置文件里已有密码 → 沿用旧的。
+  // 空密码（随后连库失败）。所以：提交为空 → 沿用**当前生效**的密码。
+  //
+  // ⚠ 「当前生效的密码」要按应用自己的优先级取：**进程环境变量 > 配置文件**
+  // （与 src/lib/db/config.ts 的约定一致）。
+  // 早先只读配置文件 → 开发机上会取到 .env 里那个过时的占位密码
+  // （真实密码在 .env.local 里，走的是进程环境变量）→ 用旧密码连库 → 连不上。
   const submittedPassword = String(formData.get('password') ?? '');
-  const savedPassword = readEnvFile().MYSQL_PASSWORD ?? '';
+  const savedPassword = readEnvDbConfig()?.password ?? readEnvFile().MYSQL_PASSWORD ?? '';
   const password = submittedPassword === '' ? savedPassword : submittedPassword;
 
   if (!host) return { ok: false, error: 'invalid_host' };
