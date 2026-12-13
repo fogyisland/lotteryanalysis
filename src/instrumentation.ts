@@ -81,12 +81,22 @@ export async function register(): Promise<void> {
     return;
   }
 
-  // 升级自检：建表、补列、补索引全部幂等。数据库暂时不可用时只记录日志，
-  // 不阻止进程启动（页面会显示连不上数据库，而不是服务直接起不来）。
+  // 数据库结构自动更新：建表（CREATE TABLE IF NOT EXISTS）、补列、补索引。
+  //
+  // 全部幂等 —— 每次重启都会跑一遍，缺什么补什么，不碰已有数据。
+  // 所以「换了新版本 → 重启应用 → 结构自动跟上」，不需要手工跑迁移。
+  //
+  // 失败不阻止进程启动（页面会显示连不上数据库，而不是服务直接起不来），
+  // 但一定要把原因说清楚：多半是数据库账号缺 CREATE / ALTER / INDEX 权限。
   try {
     await ensureSchema();
+    console.log('[boot] 数据库结构已自动更新（建表 / 补列 / 补索引，幂等）。');
   } catch (error) {
-    console.error('[boot] schema ensure failed:', error);
+    console.error(
+      '[boot] 数据库结构自动更新失败：', error,
+      '\n[boot] 请确认数据库账号有 CREATE / ALTER / INDEX 权限；'
+      + '或手动执行一次：sudo -u lottery npx tsx scripts/migrate-schema.ts',
+    );
   }
 
   // 种子补齐：彩种玩法元数据 + 默认设置。

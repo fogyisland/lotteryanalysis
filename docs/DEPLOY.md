@@ -640,8 +640,18 @@ location /admin/logs/ {
 进程启动时（`src/instrumentation.ts`）会依次做三件事，全部幂等，失败只记日志、
 不阻塞服务：
 
-1. **建表 / 补列 / 建索引**（`ensureSchema()`）—— `games` 表的 10 个玩法元数据列
-   会在老库上自动补齐
+1. **建表 / 补列 / 建索引**（`ensureSchema()`）—— **每次重启都会自动把数据库结构
+   更新到当前版本**：缺表建表（`CREATE TABLE IF NOT EXISTS`）、缺列补列
+   （查 `INFORMATION_SCHEMA.COLUMNS` 再 `ALTER TABLE ADD COLUMN`）、缺索引补索引。
+   **不需要手工跑迁移** —— 换新版本 → 重启应用 → 结构自动跟上。
+   - 例：`games` 表的 10 个玩法元数据列、`users.role` / `users.session_epoch`
+     都会在老库上自动补齐
+   - 启动日志里会看到 `[boot] 数据库结构已自动更新（建表 / 补列 / 补索引，幂等）。`
+   - 失败的话日志会说清楚原因（多半是数据库账号缺 `CREATE / ALTER / INDEX` 权限），
+     并给出手工执行的命令：
+     `sudo -u lottery npx tsx scripts/migrate-schema.ts`
+   - ⚠ 只处理**新增**（表 / 列 / 索引）。改列类型、改列名、删列这类**破坏性变更**
+     不在自动迁移范围内（要手工写迁移）—— 代码里的注释会标出来
 2. **播种**（`seedDatabase()`）—— 8 个彩种的玩法元数据（机构、号码区间、特别号、
    规则区间、数据源）+ 默认设置键。代码新增了配置项或彩种字段后，老库自动补齐，
    不需要重跑初始化向导；同时把 `games.source` 里历史遗留的重复拼接去重
