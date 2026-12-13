@@ -59,6 +59,9 @@ export function normalizeProxyScopes(raw: unknown): ProxyScope[] {
 /**
  * 规范化代理地址；空值 → null（表示直连）。
  *
+ * 容忍「没写协议」：`1.2.3.4:8080` → `http://1.2.3.4:8080`
+ * （代理服务商通常给的是主机 + 端口 + 用户名 + 密码，分开四项）。
+ *
  * @throws 地址格式不对时抛错（带人话原因）
  */
 export function normalizeProxyUrl(raw: string | null | undefined): string | null {
@@ -66,11 +69,16 @@ export function normalizeProxyUrl(raw: string | null | undefined): string | null
   const trimmed = raw.trim();
   if (trimmed === '') return null;
 
+  // 没有协议就补 http:// —— 注意要认「://」才算协议：
+  // 「localhost:7890」里的 "localhost:" 不是协议（没有 //）。
+  const hasScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed);
+  const withScheme = hasScheme ? trimmed : `http://${trimmed}`;
+
   let parsed: URL;
   try {
-    parsed = new URL(trimmed);
+    parsed = new URL(withScheme);
   } catch {
-    throw new Error('代理地址格式不对（要像 http://127.0.0.1:7890 这样）');
+    throw new Error('代理地址格式不对（要像 1.2.3.4:8080 或 http://1.2.3.4:8080 这样）');
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw new Error(
@@ -78,8 +86,60 @@ export function normalizeProxyUrl(raw: string | null | undefined): string | null
       + '（Clash / V2Ray 的 mixed 或 http 端口就是这种；SOCKS5 端口不行）',
     );
   }
+  // 没写协议时，主机部分要**像**主机名或 IP（含点、或 localhost）——
+  // 否则任何乱码都能被当成一个「合法」的主机名，等到测试代理时才报「连不上」，
+  // 用户根本不知道是地址写错了。
+  if (!hasScheme) {
+    const hostOnly = trimmed.split('/')[0]!.split('@').pop()!.replace(/:\d+$/, '');
+    if (hostOnly !== 'localhost' && !hostOnly.includes('.')) {
+      throw new Error(
+        '代理地址格式不对（不带协议时要写主机名或 IP，如 1.2.3.4:8080；'
+        + '内网短主机名请连协议一起写，如 http://proxy:8080）',
+      );
+    }
+  }
   // 去掉结尾的斜杠（http://127.0.0.1:7890/ → http://127.0.0.1:7890）
   return parsed.toString().replace(/\/+$/, '');
+}
+
+/**
+ * 把地址里的认证信息（用户名 / 密码）拆出来。
+ *
+ * 为什么要拆：后台的输入框是**分开**的（主机 / 端口 / 用户名 / 密码）——
+ * 代理服务商就是这么给的；而存起来仍然是一个完整 URL。
+ */
+export function splitProxyCredentials(url: string | null): {
+  base: string;
+  username: string;
+  hasPassword: boolean;
+} {
+  if (!url) return { base: '', username: '', hasPassword: false };
+  try {
+    const parsed = new URL(url);
+    const username = decodeURIComponent(parsed.username);
+    const hasPassword = parsed.password !== '';
+    parsed.username = '';
+    parsed.password = '';
+    return {
+      base: parsed.toString().replace(/\/+$/, ''),
+      username,
+      hasPassword,
+    };
+  } catch {
+    return { base: url, username: '', hasPassword: false };
+  }
+}
+
+/**
+ * 给基础地址拼上认证信息（用户名空 = 不带认证）。
+ *
+ * 用户名 / 密码都会做 URL 编码（里面有 @ / : / # 时不会把地址写坏）。
+ */
+export function buildProxyUrl(base: string, username: string, password: string): string {
+  const { base: bare } = splitProxyCredentials(base);
+  if (!username) return bare;
+  const auth = `${encodeURIComponent(username)}:${encodeURIComponent(password)}`;
+  return bare.replace(/^([a-z][a-z0-9+.-]*:\/\/)/i, `$1${auth}@`);
 }
 
 /**

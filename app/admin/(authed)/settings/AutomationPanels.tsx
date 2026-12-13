@@ -6,7 +6,8 @@ import type {
   BackupScheduleConfig, CollectConfig, CpuConfig, ProxyConfig, RetentionConfig,
 } from '../../../../src/lib/settings';
 import {
-  PROXY_SCOPES, PROXY_SCOPE_LABELS, type ProxyScope,
+  PROXY_SCOPES, PROXY_SCOPE_LABELS, splitProxyCredentials, maskProxyUrl,
+  type ProxyScope,
 } from '../../../../src/lib/proxy';
 import {
   backupNowAction, cleanupNowAction, saveBackupScheduleAction,
@@ -136,7 +137,12 @@ function CollectRangePanel({ defaults }: { defaults: CollectConfig }) {
  */
 function FetchProxyPanel({ defaults }: { defaults: ProxyConfig }) {
   const router = useRouter();
-  const [proxy, setProxy] = useState(defaults.url ?? '');
+  // 存的是一个完整 URL，但界面按代理服务商给的方式拆成四项：
+  // 主机、端口、用户名、密码 —— 让人自己拼 URL 太容易出错。
+  const initial = splitProxyCredentials(defaults.url);
+  const [proxy, setProxy] = useState(initial.base);
+  const [username, setUsername] = useState(initial.username);
+  const [password, setPassword] = useState('');
   const [scopes, setScopes] = useState<ProxyScope[]>(defaults.scopes);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -149,17 +155,21 @@ function FetchProxyPanel({ defaults }: { defaults: ProxyConfig }) {
       : [...prev, scope]));
   };
 
+  const payload = { proxy, username, password, scopes };
+
   const onSave = () => {
     setError(null);
     setNotice(null);
     startTransition(async () => {
-      const result = await saveFetchProxyAction({ proxy, scopes });
+      const result = await saveFetchProxyAction(payload);
       if (!result.ok) {
         setError(ERROR_LABELS[result.error] ?? '操作失败，请稍后重试');
         return;
       }
+      // 密码不回显：保存成功后清空输入框（避免密码留在浏览器里）
+      setPassword('');
       setNotice(result.proxy
-        ? `代理已保存：${result.proxy}（下次采集生效）`
+        ? `代理已保存：${maskProxyUrl(result.proxy)}（下次采集生效）`
         : '代理已清空 —— 下次采集直连');
       router.refresh();
     });
@@ -169,7 +179,7 @@ function FetchProxyPanel({ defaults }: { defaults: ProxyConfig }) {
     setError(null);
     setNotice(null);
     startTest(async () => {
-      const result = await testFetchProxyAction({ proxy, scopes });
+      const result = await testFetchProxyAction(payload);
       if (!result.ok) {
         setError(`${ERROR_LABELS[result.error] ?? '测试失败'}${result.detail ? `：${result.detail}` : ''}`);
         return;
@@ -186,37 +196,56 @@ function FetchProxyPanel({ defaults }: { defaults: ProxyConfig }) {
           <p className="muted">
             服务器直连不到开奖数据源时（<code>www.cwl.gov.cn</code> /
             <code>jc.zhcw.com</code> / <code>webapi.sporttery.cn</code>），
-            在这里填一个 <strong>HTTP 代理</strong>地址，出站请求就走它。留空 = 直连。
+            在这里填一个 <strong>HTTP 代理</strong>，出站请求就走它。留空 = 直连。
             <br />
-            可以是<strong>远程代理</strong>（有公网 IP 的，如
-            <code>http://user:pass@1.2.3.4:8080</code>），
-            也可以是服务器本机上的（<code>http://127.0.0.1:7890</code>）。
-            需要账号密码就写在地址里。
-            <br />
+            可以是<strong>远程代理</strong>（有公网 IP 的），也可以是服务器本机上的。
             只支持 <code>http://</code> 与 <code>https://</code> 的 HTTP 代理
             （Clash / V2Ray / sing-box 的 <strong>mixed 或 http 端口</strong>就是这种；
             纯 SOCKS5 端口不行）。
           </p>
         </div>
       </div>
-      <div className="settings-inline-form">
+      <div className="settings-proxy-grid">
         <label className="admin-filter-field">
-          <span>代理地址</span>
+          <span>主机</span>
           <input
             type="text"
             value={proxy}
-            placeholder="http://user:pass@1.2.3.4:8080"
+            placeholder="1.2.3.4 或 proxy.example.com（可带 http:// 与端口）"
             onChange={(event) => setProxy(event.target.value)}
             autoComplete="off"
             spellCheck={false}
           />
         </label>
-        <button type="button" className="btn" onClick={onSave} disabled={isPending}>
-          {isPending ? '保存中…' : '保存代理'}
-        </button>
-        <button type="button" className="btn" onClick={onTest} disabled={isTesting}>
-          {isTesting ? '测试中…' : '测试代理'}
-        </button>
+        <label className="admin-filter-field">
+          <span>用户名</span>
+          <input
+            type="text"
+            value={username}
+            placeholder="（可选）"
+            onChange={(event) => setUsername(event.target.value)}
+            autoComplete="off"
+            spellCheck={false}
+          />
+        </label>
+        <label className="admin-filter-field">
+          <span>密码</span>
+          <input
+            type="password"
+            value={password}
+            placeholder={initial.hasPassword ? '已保存（留空 = 不修改）' : '（可选）'}
+            onChange={(event) => setPassword(event.target.value)}
+            autoComplete="new-password"
+          />
+        </label>
+        <div className="settings-proxy-buttons">
+          <button type="button" className="btn" onClick={onSave} disabled={isPending}>
+            {isPending ? '保存中…' : '保存代理'}
+          </button>
+          <button type="button" className="btn" onClick={onTest} disabled={isTesting}>
+            {isTesting ? '测试中…' : '测试代理'}
+          </button>
+        </div>
       </div>
       <fieldset className="settings-proxy-scopes">
         <legend>哪些请求走代理</legend>

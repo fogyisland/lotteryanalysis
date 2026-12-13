@@ -6,7 +6,7 @@ import { requireAdminAction } from '../../../../src/lib/auth/admin-action';
 import { pool } from '../../../../src/lib/db/client';
 import {
   getAlertsConfig, getNotifyConfig, getSmtpConfig,
-  getRetentionConfig, getCollectConfig, writeSetting,
+  getRetentionConfig, getCollectConfig, getProxyConfig, writeSetting,
 } from '../../../../src/lib/settings';
 import { runScheduledCollect } from '../../../../src/lib/scheduler/run-scheduled';
 import { fireWebhook } from '../../../../src/lib/scheduler/alerts';
@@ -28,6 +28,7 @@ import {
 } from '../../../../src/lib/http';
 import {
   normalizeProxyUrl, maskProxyUrl, normalizeProxyScopes,
+  splitProxyCredentials, buildProxyUrl,
 } from '../../../../src/lib/proxy';
 import type {
   SaveResult, RunNowResult, TestAlertResult,
@@ -291,24 +292,47 @@ export async function saveCollectRangeAction(input: { recentDraws: number }): Pr
 }
 
 /**
- * 保存抓取代理（HTTP 代理地址 + 哪些出站请求走代理）。
+ * 保存抓取代理（地址 + 认证信息 + 哪些出站请求走代理）。
  *
  * 为什么单独一个 action：代理与采集期数是两回事，独立保存互不覆盖。
+ *
+ * 认证信息是**分开**传的（用户名 / 密码两个框）：代理服务商就是这么给的
+ * （主机、端口、用户名、密码四项），让人自己拼 URL 太容易出错。
+ * 密码不回显 —— 留空表示「沿用已保存的密码」。
  */
 export async function saveFetchProxyAction(input: {
   proxy: string;
+  username: string;
+  password: string;
   scopes: string[];
 }): Promise<ProxySaveResult> {
   const guard = await requireAdminAction();
   if (!guard.ok) return { ok: false, error: guard.error };
 
-  let proxy: string | null;
-  try {
-    proxy = normalizeProxyUrl(input.proxy);
-  } catch (error) {
-    console.error('[settings] 代理地址不合法：', error);
-    return { ok: false, error: 'invalid_proxy' };
+  const base = normalizeProxyUrl(input.proxy);
+  const username = String(input.username ?? '').trim();
+  const submittedPassword = String(input.password ?? '');
+
+  // 密码留空 = 沿用已保存的（UI 不回显密码，用户不重打也不该被清掉）。
+  // 用户名清空 = 去掉认证（连密码一起清）。
+  let password = submittedPassword;
+  if (!username) {
+    password = '';
+  } else if (!submittedPassword) {
+    const current = await getProxyConfig(pool);
+    const stored = splitProxyCredentials(current.url);
+    password = stored.username === username && stored.hasPassword ? decodeURIComponent(
+      (() => {
+        try {
+          return new URL(current.url!).password;
+        } catch {
+          return '';
+        }
+      })(),
+    ) : '';
   }
+
+  const proxy = username ? buildProxyUrl(base ?? '', username, password) : base;
   const scopes = normalizeProxyScopes(input.scopes);
 
   try {
@@ -343,18 +367,31 @@ export async function saveFetchProxyAction(input: {
  */
 export async function testFetchProxyAction(input: {
   proxy: string;
+  username: string;
+  password: string;
   scopes?: string[];
 }): Promise<ProxyTestResult> {
   const guard = await requireAdminAction();
   if (!guard.ok) return { ok: false, error: guard.error };
 
-  let proxy: string | null;
-  try {
-    proxy = normalizeProxyUrl(input.proxy);
-  } catch (error) {
-    console.error('[settings] 代理地址不合法：', error);
-    return { ok: false, error: 'invalid_proxy' };
+  const base = normalizeProxyUrl(input.proxy);
+  const username = String(input.username ?? '').trim();
+  const submittedPassword = String(input.password ?? '');
+  let password = submittedPassword;
+  if (!username) {
+    password = '';
+  } else if (!submittedPassword) {
+    const current = await getProxyConfig(pool);
+    const stored = splitProxyCredentials(current.url);
+    if (stored.username === username && stored.hasPassword) {
+      try {
+        password = decodeURIComponent(new URL(current.url!).password);
+      } catch {
+        password = '';
+      }
+    }
   }
+  const proxy = username ? buildProxyUrl(base ?? '', username, password) : base;
 
   const previousUrl = getFetchProxy();
   const previousScopes = getProxyScopes();

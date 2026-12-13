@@ -11,7 +11,7 @@ import {
   fetchJson, fetchExternal, setFetchProxy, getFetchProxy, closeFetchProxy,
   setProxyScopes, getProxyScopes,
 } from '../src/lib/http.js';
-import { normalizeProxyUrl, maskProxyUrl, PROXY_ENV_VAR } from '../src/lib/proxy.js';
+import { normalizeProxyUrl, maskProxyUrl, PROXY_ENV_VAR, splitProxyCredentials, buildProxyUrl } from '../src/lib/proxy.js';
 
 describe('代理地址解析', () => {
   it('空值 → null（直连）', () => {
@@ -29,13 +29,43 @@ describe('代理地址解析', () => {
     expect(normalizeProxyUrl('https://proxy.example.com:443')).toBe('https://proxy.example.com');
   });
 
+  it('没写协议就补 http://（服务商给的是「主机 + 端口」）', () => {
+    expect(normalizeProxyUrl('1.2.3.4:8080')).toBe('http://1.2.3.4:8080');
+    expect(normalizeProxyUrl('proxy.example.com')).toBe('http://proxy.example.com');
+    // ⚠ 'localhost:7890' 里的 "localhost:" **不是**协议（没有 //）
+    expect(normalizeProxyUrl('localhost:7890')).toBe('http://localhost:7890');
+  });
+
+  it('认证信息能拆开 / 拼回去', () => {
+    const split = splitProxyCredentials('http://alice:secret@1.2.3.4:8080');
+    expect(split.base).toBe('http://1.2.3.4:8080');
+    expect(split.username).toBe('alice');
+    expect(split.hasPassword).toBe(true);
+
+    expect(buildProxyUrl('http://1.2.3.4:8080', 'alice', 'secret'))
+      .toBe('http://alice:secret@1.2.3.4:8080');
+    // 用户名空 = 不带认证
+    expect(buildProxyUrl('http://1.2.3.4:8080', '', 'secret')).toBe('http://1.2.3.4:8080');
+  });
+
+  it('用户名密码里的特殊字符会做 URL 编码（不会把地址写坏）', () => {
+    const url = buildProxyUrl('http://1.2.3.4:8080', 'a@b', 'p:/#ss');
+    expect(url).toBe('http://a%40b:p%3A%2F%23ss@1.2.3.4:8080');
+    // 拆回来还是原样
+    const parsed = new URL(url);
+    expect(decodeURIComponent(parsed.username)).toBe('a@b');
+    expect(decodeURIComponent(parsed.password)).toBe('p:/#ss');
+  });
+
   it('带账号密码的地址原样保留（要能认证代理）', () => {
     expect(normalizeProxyUrl('http://user:pass@127.0.0.1:7890'))
       .toBe('http://user:pass@127.0.0.1:7890');
   });
 
   it('格式不对 → 报错并说清楚', () => {
-    expect(() => normalizeProxyUrl('127.0.0.1:7890')).toThrow(/格式/);
+    expect(() => normalizeProxyUrl('不是地址')).toThrow(/格式/);
+    expect(() => normalizeProxyUrl('代理')).toThrow(/格式/);
+    expect(() => normalizeProxyUrl('http://')).toThrow();
   });
 
   it('socks5 明确拒绝并说明为什么（Node 的 fetch 只支持 HTTP 代理）', () => {
