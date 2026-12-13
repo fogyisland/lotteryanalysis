@@ -22,6 +22,14 @@
 #   python scripts/copy-to-up.py                # 打包（默认 Up/）
 #   python scripts/copy-to-up.py --with-build   # 额外在本地跑一次 next build
 #   UP_DEST=/tmp/up python scripts/copy-to-up.py   # 改目标目录
+#
+# 打成 tar.gz：
+#   Linux / macOS：tar -czf lottery-up-$(date +%Y%m%d).tar.gz Up/
+#   Windows：      python scripts/make-tar.py lottery-up-20261213.tar.gz
+#                  （Windows 自带的 tar.exe 是 bsdtar，处理不了包里的
+#                    带括号/方括号目录名（app/(marketing)、app/app/games/[code]…），
+#                    会报「Couldn't visit directory」；make-tar.py 用 Python 的
+#                    tarfile 打，输出仍是标准 gzip tar）
 
 from __future__ import annotations
 
