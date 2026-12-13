@@ -370,11 +370,34 @@ export const SETUP_COMPLETED_KEY = 'SETUP_COMPLETED';
  * 代价：重做初始化（清库重来）时要手动删掉这一行。
  */
 export function isSetupCompletedInEnvFile(): boolean {
+  // ⚠ 这个函数在 **proxy（每个请求都会跑）** 里被调用 → 不能每次都读盘。
+  // 缓存 1 秒：既能扛住高并发，又不会让「刚写完标记还判成没完成」持续太久。
+  //
+  // ⚠ 缓存必须**带上文件路径**：LOTTERY_ENV_FILE 可能在运行期被换掉
+  // （测试里每个用例都换一个临时文件）—— 只按时间缓存的话，
+  // 上一个文件里的「已完成」会被算到下一个文件头上。
+  const now = Date.now();
+  const path = envFilePath();
+  const cached = setupCompletedCache;
+  if (cached && cached.path === path && now - cached.at < SETUP_COMPLETED_CACHE_MS) {
+    return cached.value;
+  }
+  const value = computeIsSetupCompletedInEnvFile();
+  setupCompletedCache = { path, value, at: now };
+  return value;
+}
+
+let setupCompletedCache: { path: string; value: boolean; at: number } | null = null;
+
+function computeIsSetupCompletedInEnvFile(): boolean {
   const value = readEnvFile()[SETUP_COMPLETED_KEY];
   if (value === undefined) return false;
   const normalized = value.trim().replace(/^["']|["']$/g, '').toLowerCase();
   return normalized === 'true' || normalized === '1' || normalized === 'yes';
 }
+
+/** 标记状态的缓存时长（毫秒）。 */
+const SETUP_COMPLETED_CACHE_MS = 1000;
 
 /**
  * 标记初始化向导已完整走过（第 ④ 页成功后调用）。
@@ -382,12 +405,23 @@ export function isSetupCompletedInEnvFile(): boolean {
  * 写进 .env 而不是数据库：判定时不依赖数据库（见 isSetupCompletedInEnvFile 的注释）。
  * 写失败（目录只读等）不算致命 —— 顶多是下次打开 /setup 又能看到向导，
  * 不会把人锁在门外。
+ *
+ * ⚠ 但**必须告诉调用方写没写成**：代理的「未初始化 → /setup」守卫读的就是
+ * 这个标记，写不进去 = 站点永远停在向导上（进不去后台）。所以返回布尔值，
+ * 让第 ④ 页把这句话明确告诉操作员（「请把 .env 设为可写」）。
+ *
+ * @returns true = 标记已写进文件；false = 写失败。
  */
-export function markSetupCompletedInEnvFile(): void {
+export function markSetupCompletedInEnvFile(): boolean {
   try {
     updateEnvFile({ [SETUP_COMPLETED_KEY]: 'true' });
+    // 立刻更新缓存：写完之后 proxy 下一毫秒就该放行，不能再等 1 秒。
+    setupCompletedCache = { path: envFilePath(), value: true, at: Date.now() };
+    return true;
   } catch (error) {
     console.error('[env-config] 写入初始化完成标记失败（下次打开 /setup 仍会显示向导）：', error);
+    setupCompletedCache = { path: envFilePath(), value: false, at: Date.now() };
+    return false;
   }
 }
 
@@ -405,6 +439,7 @@ export function markSetupCompletedInEnvFile(): void {
 export function clearSetupCompletedInEnvFile(): void {
   try {
     updateEnvFile({ [SETUP_COMPLETED_KEY]: 'false' });
+    setupCompletedCache = { path: envFilePath(), value: false, at: Date.now() };
   } catch (error) {
     console.error('[env-config] 清除初始化完成标记失败（请手工删除 .env 里的 SETUP_COMPLETED 行）：', error);
   }

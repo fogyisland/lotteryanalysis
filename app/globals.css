@@ -1239,6 +1239,25 @@ code, pre {
 .setup-summary ul { margin: 6px 0 10px; padding-left: 20px; color: var(--muted); font-size: .85rem; line-height: 1.8; }
 .setup-summary strong { color: var(--jade); }
 .setup-field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
+/* 长步骤的进度面板（第 ① 页建表 / 第 ④ 页导入历史数据） */
+.setup-progress {
+  margin: 14px 0 4px; padding: 12px 14px;
+  background: color-mix(in srgb, var(--jade) 6%, transparent);
+  border: 1px solid color-mix(in srgb, var(--jade) 28%, transparent);
+  border-radius: 8px;
+}
+.setup-progress-bar {
+  height: 6px; overflow: hidden; border-radius: 999px;
+  background: color-mix(in srgb, var(--fg) 12%, transparent);
+}
+.setup-progress-bar > span {
+  display: block; height: 100%; border-radius: 999px;
+  background: var(--jade);
+  transition: width .35s ease;
+}
+.setup-progress-stage { margin: 10px 0 4px; font-size: .88rem; line-height: 1.6; }
+.setup-progress-detail { color: var(--muted); }
+.setup-progress-meta { margin: 0; color: var(--muted); font-size: .78rem; }
 .setup-submit {
   width: 100%; min-height: 48px; margin-top: 8px;
   color: #10201c; background: var(--jade);

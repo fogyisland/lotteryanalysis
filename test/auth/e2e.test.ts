@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { unlinkSync, existsSync } from 'node:fs';
+import { unlinkSync, existsSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -14,6 +14,20 @@ process.env.SESSION_SECRET = 'a'.repeat(64);
 (process.env as Record<string, string>).NODE_ENV = 'development';  // 用 dev server 跑
 const PORT = 6789;
 process.env.PORT = String(PORT);
+
+/**
+ * 「初始化完成」标记要放在**临时文件**里，不能写仓库的 .env
+ * （否则会把本机的 /setup 也标成「已完成」）。
+ *
+ * 为什么需要它：proxy 的守卫是「初始化没走完 → 全部送去 /setup」。
+ * 这个 e2e 测的是**已初始化**站点的行为（未登录访问 /admin → 跳登录页），
+ * 所以必须让 dev server 看到「已初始化」的标记，否则 /admin 会被送去 /setup
+ * 而不是 /admin/login。
+ */
+const tmpEnvDir = mkdtempSync(join(tmpdir(), 'lottery-e2e-env-'));
+const tmpEnvFile = join(tmpEnvDir, '.env');
+writeFileSync(tmpEnvFile, "SETUP_COMPLETED='true'\n", 'utf8');
+process.env.LOTTERY_ENV_FILE = tmpEnvFile;
 
 let server: ChildProcess;
 
@@ -82,6 +96,11 @@ afterAll(async () => {
   await new Promise((r) => setTimeout(r, 1000));
   try {
     if (existsSync(tmpDb)) unlinkSync(tmpDb);
+  } catch {
+    // best-effort
+  }
+  try {
+    rmSync(tmpEnvDir, { recursive: true, force: true });
   } catch {
     // best-effort
   }

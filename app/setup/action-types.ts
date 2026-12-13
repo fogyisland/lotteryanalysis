@@ -63,6 +63,15 @@ export type InitSetupResult =
        * 「还差一个管理员账号」，而不是笼统地说「初始化完成」。
        */
       marked: boolean;
+      /**
+       * 「初始化完成」标记**有没有成功写进配置文件**。
+       *
+       * false = 标记写不进去（.env 不可写）—— 这时代理的守卫会把整个站点
+       * 挡在 /setup 前面（后台进不去），必须明确告诉操作员去改文件权限。
+       */
+      markerWritten: boolean;
+      /** 找过哪些历史数据包目录（页面显示出来，用户才知道该把文件放哪）。 */
+      seedDirs: string[];
       /** 历史数据包（开奖历史）的导入结果；没放数据包时是空数组。 */
       seedData: Array<{
         file: string;

@@ -47,6 +47,14 @@ export function seedDataDirs(cwd: string = process.cwd()): string[] {
   dirs.push('/var/lib/lottery/seed');
   dirs.push(join(cwd, 'seed-data'));
   dirs.push(join(cwd, 'data', 'seed'));
+  // 应用自己写备份归档的地方（`npm run backup:export` 的默认输出目录、
+  // 定时备份的归档目录，见 src/lib/backup/scheduled.ts）。
+  //
+  // 为什么也要找它：一份导出的历史数据最自然就落在 data/backups ——
+  // 但它不在搜索路径里的话，向导第 ④ 页会**一个数据包都找不到**，
+  // 初始化「成功」了却没导入任何历史数据（实测踩过：页面显示导入 0 期）。
+  // 导入是幂等的（只补缺失期号），重复导入没有副作用。
+  dirs.push(join(cwd, 'data', 'backups'));
   return dirs;
 }
 
@@ -101,6 +109,27 @@ export interface SeedDataImportResult {
 }
 
 /**
+ * 导入一批历史数据包时的进度回调。
+ *
+ * 为什么需要：3.8 万期历史的导入要十几秒，中间没有任何反馈 ——
+ * 页面只能显示「导入中」，用户不知道是卡住了还是真的在动。
+ */
+export interface SeedProgressInfo {
+  /** 第几个文件（从 0 开始）。 */
+  index: number;
+  /** 一共几个文件。 */
+  total: number;
+  /** 文件名。 */
+  file: string;
+  /** 当前阶段。 */
+  phase: 'read' | 'parse' | 'import';
+  /** parse 之后才有：解析出了多少期。 */
+  draws?: number;
+  /** import 之后才有：实际写入了多少期。 */
+  imported?: number;
+}
+
+/**
  * 导入一批历史数据包。
  *
  * 单个包失败不影响其它包，也不影响已经完成的建表与播种 ——
@@ -110,13 +139,26 @@ export async function importSeedData(
   db: Db,
   files: readonly SeedDataFile[],
   readFile: (path: string) => Buffer = readFileSync,
+  onProgress?: (info: SeedProgressInfo) => void,
 ): Promise<SeedDataImportResult[]> {
   const results: SeedDataImportResult[] = [];
-  for (const file of files) {
+  for (const [index, file] of files.entries()) {
     try {
+      onProgress?.({ index, total: files.length, file: file.name, phase: 'read' });
       const buffer = readFile(file.path);
       const backup = extractBackup(buffer, file.name);
+      onProgress?.({
+        index, total: files.length, file: file.name, phase: 'parse', draws: backup.draws.length,
+      });
       const summary = await importBackup(db, backup);
+      onProgress?.({
+        index,
+        total: files.length,
+        file: file.name,
+        phase: 'import',
+        draws: backup.draws.length,
+        imported: summary.importedDraws,
+      });
       results.push({
         file: file.name,
         ok: true,

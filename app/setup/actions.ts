@@ -21,6 +21,7 @@ import {
   updateUserRole,
 } from '../../src/lib/auth/users';
 import { createSession, ensureSessionSecret } from '../../src/lib/auth/session';
+import { createProgressReporter } from '../../src/lib/setup/progress';
 import { writeSetting, getSiteConfig } from '../../src/lib/settings';
 import { seedDatabase } from '../../src/lib/db/seed';
 import { ensureSchema } from '../../src/lib/db/client';
@@ -49,6 +50,12 @@ export async function setupDatabaseAction(
   _prev: DbSetupResult | null,
   formData: FormData,
 ): Promise<DbSetupResult> {
+  // 进度上报：建表要十几秒，页面不能只有一个转圈的按钮。
+  const progress = createProgressReporter(
+    String(formData.get('progressId') ?? ''),
+    1,
+  );
+  progress?.update(5, '正在测试数据库连接…');
   const host = String(formData.get('host') ?? '').trim();
   const port = Number(formData.get('port') ?? 3306);
   const user = String(formData.get('user') ?? '').trim();
@@ -125,6 +132,7 @@ export async function setupDatabaseAction(
     // 「当前进程已生效」，其实什么都没生效（没建密钥、没建表）。
     let envWritten = true;
     try {
+      progress?.update(25, '正在写入配置文件…');
       const strategy = updateEnvFile(dbEnvValues(config));
       console.log(`[setup] 数据库连接已写入 ${envFilePath()}（${strategy === 'atomic' ? '原子替换' : '就地覆写'}）`);
     } catch (writeError) {
@@ -140,6 +148,7 @@ export async function setupDatabaseAction(
     // getSession()/createSession() 全挂 —— **/admin/login 直接 500**，
     // 而且向导第 ② 页（建管理员账号）也会失败，部署流程会被卡死。
     // 让人手动改配置文件再重启才能绕过，对第一次部署的人太不友好。
+    progress?.update(45, '正在准备会话密钥…');
     const generatedSecret = ensureSessionSecret();
     if (generatedSecret) {
       console.log('[setup] 未检测到 SESSION_SECRET，已自动生成一个并写入配置文件。');
@@ -158,11 +167,14 @@ export async function setupDatabaseAction(
     // ensureSchema 全是幂等的（CREATE TABLE IF NOT EXISTS / 补列 / 补索引），
     // 重复执行安全。
     try {
+      progress?.update(60, '正在建表（15 张表，DDL 比较慢）…');
       await ensureSchema();
     } catch (schemaError) {
       console.error('[setup] 建表失败：', schemaError);
+      progress?.fail('建表失败', schemaError instanceof Error ? schemaError.message : String(schemaError));
       return { ok: false, error: 'schema_failed' };
     }
+    progress?.done('连接成功，表已建好');
 
     return {
       ok: true,
@@ -174,6 +186,7 @@ export async function setupDatabaseAction(
     };
   } catch (error) {
     console.error('[setup] 数据库连接测试失败：', error);
+    progress?.fail('连接失败', error instanceof Error ? error.message : String(error));
     return { ok: false, error: 'connect_failed' };
   } finally {
     void probe.end().catch(() => {
@@ -329,18 +342,60 @@ export async function setupSiteAction(
  */
 export async function setupInitAction(
   _prev: InitSetupResult | null,
-  _formData: FormData,
+  formData: FormData,
 ): Promise<InitSetupResult> {
+  // 进度上报：导入 3.8 万期历史数据要十几秒，页面不能只有一个转圈的按钮。
+  const progress = createProgressReporter(
+    String(formData.get('progressId') ?? ''),
+    4,
+  );
   try {
+    progress?.update(5, '正在建表…');
     await ensureSchema();
+    progress?.update(18, '正在写入种子数据…');
     const result = await seedDatabase(pool);
     const [tables] = await pool.query('SHOW TABLES');
 
     // 历史数据包（开奖历史）：目录里放了 ZIP 就顺手导进来。
     // 种子（彩种/设置/计划）已经落库，即使数据包有问题也不该让初始化失败 ——
     // 失败如实报告，运维还能去后台手动上传。
-    const seedFiles = findSeedDataFiles(seedDataDirs());
-    const seedData = await importSeedData(pool, seedFiles);
+    const seedDirs = seedDataDirs();
+    progress?.update(30, '正在查找历史数据包…');
+    const seedFiles = findSeedDataFiles(seedDirs);
+    if (seedFiles.length === 0) {
+      // ⚠ 明确告诉用户「没找到数据包」以及**去哪里找** ——
+      // 早先这里是静默跳过：页面显示「导入 0 期」，用户根本不知道
+      // 是数据包没找到还是文件坏了（实测踩过：备份就在 data/backups 里，
+      // 但那个目录不在搜索路径里）。
+      console.warn(
+        `[setup] 没有找到历史数据包（找过：${seedDirs.join('、')}）。`
+        + '把 lottery-backup*.zip 放进其中任一目录，或之后在后台「备份与迁移」上传。',
+      );
+      progress?.update(88, '没有找到历史数据包（可稍后从后台上传）');
+    }
+    const seedData = await importSeedData(
+      pool,
+      seedFiles,
+      undefined,
+      (info) => {
+        // 导入阶段占 35%–90%：解压/解析 → 写库。
+        const span = 55;
+        const base = 35;
+        const offset = info.phase === 'read' ? 0 : info.phase === 'parse' ? 0.35 : 0.7;
+        const percent = base + span * ((info.index + offset) / Math.max(1, info.total));
+        const stage = info.phase === 'read'
+          ? `正在读取数据包 ${info.index + 1}/${info.total}…`
+          : info.phase === 'parse'
+            ? `正在解析 ${info.file}…`
+            : `正在写入数据库（${info.file}）…`;
+        const detail = info.phase === 'parse'
+          ? `已解析 ${(info.draws ?? 0).toLocaleString('zh-CN')} 期`
+          : info.phase === 'import'
+            ? `已写入 ${(info.imported ?? 0).toLocaleString('zh-CN')} 期`
+            : '';
+        progress?.update(percent, stage, detail);
+      },
+    );
 
     // 标记初始化完成：写进 .env（不是数据库）。
     //
@@ -351,17 +406,23 @@ export async function setupInitAction(
     // 「还没有任何账号」时工作），未认证的人抢先调用它就能把向导锁死 ——
     // 标记一写，第 ② 页就再也建不了管理员了（DoS）。
     // 有管理员才写，语义也更准确：初始化完成 = 有管理员 + 种子齐了。
+    progress?.update(94, '正在写入初始化完成标记…');
     const adminCount = await countAdmins(pool).catch((error) => {
       console.error('[setup] 查询管理员数量失败：', error);
       return 0;
     });
     let marked = false;
+    let markerWritten = true;
     if (adminCount > 0) {
-      markSetupCompletedInEnvFile();
+      markerWritten = markSetupCompletedInEnvFile();
       marked = true;
     } else {
       console.warn('[setup] 还没有管理员账号 —— 不写「初始化完成」标记（否则向导会被锁死）。');
     }
+    progress?.done(
+      marked ? '初始化完成' : '初始化完成（还差一个管理员账号）',
+      markerWritten ? '' : '「初始化完成」标记没能写进配置文件',
+    );
 
     return {
       ok: true,
@@ -371,10 +432,16 @@ export async function setupInitAction(
       trainPlans: result.trainPlansInserted,
       tables: (tables as unknown[]).length,
       marked,
+      // ⚠ 标记写不进去 → 代理的守卫会把整个站点挡在 /setup 前面（进不去后台）。
+      // 必须明确告诉操作员「把 .env 设为可写」。
+      markerWritten,
       seedData,
+      /** 找过哪些目录（页面要显示出来，用户才知道该把文件放哪）。 */
+      seedDirs,
     };
   } catch (error) {
     console.error('[setup] 初始化失败：', error);
+    progress?.fail('初始化失败', error instanceof Error ? error.message : String(error));
     const message = error instanceof Error ? error.message : String(error);
     if (/ECONNREFUSED|ER_ACCESS_DENIED|Cannot find module/i.test(message)) {
       return { ok: false, error: 'db_unavailable' };

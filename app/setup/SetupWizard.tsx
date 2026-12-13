@@ -1,6 +1,6 @@
 'use client';
 
-import { useActionState, useEffect, useState } from 'react';
+import { useActionState, useEffect, useMemo, useRef, useState } from 'react';
 import { useFormStatus } from 'react-dom';
 import {
   setupDatabaseAction, setupAdminAction, setupSiteAction, setupInitAction,
@@ -37,6 +37,99 @@ function Submit({ label }: { label: string }) {
     <button type="submit" className="setup-submit" disabled={pending}>
       {pending ? (<><span className="spinner" aria-hidden="true" />处理中…</>) : label}
     </button>
+  );
+}
+
+/** 服务端进度接口返回的形状（见 app/api/setup/progress/route.ts）。 */
+interface ProgressView {
+  step: number;
+  percent: number;
+  stage: string;
+  detail: string;
+  state: 'running' | 'done' | 'error' | 'unknown';
+}
+
+/** 生成一个进度 id（服务端用它写进度文件，客户端用它轮询）。 */
+function newProgressId(): string {
+  const g = globalThis.crypto;
+  // ⚠ crypto.randomUUID 只在**安全上下文**里有（https 或 localhost）。
+  // 用 IP + http 访问部署服务器时它是 undefined —— 所以要有兜底。
+  if (g && typeof g.randomUUID === 'function') return g.randomUUID();
+  return `p-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
+/**
+ * 长步骤的进度面板：进度条 + 当前在做什么 + 已用时。
+ *
+ * 为什么需要：第 ① 页要建 15 张表（约 17 秒），第 ④ 页要导入 3.8 万期
+ * 历史数据（约 16 秒）—— 都是同步的 server action，浏览器拿不到中间状态。
+ * 没有这个面板，用户只看到一个转圈的按钮，很容易以为卡住了而重复点击。
+ *
+ * 拿不到进度时的降级：只显示「已用时 N 秒」，不影响操作本身。
+ */
+function SetupProgressPanel({ progressId, fallback }: { progressId: string; fallback: string }) {
+  const { pending } = useFormStatus();
+  const [progress, setProgress] = useState<ProgressView | null>(null);
+  const [elapsed, setElapsed] = useState(0);
+  const startedAt = useRef(0);
+
+  useEffect(() => {
+    if (!pending) {
+      setProgress(null);
+      setElapsed(0);
+      startedAt.current = 0;
+      return;
+    }
+    startedAt.current = Date.now();
+    setElapsed(0);
+    let cancelled = false;
+    const tick = setInterval(() => {
+      setElapsed(Math.floor((Date.now() - startedAt.current) / 1000));
+    }, 1000);
+    const poll = async () => {
+      try {
+        const res = await fetch(`/api/setup/progress?id=${encodeURIComponent(progressId)}`, {
+          cache: 'no-store',
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as ProgressView;
+        if (!cancelled && typeof data?.percent === 'number') setProgress(data);
+      } catch {
+        // 网络抖动或服务端还没写 → 下次轮询再说（降级成只显示耗时）
+      }
+    };
+    void poll();
+    const pollTimer = setInterval(() => { void poll(); }, 900);
+    return () => {
+      cancelled = true;
+      clearInterval(tick);
+      clearInterval(pollTimer);
+    };
+  }, [pending, progressId]);
+
+  if (!pending) return null;
+  const percent = Math.max(2, Math.min(100, progress?.percent ?? 0));
+  return (
+    <div className="setup-progress" role="status" aria-live="polite">
+      <div
+        className="setup-progress-bar"
+        role="progressbar"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={percent}
+        aria-label="初始化进度"
+      >
+        <span style={{ width: `${percent}%` }} />
+      </div>
+      <p className="setup-progress-stage">
+        {progress?.stage || fallback}
+        {progress?.detail ? <span className="setup-progress-detail"> · {progress.detail}</span> : null}
+      </p>
+      <p className="setup-progress-meta">
+        已用时 {elapsed} 秒{progress ? ` · 进度 ${progress.percent}%` : ''}
+        {' · 不要刷新页面'}
+      </p>
+    </div>
   );
 }
 
@@ -86,6 +179,10 @@ export function SetupWizard({
   const [initState, initAction] = useActionState<InitSetupResult | null, FormData>(setupInitAction, null);
   const [notifyState, notifyAction] = useActionState<NotifySetupResult | null, FormData>(setupNotifyAction, null);
 
+  // 每一步一个进度 id：服务端用它写进度文件，客户端用它轮询。
+  // 换步就换新 id —— 免得第 ① 页的进度被第 ④ 页读到。
+  const progressId = useMemo(() => newProgressId(), [step]);
+
   useEffect(() => {
     if (dbState?.ok) setStep(2);
   }, [dbState]);
@@ -109,6 +206,7 @@ export function SetupWizard({
 
       {step === 1 ? (
         <form action={dbAction} className="setup-form">
+          <input type="hidden" name="progressId" value={progressId} />
           <h2>连接数据库</h2>
           <p className="muted">
             填写 MySQL 连接信息。保存后会写入 <code>{envPath}</code>
@@ -146,6 +244,7 @@ export function SetupWizard({
               请把配置文件改成可写，或手工把 MYSQL_* 补进去。
             </p>
           )}
+          <SetupProgressPanel progressId={progressId} fallback="正在连接数据库并建表（可能要十几秒）…" />
           <Submit label="测试连接并继续" />
         </form>
       ) : step === 2 ? (
@@ -182,8 +281,9 @@ export function SetupWizard({
           </p>
           <p className="muted">
             <strong>开奖历史</strong>：种子本身不含开奖历史。若把导出的备份 ZIP 放进
-            <code>/var/lib/lottery/seed/</code>（或 <code>seed-data/</code>）目录，
-            这里会一并导入；没有就跳过，之后也能在后台「备份与迁移」手动上传。
+            <code>/var/lib/lottery/seed/</code>、<code>seed-data/</code> 或
+            <code>data/backups/</code> 目录，这里会一并导入；
+            没有就跳过，之后也能在后台「备份与迁移」手动上传。
           </p>
 
           {initState?.ok && (
@@ -194,6 +294,23 @@ export function SetupWizard({
                   <strong>数据库里还没有管理员账号</strong>，所以没有写入「初始化完成」标记 ——
                   管理员账号建好之前，向导不会被锁死，但仍可以重跑这一步（幂等）。
                   请回到第 ② 页「创建管理员账号」。
+                </p>
+              )}
+              {initState.marked && !initState.markerWritten && (
+                <p className="setup-warning" role="alert">
+                  <strong>「初始化完成」标记没能写进配置文件</strong> ——
+                  站点会一直停在这个向导上（后台进不去）。
+                  请把配置文件 <code>{envPath}</code> 改成运行用户可写，然后重跑这一步。
+                </p>
+              )}
+              {initState.seedData.length === 0 && (
+                <p className="setup-warning" role="status">
+                  <strong>没有找到历史数据包</strong>，所以这次没有导入开奖历史
+                  （种子数据已经写好了，站点可以用，只是没有历史数据）。
+                  把 <code>lottery-backup*.zip</code> 放进下面任一目录后重跑这一步即可导入：
+                  <ul>
+                    {initState.seedDirs.map((dir) => (<li key={dir}><code>{dir}</code></li>))}
+                  </ul>
                 </p>
               )}
               <ul>
@@ -235,6 +352,8 @@ export function SetupWizard({
           )}
 
           <form action={initAction}>
+            <input type="hidden" name="progressId" value={progressId} />
+            <SetupProgressPanel progressId={progressId} fallback="正在建表、写入种子并导入历史数据（可能要二十几秒）…" />
             <Submit label={initState?.ok ? '重新初始化（幂等）' : '开始初始化'} />
           </form>
 
