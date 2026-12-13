@@ -63,7 +63,7 @@ const AUTO_INCREMENT_TABLES = ['jobs', 'users'];
  * 整个门禁的绝大部分时间都耗在这上面（不是测试本身慢）。
  * 改成一条多语句查询后实测降到 1.2 秒（快 7 倍）：
  *   · DELETE 是 DML，空表上几乎不花时间（TRUNCATE 要重建表 + 索引）
- *   · 15 张表 = 1 次往返，而不是 15 次
+ *   · 16 张表 = 1 次往返，而不是 15 次
  * 代价：DELETE 不重置 AUTO_INCREMENT → 用 AUTO_INCREMENT_TABLES 单独补。
  *
  * Why FK checks re-enabled in the catch block: if a statement in the middle

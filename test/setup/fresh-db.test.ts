@@ -14,7 +14,7 @@ import { mkdtempSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-// 全新库上建 15 张表的 DDL 实测要 ~17 秒（每个用例都要重建一次库），
+// 全新库上建 16 张表的 DDL 实测要 ~17 秒（每个用例都要重建一次库），
 // 默认 20 秒超时不够。
 vi.setConfig({ testTimeout: 90_000 });
 

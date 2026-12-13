@@ -177,7 +177,7 @@ export async function setupDatabaseAction(
     // ensureSchema 全是幂等的（CREATE TABLE IF NOT EXISTS / 补列 / 补索引），
     // 重复执行安全。
     try {
-      progress?.update(60, '正在建表（15 张表，DDL 比较慢）…');
+      progress?.update(60, '正在建表（16 张表，DDL 比较慢）…');
       await ensureSchema();
     } catch (schemaError) {
       console.error('[setup] 建表失败：', schemaError);

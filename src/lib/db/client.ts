@@ -1,6 +1,7 @@
 import { createPool, type Pool, type PoolConnection, type QueryValues } from 'mysql2/promise';
 import { getPoolConfig, describeDbConfig } from './config';
 import { SCHEMA, applyIndexes, applyMigrations } from './schema-mysql';
+import { recordSchemaVersion } from './schema-version';
 
 /**
  * MySQL 5.7 connection pool.
@@ -121,4 +122,7 @@ export async function ensureSchema(): Promise<void> {
   await pool.query(SCHEMA);
   await applyMigrations(pool);
   await applyIndexes(pool);
+  // 结构版本记账：只有**全部成功**才记（记了就是骗人）。
+  // 记完后台「系统状态」页就能看到「数据库版本 vs 程序期望版本」。
+  await recordSchemaVersion(pool);
 }

@@ -19,6 +19,6 @@ describe('test infrastructure smoke', () => {
     // games / draws / prize_tiers / winner_regions / users / jobs / model_train_jobs /
     // settings / login_attempts / audit_log / predict_runs / collect_plans /
     // train_plans / model_predictions / mcp_tokens
-    expect(rows).toHaveLength(15);
+    expect(rows).toHaveLength(16);
   }, 20_000);
 });

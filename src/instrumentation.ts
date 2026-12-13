@@ -90,7 +90,12 @@ export async function register(): Promise<void> {
   // 但一定要把原因说清楚：多半是数据库账号缺 CREATE / ALTER / INDEX 权限。
   try {
     await ensureSchema();
-    console.log('[boot] 数据库结构已自动更新（建表 / 补列 / 补索引，幂等）。');
+    const { getSchemaStatus } = await import('./lib/db/schema-version');
+    const status = await getSchemaStatus(pool).catch(() => null);
+    console.log(
+      '[boot] 数据库结构已自动更新（建表 / 补列 / 补索引，幂等）。'
+      + (status ? ` 结构版本：${status.dbVersion ?? '未记录'}（程序期望 ${status.appVersion}）` : ''),
+    );
   } catch (error) {
     console.error(
       '[boot] 数据库结构自动更新失败：', error,

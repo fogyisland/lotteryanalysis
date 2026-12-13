@@ -6,6 +6,7 @@ import {
   getSmtpConfig, type AlertsConfig, type PollConfig, type ScheduleConfig, type SmtpConfig,
 } from '../../../../src/lib/settings';
 import type { NotifyConfig } from '../../../../src/lib/notify/types';
+import { getSchemaStatus, type SchemaStatus } from '../../../../src/lib/db/schema-version';
 
 export const dynamic = 'force-dynamic';
 
@@ -53,9 +54,10 @@ export default async function SystemPage() {
   let lastTriggered: string | null = null;
   let runningJobs: Awaited<ReturnType<typeof listRunningJobs>> = [];
   let stats: Awaited<ReturnType<typeof queryDataStats>> | null = null;
+  let schema: SchemaStatus | null = null;
 
   if (dbOk) {
-    [info, jobCounts, schedule, poll, alerts, notify, smtp, lastTriggered, runningJobs, stats] =
+    [info, jobCounts, schedule, poll, alerts, notify, smtp, lastTriggered, runningJobs, stats, schema] =
       await Promise.all([
         queryDatabaseInfo(pool),
         countJobsByStatus(),
@@ -67,6 +69,7 @@ export default async function SystemPage() {
         getLastTriggeredDate(pool),
         listRunningJobs(),
         queryDataStats(pool),
+        getSchemaStatus(pool),
       ]);
   }
 
@@ -139,6 +142,38 @@ export default async function SystemPage() {
             <div><dt>最近采集</dt><dd>{formatDateTime(stats?.latestFetchAt ?? null)}</dd></div>
             <div><dt>内存占用</dt><dd>{formatBytes(process.memoryUsage().rss)}</dd></div>
           </dl>
+        </article>
+
+        <article className="system-card">
+          <h3>数据库结构版本</h3>
+          <dl className="system-list">
+            <div>
+              <dt>数据库当前版本</dt>
+              <dd>{schema?.dbVersion ?? '未记录（老库或刚建）'}</dd>
+            </div>
+            <div>
+              <dt>程序期望版本</dt>
+              <dd>{schema?.appVersion ?? '—'}</dd>
+            </div>
+            <div>
+              <dt>状态</dt>
+              <dd>
+                {schema?.upToDate
+                  ? '已是最新 ✓'
+                  : schema?.dbVersion
+                    ? '数据库比程序旧 —— 重启应用会自动补齐'
+                    : '未记录 —— 重启应用会自动建表并记录版本'}
+              </dd>
+            </div>
+            <div>
+              <dt>已应用版本</dt>
+              <dd>{(schema?.applied ?? []).join('、') || '—'}</dd>
+            </div>
+          </dl>
+          <p className="muted" style={{ marginTop: 10 }}>
+            每次启动应用都会自动把结构补到当前版本（建表 / 补列 / 补索引，全幂等），
+            并在这里记账 —— 不用手工跑迁移。
+          </p>
         </article>
       </div>
 

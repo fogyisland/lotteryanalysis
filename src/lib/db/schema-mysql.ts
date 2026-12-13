@@ -298,6 +298,20 @@ CREATE TABLE IF NOT EXISTS mcp_tokens (
     FOREIGN KEY (user_id) REFERENCES users(id)
     ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 结构版本账本：记录「这个库已经应用到哪个结构版本」。
+--
+-- 为什么要有：ensureSchema 的自动更新是「缺什么补什么」的自愈机制，
+-- 它保证功能正确，却回答不了运营的问题「我这套数据库是哪个版本？比程序旧还是新？」
+-- 后台「系统状态」页读这张表来显示版本对比。
+--
+-- 版本号在 src/lib/db/schema-version.ts 的 APP_SCHEMA_VERSION（改了结构就抬号）。
+-- 记完一次就不再变（INSERT IGNORE），applied_at 保留首次应用时间。
+CREATE TABLE IF NOT EXISTS schema_migrations (
+  version     VARCHAR(32)  NOT NULL PRIMARY KEY,
+  applied_at  DATETIME     NOT NULL,
+  note        VARCHAR(255) NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 `;
 
 /**
