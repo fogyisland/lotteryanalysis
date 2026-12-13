@@ -38,13 +38,22 @@ UP_DEST=/tmp/up python scripts/copy-to-up.py  # 改目标目录（默认 ./Up）
 上传与部署：
 
 ```bash
-tar -czf lottery-up-$(date +%Y%m%d).tar.gz Up/
+# 打包（Windows 用 scripts/make-tar.py —— 自带的 tar.exe 处理不了带括号/方括号的目录名）
+python scripts/copy-to-up.py --with-build
+python scripts/make-tar.py lottery-up-20261213-758fe02.tar.gz
+
 scp lottery-up-*.tar.gz user@server:/opt/
 # 服务器
 cd /opt/lottery && sudo -u lottery npm ci --omit=optional && sudo -u lottery npm run build
 sudo -u lottery cp -r .next/static .next/standalone/.next/
 sudo systemctl restart lottery
 ```
+
+> 📦 **交付包是自包含的**：开奖历史数据包（`data/backups/lottery-backup*.zip`，
+> 3.8 万期）就在包里 —— 解包即到位，初始化向导第 ④ 页会自动找到并导入，
+> 不用再单独 scp 一次数据文件。
+> 包名里带 git 短 SHA（`lottery-up-<日期>-<sha>.tar.gz`）：同名不同版是
+> 最容易踩的坑，核对版本一律用 `sha256sum`。
 
 > ⚠ **服务由 systemd 托管后，不要再手动 `npm run start`** —— 实例已经在跑，
 > 手动再起一个会撞端口（`EADDRINUSE`）。要看日志用
@@ -58,8 +67,10 @@ sudo systemctl restart lottery
 
 ```bash
 # 1. 解包 + 覆盖应用目录
-cd /www/lottery && tar -xzf lottery-up-20261212.tar.gz && cp -a Up/. . && rm -rf Up
-mkdir -p seed-data && mv lottery-backup-*.zip seed-data/
+cd /www/lottery && tar -xzf lottery-up-20261213-758fe02.tar.gz && cp -a Up/. . && rm -rf Up
+# 交付包是**自包含**的：开奖历史数据包就在包内的 data/backups/ 里，
+# 解包即到位，第 ④ 页会自动找到并导入（不用另外 scp）。
+chown -R lottery:lottery /www/lottery
 
 # 2. 装依赖 + 构建（纯 JS 后端：0 漏洞、少 390MB）
 rm -rf node_modules && sudo -u lottery npm ci --omit=optional
