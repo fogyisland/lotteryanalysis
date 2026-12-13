@@ -25,6 +25,9 @@ const SETUP_ERRORS: Record<string, string> = {
   schema_failed: '连接成功，但建表失败：数据库账号需要 CREATE / ALTER 权限（或该库是只读的）',
   invalid_name: '网站名称不能为空（不超过 64 字）',
   db_unavailable: '数据库还连不上，请回到第一步确认连接配置',
+  invalid_password_chars:
+    '这个数据库配置无法写进配置文件（某个值同时含 $、换行或单引号，且含引号/反斜杠）'
+    + '—— 请换一个值，或把密码放到宝塔的「环境变量」里（MYSQL_PASSWORD）',
   unknown: '操作失败，请重试',
 };
 
@@ -185,7 +188,14 @@ export function SetupWizard({
 
           {initState?.ok && (
             <div className="setup-summary">
-              <p><strong>初始化完成</strong></p>
+              <p><strong>{initState.marked ? '初始化完成' : '初始化完成（还差一步）'}</strong></p>
+              {!initState.marked && (
+                <p className="setup-warning" role="alert">
+                  <strong>数据库里还没有管理员账号</strong>，所以没有写入「初始化完成」标记 ——
+                  管理员账号建好之前，向导不会被锁死，但仍可以重跑这一步（幂等）。
+                  请回到第 ② 页「创建管理员账号」。
+                </p>
+              )}
               <ul>
                 <li>数据表：{initState.tables} 张</li>
                 <li>新增彩种：{initState.games} 个（共 8 个）</li>
@@ -213,9 +223,11 @@ export function SetupWizard({
                 它一次要跑 4–13 小时（8 个彩种串行），建议先自己跑一次单彩种
                 看看实际耗时，再去「后台 → 训练计划」里启用。
               </p>
-              <p>
-                <a href="/admin/login" className="setup-go-login">用管理员账号登录 →</a>
-              </p>
+              {initState.marked && (
+                <p>
+                  <a href="/admin/login" className="setup-go-login">用管理员账号登录 →</a>
+                </p>
+              )}
             </div>
           )}
           {initState && !initState.ok && (

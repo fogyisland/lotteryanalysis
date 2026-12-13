@@ -4,6 +4,8 @@ import { runScheduledCollect } from './run-scheduled';
 import { isPlanDue, listCollectPlans, markPlanRan, runCollectPlan, ymd } from './plans';
 import { dueTrainPlans, markTrainPlanRan, runTrainPlan } from '../train/plans';
 import { trainingAllowedHere } from '../train/backend';
+import { cancelTrainByPid } from '../train/runner';
+import { isTrainingProcess } from '../train/process-guard';
 import { finishTrainJob, listRunningTrainJobs, isTrainJobAlive } from '../train/db';
 import { writeAudit } from '../audit';
 import { pidAlive } from './pid-alive';
@@ -25,6 +27,17 @@ export interface TickResult {
   watchdogRecovered: number;
   backupTriggered: boolean;
 }
+
+/**
+ * 已经发过「训练计划启动失败」告警的键（`计划代码|日期`）。
+ *
+ * 为什么要有：runTrainPlan 遇到插行失败时**不抛异常**（抛出去会导致
+ * 每个 tick（60 秒）重试一次 + 每次都告警一次 → 无限告警轰炸），
+ * 而是把失败彩种通过 failedGames 带回给调用方。
+ * 于是告警的责任落到这里 —— 但也不能每个 tick 都发一遍：
+ * 每天每个计划**最多发一条**，避免轰炸又保证不会完全静默。
+ */
+const trainPlanFailureAlerted = new Set<string>();
 
 function parseHHmm(s: string, now: Date): Date | null {
   const m = s.match(/^(\d{2}):(\d{2})$/);
@@ -146,6 +159,26 @@ export async function tick(now: Date): Promise<TickResult> {
             await markTrainPlanRan(pool, plan.code, ymd(now));
             console.log(`[scheduler] 训练计划 ${plan.code} 今日彩种已全部训完`);
           }
+          // 启动失败的彩种 → 发一条告警（每天每计划最多一条）。
+          //
+          // ⚠ 不能完全静默：runTrainPlan 把插行失败**吞掉**（避免无限重试），
+          // 异常只写进了服务端日志 —— 运维会完全不知情「计划起不来」。
+          if (outcome.failedGames.length > 0) {
+            const alertKey = `${plan.code}|${ymd(now)}`;
+            if (!trainPlanFailureAlerted.has(alertKey)) {
+              trainPlanFailureAlerted.add(alertKey);
+              await fireWebhook(pool, {
+                source: 'lottery',
+                event: 'schedule_failed',
+                ts: now.toISOString(),
+                data: {
+                  error: `训练计划 ${plan.code} 启动失败：${outcome.failedGames.join(', ')}`,
+                  planCode: plan.code,
+                  failedGames: outcome.failedGames,
+                },
+              });
+            }
+          }
           if (outcome.jobUuids.length === 0) {
             // busy（别的训练在跑）或本轮没到下一个彩种 —— 下一个 tick 再来。
             continue;
@@ -191,6 +224,15 @@ export async function tick(now: Date): Promise<TickResult> {
   // 否则会出现「看门狗认为它死了、闸门认为它还活着」的错位。
   for (const job of await listRunningTrainJobs()) {
     if (isTrainJobAlive(job)) continue; // 还活着
+    // ⚠ 进程「活着但卡死」时（isTrainJobAlive 判为不活），必须**真的杀掉它** ——
+    // 只改状态的话，卡死的进程继续吃 CPU，而串行闸门已经放行第二个训练 →
+    // 两个 LSTM 抢 CPU/内存（正是闸门要防的事）。
+    //
+    // ⚠ 但要先确认这个 pid 确实是「我们那个」训练进程（pid 可能被系统回收复用，
+    // 误杀无辜进程在生产上是不能接受的事）。
+    if (job.pid !== null && isTrainingProcess(job.pid, job.jobUuid)) {
+      cancelTrainByPid(job.pid);
+    }
     await finishTrainJob(job.jobUuid, 'failed', 'watchdog: pid dead', 1);
     result.watchdogRecovered++;
   }

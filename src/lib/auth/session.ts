@@ -107,18 +107,27 @@ export function generateSessionSecret(): string {
  * 返回值：null = 已经有可用密钥（什么都没动）；字符串 = 新生成的密钥。
  */
 export function ensureSessionSecret(): string | null {
-  // ① 文件里已有可用密钥 → 采纳它（进程环境里没有也要用这一把）。
-  const fromFile = readEnvFile().SESSION_SECRET;
-  if (isUsableSessionSecret(fromFile)) {
-    if (process.env.SESSION_SECRET !== fromFile) {
-      process.env.SESSION_SECRET = fromFile;
-    }
-    return null;
-  }
-  // ② 进程环境里已有可用密钥 → 什么都不做。
+  // ① 进程环境里已有可用密钥 → 什么都不做。
+  //
+  // 优先级：**进程环境 > 文件**（与 db/config.ts 的约定一致）。
+  //
+  // 为什么不能反过来（文件优先）：容器/k8s 注入的环境变量、systemd 的
+  // EnvironmentFile、手工 export —— 这些都是运维**显式**给的，
+  // 优先级最高。反过来（文件优先）会在两边不一致时**覆盖掉**环境里那把，
+  // 于是所有已签发的 cookie 立刻失效（多副本部署则各认各的密钥）。
   if (hasSessionSecret()) return null;
 
-  // ③ 没有 → 生成一把，写进配置文件 + 当前进程。
+  // ② 文件里有可用密钥（standalone 下进程环境里没有）→ 采纳它。
+  //
+  // 必须采纳而不是重新生成：文件里那把才是权威（进程重启后读的还是它）。
+  // 重新生成会把所有已签发的 cookie 全部失效，而且每次打开 /setup 都会换一把。
+  const fromFile = readEnvFile().SESSION_SECRET;
+  if (isUsableSessionSecret(fromFile)) {
+    process.env.SESSION_SECRET = fromFile;
+    return null;
+  }
+
+  // ③ 都没有 → 生成一把，写进配置文件 + 当前进程。
   const secret = generateSessionSecret();
   process.env.SESSION_SECRET = secret;
   try {

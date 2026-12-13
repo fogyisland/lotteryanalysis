@@ -51,6 +51,44 @@ sudo systemctl restart lottery
 > `journalctl -u lottery -f`，要重启用 `sudo systemctl restart lottery`。
 > 应用端口固定 **6660**（dev / nginx upstream / systemd 单元三处一致）。
 
+### 用宝塔面板的 NodeJS 项目部署（不用 systemd）
+
+宝塔的「NodeJS 项目」自己拉起 `npm run start`，所以**不要**再装 systemd 单元
+（两个守护进程会抢同一个端口）。
+
+```bash
+# 1. 解包 + 覆盖应用目录
+cd /www/lottery && tar -xzf lottery-up-20261212.tar.gz && cp -a Up/. . && rm -rf Up
+mkdir -p seed-data && mv lottery-backup-*.zip seed-data/
+
+# 2. 装依赖 + 构建（纯 JS 后端：0 漏洞、少 390MB）
+rm -rf node_modules && sudo -u lottery npm ci --omit=optional
+sudo -u lottery npm run build
+
+# 3. 纯 JS 后端要手动开训练开关（install-systemd.sh 在这里用不上）
+grep -q LOTTERY_ALLOW_SLOW_TRAINING .env || echo "LOTTERY_ALLOW_SLOW_TRAINING=1" >> .env
+
+# 4. 换掉可能公开的密钥（.env.example 的占位串长 40 ≥ 32，会被当合法密钥）
+sed -i "s|^SESSION_SECRET=.*|SESSION_SECRET=$(openssl rand -base64 48)|" /www/lottery/.env
+```
+
+宝塔「NodeJS 项目」里的配置：
+
+| 项 | 值 | 原因 |
+|---|---|---|
+| 项目目录 | `/www/lottery` | |
+| 启动选项 | `npm run start` | |
+| 端口 | `6660` | 与 nginx upstream 一致 |
+| 环境变量 | `NODE_ENV=production`、`NEXT_TELEMETRY_DISABLED=1` | |
+| 运行用户 | `lottery` | 与 `sudo -u lottery npm ci` 一致，否则文件属主会乱 |
+
+> ⚠ **不要设 `PORT`** —— 宝塔的 `-p 6660` 会覆盖 `PORT`，两者不一致时行为
+> 取决于启动顺序，最坏情况监听到 3000（和服务器上另一个服务撞端口）。
+> ⚠ **不要设 `LOTTERY_ENV_FILE`** —— 让它用默认（应用目录下的 `.env`），
+> 否则初始化向导会把配置写到别的地方去。
+> ⚠ 纯 JS 后端还要在 `.env` 里加 `LOTTERY_ALLOW_SLOW_TRAINING=1`，
+> 否则训练脚本会直接拒绝（退出码 2）。
+
 ### 服务器端的两个硬性前提
 
 > 部署命令统一是 **`npm ci --omit=optional`**：跳过 `better-sqlite3`
@@ -242,18 +280,26 @@ openssl rand -base64 48
 > | `src/lib/db/setup-config.ts` 的 `parseEnvFile` | 应用自己读配置（兜底） |
 > | `src/lib/mcp/load-env.ts` 的 `parseEnvContent` | 命令行脚本（已复用上面那个） |
 >
-> **写入时值一律加引号**（`formatEnvValue`，默认**单引号**）：
-> 密码里含空格 / `#` / 引号时，裸写 `KEY=value` 会被读坏 ——
-> 尾随空格被 trim 吃掉、`my #pass` 被当行尾注释截断、含换行还会**破坏文件结构**。
+> **写入时值一律加引号**（`formatEnvValue`），规则如下（实测得出，不是猜的）：
+>
+> | 值里含 | 写成 | 为什么 |
+> |---|---|---|
+> | 什么都没有 | `'value'` | 单引号在 dotenv 与 systemd 里都是**纯字面量** |
+> | 空格 / `#` / `"` / `\` | `'value'` | 同上（单引号里全是字面量） |
+> | `$` | `"pa\$ss"` | ⚠ **单引号挡不住 dotenv-expand 的展开**：实测 `K='pa$ss'` 被 Next.js 读成 **`pa`**（`$ss` 被当成变量展开成空串）→ 「写 A 读成 B」→ 连不上库。`\$` 是 dotenv 与 systemd 都认的转义 |
+> | 换行 / 单引号 | `"a\nb"` / `"a'b"` | 单引号装不下这两种内容 → 退双引号（只转义 `\n` `\r` `\$`） |
+> | `$` 或换行或单引号 **且**还有 `"` 或 `\` | **写不了** | 双引号形式里 dotenv **不解** `\"` 与 `\\`（systemd 解）→ 两边读出的值必然不同。向导会直接报错，请改用宝塔「环境变量」传 `MYSQL_PASSWORD` |
 >
 > 为什么用单引号：实测 **dotenv 与 systemd 对 `\"` `\\` 的转义规则相反**
 > （dotenv 只解 `\n` `\r`，systemd 还解 `\"` `\\` `\t`）——
 > 而**单引号在两边都是纯字面量** → 引号内的空格、`#`、反斜杠、制表符都原样保留。
-> 实测（WSL + Next.js 加载器）：7/7 个刁钻值四方读出来一字不差。
 >
-> 手写配置时也建议加单引号：`MYSQL_PASSWORD='my #pass'`。
-> 值里同时含单引号与引号/反斜杠时只能退回双引号，此时 dotenv 与 systemd 读出的值
-> 会不一致（极罕见，写入时会打警告）。
+> 手写配置时也建议照上面的表：`MYSQL_PASSWORD='my #pass'`；
+> 含 `$` 的密码要写成 `MYSQL_PASSWORD="pa\$ss"`。
+>
+> 应用自己的 `parseEnvFile` 已经**逐条与真正的 dotenv 对照过**
+> （`test/setup/env-dotenv-parity.test.ts`，30 组用例对着 `@next/env` 跑）——
+> 两边读出的键值对必须一模一样，否则就会出现「页面显示 A、实际连库用 B」。
 
 > 💡 本地开发时配置仍在项目根目录的 `.env`（`LOTTERY_ENV_FILE` 没设时的默认值）。
 
@@ -1021,6 +1067,14 @@ LOTTERY_CPU_MAX_RATIO=0.5   # 只用一半，留一半给系统（0..1，默认 
 > ```
 >
 > 用后台页面「训练计划」停用也行。
+
+> 💡 **训练卡死了怎么办**：判据是「**训练日志 30 分钟没有更新**」（每轮写一次，
+> 原生约 19 秒/轮、纯 JS 约 57 秒/轮），不是「跑了多久」——
+> 一次合法的训练可以很长（500 轮 ≈ 7.9 小时），用总时长去判会误杀正常训练。
+> 判定为卡死后：看门狗**真的把那个进程杀掉**（否则它继续吃 CPU，而串行闸门
+> 已经放行第二个训练 → 两个 LSTM 抢 CPU/内存），并把任务标成 failed。
+> 杀之前会核对 `/proc/<pid>/cmdline` 里有没有这个任务号 ——
+> pid 可能被系统回收复用，误杀无辜进程在生产上是不能接受的事。
 
 采集任务的空响应分三态（`fetched` / `no_data` / `failed`），判定依据是彩种的
 开奖时间表：

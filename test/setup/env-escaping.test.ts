@@ -35,6 +35,10 @@ describe('值转义（写 → 读往返）', () => {
     ['像注释的值', '#not-a-comment'],
     ['含等号', 'a=b'],
     ['中文与 emoji', '密码🔐中文'],
+    ['含 $ 符号', 'pa$ss'],
+    ['含 $ 与变量引用', 'pa${ss}word'],
+    ['含 $ 与大括号', 'a$b}c'],
+    ['含单引号', "it's"],
   ];
 
   for (const [label, value] of cases) {
@@ -49,6 +53,33 @@ describe('值转义（写 → 读往返）', () => {
     });
   }
 
+  it('含 $ 的值必须用双引号 + \\$（单引号挡不住 dotenv-expand 的展开）', () => {
+    // ⚠ 实测：K='pa$ss' → Next.js 的加载器读出来是 **pa**（$ss 被当成变量
+    // 展开成空串）→ 「写 A 读成 B」→ 连不上库。
+    // 双引号 + \$ 是唯一两边都认的写法（systemd 也认）。
+    expect(formatEnvValue('pa$ss')).toBe('"pa\\$ss"');
+    expect(parseEnvFile(`MYSQL_PASSWORD=${formatEnvValue('pa$ss')}`).MYSQL_PASSWORD).toBe('pa$ss');
+  });
+
+  it('无法无损表示的组合 → 直接报错（而不是写一个注定读不回的密码）', () => {
+    // 含 $ 又含引号/反斜杠：双引号形式里 dotenv 不解 \" 与 \\（systemd 解）
+    // → 两边读出的值必然不同 → 写出来也是错的。
+    expect(() => formatEnvValue('pa$"ss')).toThrow();
+    expect(() => formatEnvValue('pa$\\ss')).toThrow();
+    // 含单引号又含双引号：单引号装不下，双引号里的 \" 又是上面那个问题。
+    expect(() => formatEnvValue(`a'b"c`)).toThrow();
+    // 含单引号又含反斜杠：同理。
+    expect(() => formatEnvValue(`a'b\\c`)).toThrow();
+  });
+
+  it('只含引号或只含反斜杠（不含 $ / 换行 / 单引号）→ 单引号装得下，不报错', () => {
+    // 单引号形式里 " 与 \ 都是字面量 → 三个解析器读出来一致 ✓
+    expect(formatEnvValue('pa"ss')).toBe(`'pa"ss'`);
+    expect(formatEnvValue('pa\\ss')).toBe(`'pa\\ss'`);
+    expect(parseEnvFile(`MYSQL_PASSWORD=${formatEnvValue('pa"ss')}`).MYSQL_PASSWORD).toBe('pa"ss');
+    expect(parseEnvFile(`MYSQL_PASSWORD=${formatEnvValue('pa\\ss')}`).MYSQL_PASSWORD).toBe('pa\\ss');
+  });
+
   it('写出来的形式：默认单引号（三个解析器都按字面量读）', () => {
     expect(formatEnvValue('abc')).toBe("'abc'");
     expect(formatEnvValue('my #pass')).toBe("'my #pass'");
@@ -56,6 +87,7 @@ describe('值转义（写 → 读往返）', () => {
     expect(formatEnvValue('a\\b')).toBe("'a\\b'");
     // 含换行/单引号 → 退回双引号 + 转义
     expect(formatEnvValue('a\nb')).toBe('"a\\nb"');
+    expect(formatEnvValue(`a'b`)).toBe(`"a'b"`);
   });
 
   it('单引号里的 # 不是行尾注释', () => {
@@ -114,6 +146,9 @@ describe('与 Next.js 自己的 dotenv 加载器一致', () => {
       MYSQL_NEWLINE: 'line1\nline2',
       MYSQL_TAB: 'tab\there',
       MYSQL_TRAILING: 'trailing ',
+      // ⚠ 含 $ 的值：单引号挡不住 dotenv-expand 的展开（会被读成别的值）
+      MYSQL_DOLLAR: 'pa$ss',
+      MYSQL_DOLLAR_BRACE: 'pa${ss}word',
     };
     const dir = mkdtempSync(join(tmpdir(), 'envfmt-'));
     try {
@@ -124,7 +159,9 @@ describe('与 Next.js 自己的 dotenv 加载器一致', () => {
       );
       const { loadEnvConfig } = await import('@next/env');
       for (const key of Object.keys(values)) delete process.env[key];
-      loadEnvConfig(dir, false);
+      // forceReload=true：loadEnvConfig 会缓存首次结果，不强制重载的话
+      // 第二次调用会直接返回上一次的（换目录也没用）。
+      loadEnvConfig(dir, false, console, true);
       for (const [key, expected] of Object.entries(values)) {
         expect(process.env[key], `Next.js 加载器读 ${key} 不一致`).toBe(expected);
       }

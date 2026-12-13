@@ -138,6 +138,18 @@ export async function deleteUser(db: Db, userId: number): Promise<void> {
 }
 
 /**
+ * 按邮箱查用户（找不到返回 null）。
+ *
+ * 用途：初始化向导第 ② 页要区分「这个邮箱的管理员已经存在」（可以跳过）
+ * 与「库里是**别人**的管理员、本次填的邮箱根本不存在」（不能跳过，
+ * 否则运维填的账号建不出来、最后没有后台账号）。
+ */
+export async function findUserByEmail(db: Db, email: string): Promise<UserRow | null> {
+  const [rows] = await db.query('SELECT * FROM users WHERE email = ?', [email]);
+  return firstRow<UserRow>(rows) ?? null;
+}
+
+/**
  * 开放注册：任何人都可以注册个人账号。
  * 首个用户自动成为 admin（用于初始化系统），后续用户均为 member。
  */

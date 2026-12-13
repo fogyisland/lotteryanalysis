@@ -7,12 +7,17 @@
 // 这里统一转成**本地时区**再落库 —— 应用里所有时间戳必须落在同一个时区里。
 //
 // 为什么不直接截 ISO 串（= UTC）：那会出现三个时区混用 ——
-//   · finished_at：应用的 UTC（本文件）
-//   · started_at：MySQL 的 DEFAULT CURRENT_TIMESTAMP（= MySQL 服务器时区）
+//   · finished_at / started_at：应用的**本地**墙上时间（本文件）
+//   · 其它列（users.last_login_at、settings.updated_at…）：MySQL 的 NOW()
+//     （= MySQL 服务器时区）—— 这些列**只跟 NOW() 比**，所以自洽 ✓
 //   · 「今天训过」的判定：应用的**本地**日期（ymd(now)）
 // 在「MySQL 在 UTC、容器在 Asia/Shanghai」这种最常见的组合下，
 // 每天 00:00–08:00 这段窗口里 DATE(started_at) 永远不等于本地日期
 // → 「今天已训过」判定失效 → 周计划反复重训同一个彩种，其余彩种轮不到。
+//
+// ⚠ 规矩：**凡是应用写的时间戳，一律用本函数**（本地墙上时间）；
+// **凡是 MySQL 写的时间戳，一律用 NOW()** ——
+// 两者**不要混在一张表的不同列里再互相比较**（混了就会差一个时区差）。
 export function toMySQLDatetime(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) {

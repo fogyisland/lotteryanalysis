@@ -16,11 +16,19 @@ import { isDbConfigured } from './src/lib/db/config';
 function isSetupExempt(pathname: string): boolean {
   if (pathname === '/setup' || pathname.startsWith('/setup/')) return true;
   if (pathname === '/admin/login' || pathname === '/admin/logout') return true;
-  if (pathname.startsWith('/api/')) return true;
+  // ⚠ 用 `=== '/api' || startsWith('/api/')` —— 只写 startsWith('/api/')
+  // 的话，直接访问 `/api` 会被 302 到 /setup（HTML），
+  // 而客户端期望的是 JSON 错误。
+  if (pathname === '/api' || pathname.startsWith('/api/')) return true;
   if (pathname.startsWith('/_next/')) return true;
   // Next 生成的图标 / OG 图没有扩展名（/icon?<id>、/opengraph-image?<id>），
   // 靠「带扩展名」判不出来，得显式列出来。
+  //
+  // ⚠ apple-icon / twitter-image 也是 Next 的 metadata 约定路由，
+  // 漏了它们的话：将来加了 app/apple-icon.tsx，未初始化时这个请求会被
+  // 302 到 /setup → 客户端拿到的是 HTML 而不是图标 → 图标裂掉。
   if (pathname === '/icon' || pathname === '/opengraph-image') return true;
+  if (pathname === '/apple-icon' || pathname === '/twitter-image') return true;
   // favicon.ico / *.svg 之类
   if (/\.[a-z0-9]+$/i.test(pathname)) return true;
   return false;

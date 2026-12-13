@@ -83,46 +83,61 @@ export function envFilePath(): string {
  *   · `my #pass` 被当成行尾注释截断 → 密码只剩 `my`；
  *   · 含换行 → **配置文件结构被破坏**（后面的行变成独立的键）。
  *
- * ## 为什么用单引号
+ * ## 几个解析器的转义规则**互不相同**（实测）
  *
- * 同一个文件被**四个解析器**读，规则必须一致：
- *   · Next.js 的 dotenv 16.x（`next start` / `next dev` 用的就是它）
- *   · systemd 的 `EnvironmentFile=` 解析器
- *   · 本模块的 parseEnvFile（应用自己读配置）
- *   · src/lib/mcp/load-env.ts 的 parseEnvContent（现已复用本模块）
+ * | 写法 | systemd | dotenv（Next.js 用的） |
+ * |---|---|---|
+ * | `K='pa$ss'` 单引号 | `pa$ss` ✓ | **`pa`** ✗（dotenv-expand 会展开 $，引号不阻止） |
+ * | `K="pa$ss"` 双引号 | `pa$ss` ✓ | **`pa`** ✗ |
+ * | `K=pa\$ss` 裸值 + `\$` | `pa$ss` ✓ | `pa$ss` ✓ |
+ * | `K="pa\$ss"` 双引号 + `\$` | `pa$ss` ✓ | `pa$ss` ✓ |
  *
- * 实测两者的转义规则**并不一致**：
- *   · dotenv 16.3.1：双引号里**只**解 `\n` 与 `\r`，`\"` `\\` `\t` 原样保留；
- *   · systemd：双引号里解 `\"` `\\` `\n` `\r` `\t` …
- *   → 同一个 `\"`，两边读出来**不一样**。
+ * → **含 `$` 必须用双引号 + `\$`**（dotenv-expand 的 `_resolveEscapeSequences`
+ * 会把 `\$` 还原成 `$`；systemd 也认）。
+ * → **含 `"` 或 `\` 必须用单引号**（两边都按字面量读；双引号形式里 dotenv
+ *   不解 `\"` 与 `\\`，与 systemd 相反）。
  *
- * 而**单引号在两边都是纯字面量**（dotenv 的单引号分支不做任何反转义，
- * systemd 的单引号也是字面量）→ 引号内的空格、`#`、反斜杠、制表符都原样保留 ✓
+ * ## 无法无损表示的组合 → **拒绝并报错**
  *
- * 例外：值里**同时**有单引号和换行/回车时，单引号装不下（换行会破坏文件结构），
- * 只能退回双引号 + 转义 —— 这时 dotenv 读到的 `\"` `\\` 会比原值多一个反斜杠
- * （极罕见，写的时候会给警告）。
+ * 需要双引号形式的值（含 `$` / 换行 / 单引号）如果**同时**含 `"` 或 `\`，
+ * 就无法无损表示：双引号形式里 dotenv 不解 `\"` 与 `\\`，而 systemd 解
+ * → 两边读出的值必然不同。写一个注定读不回的密码比直接报错更糟，
+ * 所以这里抛错，让第 ① 页把原因告诉操作员。
+ *
+ * 操作员可以改用进程环境变量（宝塔「环境变量」/ systemd EnvironmentFile）绕过。
  */
 export function formatEnvValue(value: string): string {
-  if (/['\n\r]/.test(value)) {
-    // 双引号兜底：值里含单引号（或换行）时单引号装不下。
-    // 而 dotenv 与 systemd 对 \" \\ 的处理**相反** → 这两种字符同时出现时
-    // 两边读出的值会不一致，值又含单引号时只能双引号 —— 极少见的组合，
-    // 写的时候给个警告。
-    if (/["\\]/.test(value)) {
-      console.warn(
-        '[env-config] 值里同时含单引号与引号/反斜杠，只能用双引号包裹 —— '
-        + 'dotenv 与 systemd 对 \\" \\ 的转义规则不同，两边读出的值会不一致。',
-      );
-    }
+  const hasDollar = value.includes('$');
+  const hasQuoteOrSlash = /["\\]/.test(value);
+  const hasNewline = /[\n\r]/.test(value);
+  const hasSingleQuote = value.includes("'");
+
+  // 需要双引号形式的条件：含 $（要 \$ 转义）、含换行（要 \n \r）、含单引号。
+  const needsDoubleQuotes = hasDollar || hasNewline || hasSingleQuote;
+
+  if (needsDoubleQuotes && hasQuoteOrSlash) {
+    // 双引号形式里 dotenv 不解 \" 与 \\（systemd 解）→ 必然读不一致。
+    const reasons: string[] = [];
+    if (hasDollar) reasons.push('$');
+    if (hasNewline) reasons.push('换行');
+    if (hasSingleQuote) reasons.push("'");
+    throw new Error(
+      `这个值同时包含「${reasons.join('、')}」与引号/反斜杠，`
+      + '无法在配置文件的多种解析规则下无损表示'
+      + '（dotenv 会展开 $，而 dotenv 与 systemd 对引号的转义规则相反）。'
+      + '请换一个值，或把它放到进程环境变量里（宝塔「环境变量」/ systemd EnvironmentFile）。',
+    );
+  }
+
+  if (needsDoubleQuotes) {
+    // 双引号形式：只转义三方都认的 \$ \n \r（\" 与 \\ 只有 systemd 认）。
     const escaped = value
-      .replace(/\\/g, '\\\\')
-      .replace(/"/g, '\\"')
+      .replace(/\$/g, '\\$')
       .replace(/\n/g, '\\n')
       .replace(/\r/g, '\\r');
     return `"${escaped}"`;
   }
-  // 单引号：三个解析器都按字面量读 ✓
+  // 单引号：三方都按字面量读 ✓
   return `'${value}'`;
 }
 
@@ -132,43 +147,122 @@ export function formatEnvValue(value: string): string {
  * 规则**严格对齐 dotenv 16.x**（Next.js 用的就是它）：
  *   · 双引号：去掉外层引号后，**只**把 `\n` 与 `\r` 换成真实字符；
  *   · 单引号：去掉外层引号，内容按字面量；
- *   · 无引号：去掉行尾注释（` #` 之后）。
+ *   · 反引号：按字面量；
+ *   · 无引号：去掉行尾注释（`#` 之后，# 无需前面有空格）；
+ *   · 引号可以**跨行**（dotenv 的 `[^"]*` 能匹配换行）；
+ *   · `\$` 还原成 `$`（dotenv-expand 的 _resolveEscapeSequences）。
  *
  * 为什么必须对齐：同一份文件被 Next.js 的加载器与应用自己各读一次，
  * 两边读出来的值必须一模一样 —— 否则会出现「页面上显示的是 A，
  * 实际连库用的是 B」这种极难查的问题。
+ *
+ * 对齐不是靠「照着文档写」，而是靠 test/setup/env-dotenv-parity.test.ts
+ * 逐条与**真正的** dotenv（@next/env 内置的那份）对照跑。
  */
 export function parseEnvFile(content: string): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const rawLine of content.split(/\r?\n/)) {
-    const line = rawLine.trim();
+  const lines = content.split(/\r?\n/);
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = (lines[index] ?? '').trim();
     if (!line || line.startsWith('#')) continue;
     const withoutExport = line.startsWith('export ') ? line.slice(7).trim() : line;
+
+    // 分隔符：dotenv 接受 `=` 或 `:`（冒号形式要求冒号后有空白）。
+    //
+    // ⚠ `=` 优先于 `:`：值里带冒号很常见（URL、端口、时区），
+    //   `MYSQL_URL=mysql://u:p@h` 必须按 `=` 切，不能按 `:` 切。
     const eq = withoutExport.indexOf('=');
-    if (eq <= 0) continue;
-    const key = withoutExport.slice(0, eq).trim();
+    const colon = withoutExport.indexOf(':');
+    let key: string;
+    let rawValue: string;
+    if (eq >= 0 && (colon < 0 || eq < colon)) {
+      key = withoutExport.slice(0, eq).trim();
+      rawValue = withoutExport.slice(eq + 1);
+    } else if (colon >= 0 && /^\s/.test(withoutExport.slice(colon + 1))) {
+      // 冒号形式：dotenv 要求冒号后至少一个空白（`A:value` 它不认，整行跳过）
+      key = withoutExport.slice(0, colon).trim();
+      rawValue = withoutExport.slice(colon + 1);
+    } else {
+      continue;
+    }
+    if (!key) continue;
     // 键名规则与 dotenv 一致：`[\w.-]+`（ASCII 字母数字下划线、点、短横线）。
     // 不合法的行整行跳过 —— `BAD KEY=1`、`好=2`、`=novalue` 都不该进结果。
     //
     // 为什么必须一样：同一份文件被 dotenv（Next.js 的加载器）与本模块各读一次，
     // 键名规则不同的话，两边看到的键集合就不一样。
     if (!/^[\w.-]+$/.test(key)) continue;
-    let value = withoutExport.slice(eq + 1).trim();
-    // 去掉行尾注释（引号内不算）
-    if (!/^["']/.test(value)) {
-      const hash = value.indexOf(' #');
+    let value = rawValue.trim();
+
+    const quote = value[0];
+    if (quote === '"' || quote === "'" || quote === '`') {
+      // 引号值**可以跨行**（dotenv 的 `[^"]*` 能匹配换行）：
+      // 没找到收尾引号就把后面的行接上，直到找到为止。
+      //
+      // 为什么重要：手写的 .env 里一个跨行的值（比如证书），
+      // dotenv 读出完整的多行值，本模块若只读第一行 → 两边不一致 →
+      // 「显示 A、用 B」。
+      let end = findClosingQuote(value, quote);
+      let spansLines = false;
+      if (end === -1) {
+        let combined = value;
+        let cursor = index;
+        while (cursor + 1 < lines.length) {
+          cursor += 1;
+          combined += `\n${lines[cursor] ?? ''}`;
+          end = findClosingQuote(combined, quote);
+          if (end !== -1) break;
+        }
+        index = cursor; // 消费掉接上的那些行
+        value = combined;
+        spansLines = true;
+        if (end === -1) continue; // 没有收尾引号 → dotenv 也解析不出这一行
+      }
+      const inner = value.slice(1, end);
+      const after = value.slice(end + 1);
+      if (/^\s*(?:#.*)?$/.test(after)) {
+        // 双引号：与 dotenv 一致 —— 只解 \n 与 \r；
+        // 单引号 / 反引号：字面量（不反转义）。
+        value = quote === '"' ? inner.replace(/\\n/g, '\n').replace(/\\r/g, '\r') : inner;
+      } else if (spansLines) {
+        continue; // 跨行值的尾部不合法 → dotenv 也认不出这一行
+      } else {
+        // ⚠ dotenv 的**回退**：收尾引号后面跟了别的字符（`A="abc"xyz`）时，
+        // 它会放弃引号形式，把整行当**未加引号的裸值**（去掉行尾注释），
+        // 于是值是 `"abc"xyz`（**带引号**）。
+        // 不跟着回退就会变成「dotenv 认、我这行不认」→ 两边键集合不同。
+        const hash = value.indexOf('#');
+        value = (hash >= 0 ? value.slice(0, hash) : value).trim();
+      }
+    } else {
+      // 无引号：# 之后是行尾注释（dotenv 里 # 无需前面有空格就开始注释）
+      const hash = value.indexOf('#');
       if (hash >= 0) value = value.slice(0, hash).trim();
     }
-    if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) {
-      // 双引号：与 dotenv 一致 —— 只解 \n 与 \r
-      value = value.slice(1, -1).replace(/\\n/g, '\n').replace(/\\r/g, '\r');
-    } else if (value.length >= 2 && value.startsWith("'") && value.endsWith("'")) {
-      // 单引号：字面量（不反转义）
-      value = value.slice(1, -1);
-    }
+    // dotenv 的 _resolveEscapeSequences：对**所有**值把 \$ 还原成 $
+    // （它会在 expand 阶段统一做，与引号形式无关）。
+    value = value.replace(/\\\$/g, '$');
     if (key) out[key] = value;
   }
   return out;
+}
+
+/**
+ * 找出引号值的收尾引号位置（-1 = 没找到）。
+ *
+ * 反斜杠转义的字符（\" \\ \' \`）不算收尾 —— 与 dotenv 的
+ * `(?:\\"|[^"])*` 一致。
+ */
+function findClosingQuote(text: string, quote: string): number {
+  for (let i = 1; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === '\\') {
+      i += 1; // 跳过被转义的那个字符
+      continue;
+    }
+    if (ch === quote) return i;
+  }
+  return -1;
 }
 
 /** 读取 .env（文件不存在返回空对象）。 */
@@ -244,7 +338,10 @@ export function updateEnvFile(values: Record<string, string>): EnvWriteStrategy 
 
   // 追加还没写过的键
   for (const [key, value] of Object.entries(values)) {
-    if (!replaced.has(key)) outLines.push(`${key}=${formatEnvValue(value)}`);
+    // ⚠ `?? ''` 必须两处一致：上面替换已有键时用的是 `values[key] ?? ''`，
+    // 这里如果直接用 value，传进来 undefined 就会写出 `'undefined'` 这个
+    // 字面字符串 —— 一个看起来正常、实际连不上库的配置。
+    if (!replaced.has(key)) outLines.push(`${key}=${formatEnvValue(value ?? '')}`);
   }
 
   const next = `${outLines.join('\n').replace(/\n+$/, '')}\n`;
@@ -291,6 +388,25 @@ export function markSetupCompletedInEnvFile(): void {
     updateEnvFile({ [SETUP_COMPLETED_KEY]: 'true' });
   } catch (error) {
     console.error('[env-config] 写入初始化完成标记失败（下次打开 /setup 仍会显示向导）：', error);
+  }
+}
+
+/**
+ * **清掉**「初始化完成」标记。
+ *
+ * 什么时候用：「标记还在，但数据库连接配置没了」的死局 ——
+ *   · 第 ① 页允许重新配置数据库（见 setup/actions.ts 的 already_initialized 判断）；
+ *   · 但第 ②、③ 页都被标记挡着 → 管理员账号建不出来 → 依然是死局。
+ * 重新配置数据库 = 「从头再来」的明确动作，所以顺手把标记清掉，
+ * 让整个向导能重走一遍（第 ④ 页跑完会重新写上标记）。
+ *
+ * 写失败不算致命：最坏情况是第 ② 页继续被挡着（提示去 .env 手工删一行）。
+ */
+export function clearSetupCompletedInEnvFile(): void {
+  try {
+    updateEnvFile({ [SETUP_COMPLETED_KEY]: 'false' });
+  } catch (error) {
+    console.error('[env-config] 清除初始化完成标记失败（请手工删除 .env 里的 SETUP_COMPLETED 行）：', error);
   }
 }
 

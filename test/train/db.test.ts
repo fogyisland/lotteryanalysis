@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { mkdtempSync, writeFileSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { spawn } from 'node:child_process';
+import { pidAlive } from '../../src/lib/scheduler/pid-alive.js';
 import { getTestPool } from '../setup.js';
 import { truncateAllTables } from '../_lib/truncate.js';
 import {
@@ -140,20 +142,72 @@ describe('model_train_jobs CRUD', () => {
     expect((await getTrainJob('pending'))!.status).toBe('pending');
   });
 
-  it('日志不更新的任务会被回收（卡死兜底）', async () => {
+  it('日志不更新的任务会被回收**并杀掉进程**（卡死兜底）', async () => {
     // 训练进程「活着但卡死」时 pid 一直有效 → 串行闸门永远认为有人在训，
     // 不训练也不报错。判据是**日志有没有在长**（每轮写一次），
     // 不是「跑了多久」—— 合法训练可以很长（500 轮 ≈ 7.9 小时）。
+    //
+    // ⚠ 必须用**真的子进程**当 pid，不能用 process.pid：
+    // 回收逻辑现在会真的把卡死的进程杀掉（否则它继续吃 CPU，
+    // 而串行闸门已经放行第二个训练 → 两个 LSTM 抢 CPU/内存），
+    // 用 process.pid 会把 vitest 自己杀掉。
+    //
+    // ⚠ 子进程的命令行里必须带着任务号（`--job-id=<uuid>`）——
+    // 杀之前要确认这个 pid 确实是「我们那个」训练进程（pid 可能被系统回收复用，
+    // 误杀无辜进程在生产上是不能接受的事）。
+    const jobUuid = 'stuck-job-0000-0000-0000-000000000000';
+    const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)', jobUuid], {
+      stdio: 'ignore',
+      windowsHide: true,
+    });
     const logPath = join(mkdtempSync(join(tmpdir(), 'train-stall-')), 'stuck.log');
     writeFileSync(logPath, 'x');
     const old = new Date(Date.now() - 60 * 60 * 1000);
     utimesSync(logPath, old, old);
 
-    await insertTrainJob(baseJob({
-      jobUuid: 'stuck', status: 'running', pid: process.pid, logPath,
-    }));
+    try {
+      await insertTrainJob(baseJob({
+        jobUuid, status: 'running', pid: child.pid!, logPath,
+      }));
 
-    expect(await reapDeadTrainJobs()).toBe(1);
-    expect((await getTrainJob('stuck'))!.status).toBe('failed');
+      expect(await reapDeadTrainJobs()).toBe(1);
+      expect((await getTrainJob(jobUuid))!.status).toBe('failed');
+
+      // 进程必须**真的被杀掉**（这是修复的核心：不杀的话卡死进程继续吃 CPU，
+      // 而串行闸门已经放行了第二个训练 → 并发）。
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      expect(pidAlive(child.pid!), '卡死的训练进程应该被杀掉').toBe(false);
+    } finally {
+      if (child.pid && pidAlive(child.pid)) child.kill('SIGKILL');
+    }
+  });
+
+  it('pid 已被系统复用（不是我们的训练进程）→ 只标状态，不杀进程', async () => {
+    // 训练早就退了，pid 被别的进程占用 → 绝不能把那个无辜进程杀掉。
+    const jobUuid = 'reused-job-0000-0000-0000-000000000000';
+    const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], {
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+    const logPath = join(mkdtempSync(join(tmpdir(), 'train-reuse-')), 'stuck.log');
+    writeFileSync(logPath, 'x');
+    const old = new Date(Date.now() - 60 * 60 * 1000);
+    utimesSync(logPath, old, old);
+
+    try {
+      await insertTrainJob(baseJob({
+        jobUuid, status: 'running', pid: child.pid!, logPath,
+      }));
+
+      expect(await reapDeadTrainJobs()).toBe(1);
+      expect((await getTrainJob(jobUuid))!.status).toBe('failed');
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      // 非 Linux 平台没有 /proc 可查，只能相信 pid —— 断言只在能校验时成立
+      if (process.platform === 'linux') {
+        expect(pidAlive(child.pid!), '无关进程不该被杀掉').toBe(true);
+      }
+    } finally {
+      if (child.pid && pidAlive(child.pid)) child.kill('SIGKILL');
+    }
   });
 });

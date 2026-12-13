@@ -6,9 +6,11 @@
 
 import { randomUUID } from 'node:crypto';
 import { statSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { pool, type Db } from '../db/client';
 import { firstRow, toMySQLDatetime } from '../db/util';
 import { pidAlive } from '../scheduler/pid-alive';
+import { isTrainingProcess } from './process-guard';
 
 export type TrainJobStatus = 'pending' | 'running' | 'done' | 'failed' | 'cancelled';
 export type TrainScope = 'single' | 'all';
@@ -179,13 +181,17 @@ export async function insertCompletedTrainJob(job: {
 }): Promise<TrainJob> {
   await pool.query(
     `INSERT INTO model_train_jobs (
-       job_uuid, game_code, scope, status, finished_at,
+       job_uuid, game_code, scope, status, finished_at, started_at,
        log_path, exit_code, options, final_loss, artifact_version, data_snapshot, train_draws
-     ) VALUES (?, ?, ?, 'done', NOW(), ?, 0, ?, ?, ?, ?, ?)`,
+     ) VALUES (?, ?, ?, 'done', ?, ?, ?, 0, ?, ?, ?, ?, ?)`,
     [
       job.jobUuid,
       job.gameCode,
       job.scope,
+      // finished_at / started_at 都由**应用**写（本地时区的墙上时间）——
+      // 与后台 spawn 的训练行保持同一时区，否则「今天训过」的判定会错。
+      toMySQLDatetime(new Date().toISOString()),
+      toMySQLDatetime(new Date().toISOString()),
       job.logPath,
       JSON.stringify(job.options ?? {}),
       job.finalLoss,
@@ -497,7 +503,7 @@ export async function countTrainJobsByStatus(db: Db = pool): Promise<TrainJobSta
 export { randomUUID };
 
 /**
- * 清理僵尸训练任务：进程已经不在了但状态还停在 running。
+ * 回收僵尸训练任务：进程已经不在了（**或卡死不退出**）但状态还停在 running。
  *
  * 与采集任务的 watchdog 不同，训练任务由管理员在页面触发，后台调度器
  * 不参与，因此在打开训练页或查询状态时顺带做一次修复即可。
@@ -515,6 +521,20 @@ export async function reapDeadTrainJobs(now = new Date()): Promise<number> {
   for (const job of await listRunningTrainJobs()) {
     if (job.status !== 'running') continue;
     if (isTrainJobAlive(job, nowMs)) continue;
+    // ⚠ **必须真的杀掉进程**。
+    //
+    // 早先只把状态改成 failed，进程还在跑 —— 于是一个卡死的训练继续吃 CPU，
+    // 而串行闸门已经认为「没人在训」放行了第二个 → 两个 LSTM 抢 CPU/内存
+    // （这正是闸门要防的事）。「状态」和「进程」必须一起处理。
+    // ⚠ 但要先确认这个 pid 确实是「我们那个」训练进程 —— pid 可能被系统
+    // 回收复用，误杀无辜进程在生产上是不能接受的事。
+    if (job.pid !== null && isTrainingProcess(job.pid, job.jobUuid)) {
+      killStuckTrainProcess(job.pid);
+    } else if (job.pid !== null) {
+      console.warn(
+        `[train] pid ${job.pid} 不是任务 ${job.jobUuid} 的训练进程（pid 可能已被复用）—— 不杀。`,
+      );
+    }
     const [result] = await pool.query(
       `UPDATE model_train_jobs
           SET status = 'failed', finished_at = ?, error = 'watchdog: pid dead', exit_code = 1
@@ -524,4 +544,26 @@ export async function reapDeadTrainJobs(now = new Date()): Promise<number> {
     if ((result as { affectedRows?: number }).affectedRows === 1) reaped += 1;
   }
   return reaped;
+}
+
+/**
+ * 结束一个卡死的训练进程。
+ *
+ * 用 spawnSync 而不是动态 import runner.ts —— runner 依赖 node:child_process，
+ * 而 db.ts 是被 Edge/Node 两侧都 import 的底层模块，
+ * 在这里拉进 runner 会把 spawn 的依赖树带进不需要它的地方。
+ */
+function killStuckTrainProcess(pid: number): void {
+  try {
+    if (process.platform === 'win32') {
+      spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true });
+    } else {
+      process.kill(pid, 'SIGTERM');
+    }
+  } catch (error) {
+    // 进程已经不在了（ESRCH）→ 不用管
+    if ((error as NodeJS.ErrnoException).code !== 'ESRCH') {
+      console.error('[train] 结束卡死的训练进程失败：', error);
+    }
+  }
 }

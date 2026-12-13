@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { pool, type Db } from '../db/client';
-import { firstRow } from '../db/util';
+import { firstRow, toMySQLDatetime } from '../db/util';
 
 export type JobStatus =
   | 'pending' | 'running' | 'done' | 'failed' | 'cancelled' | 'rolled_back';
@@ -111,12 +111,20 @@ export async function insertJob(job: JobInsert): Promise<Job> {
     `INSERT INTO jobs (
        job_uuid, game_code, scope, batch_id, status,
        trigger_user_id, finished_at, pid, log_path,
-       exit_code, error, options
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       exit_code, error, options, started_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       job.jobUuid, job.gameCode, job.scope, job.batchId, job.status,
       job.triggerUserId, job.finishedAt, job.pid, job.logPath,
       job.exitCode, job.error, JSON.stringify(job.options ?? {}),
+      // started_at 也由**应用**写（本地时区的墙上时间）。
+      //
+      // 为什么不能留给 MySQL 的 DEFAULT CURRENT_TIMESTAMP：那用的是
+      // **MySQL 服务器的时区**，而 finished_at 是应用写的本地时间 ——
+      // 两者不同步时，后台「耗时」列（started_at 与 finished_at 相减）
+      // 会整体偏一个时区差（容器 +08、MySQL UTC → 每个任务多显示 8 小时），
+      // 保留期清理的阈值也跟着偏。整张表统一用应用本地时区。
+      toMySQLDatetime(new Date().toISOString()),
     ],
   );
   const fetched = await getJob(job.jobUuid);
@@ -288,14 +296,20 @@ export async function queryJobStatusCounts(
 /**
  * 清理历史任务行。只清理「已结束且结束时间早于 N 天前」的记录，
  * 运行中/待运行的任务永远保留，避免误删正在写入的日志归属。
+ *
+ * ⚠ 阈值用**应用算出来的时间**，不用 MySQL 的 `NOW()`：
+ * finished_at 是应用写的**本地时区**墙上时间，而 NOW() 用的是
+ * **MySQL 服务器的时区** —— 两者不同步时（容器 +08、MySQL UTC）
+ * 清理阈值会偏掉一个时区差（8 小时）。
  */
 export async function deleteFinishedJobs(olderThanDays = 7): Promise<number> {
+  const threshold = new Date(Date.now() - olderThanDays * 24 * 60 * 60 * 1000);
   const [result] = await pool.query(
     `DELETE FROM jobs
       WHERE status IN ('done', 'failed', 'cancelled', 'rolled_back')
         AND finished_at IS NOT NULL
-        AND finished_at < DATE_SUB(NOW(), INTERVAL ? DAY)`,
-    [olderThanDays],
+        AND finished_at < ?`,
+    [toMySQLDatetime(threshold.toISOString())],
   );
   return (result as { affectedRows?: number }).affectedRows ?? 0;
 }

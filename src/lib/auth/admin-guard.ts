@@ -35,8 +35,14 @@ export async function checkStageAuth(request: NextRequest): Promise<NextResponse
   const path = request.nextUrl.pathname;
   if (path === '/admin/login') return undefined;
 
-  // 只守卫两个阶段区域；公开页面（含首页）直接放行
-  if (!path.startsWith('/app') && !path.startsWith('/admin')) return undefined;
+  // 只守卫两个阶段区域；公开页面（含首页）直接放行。
+  //
+  // ⚠ 用「精确等于或以 / + 边界」判断，而不是 startsWith('/app')：
+  // startsWith 会把 `/appfoo`、`/administrator`、`/apple-touch-icon` 这类
+  // 路径也算成受保护区 —— 将来加了同名开头的公开路由，它会被莫名要求登录。
+  const isAppArea = path === '/app' || path.startsWith('/app/');
+  const isAdminArea = path === '/admin' || path.startsWith('/admin/');
+  if (!isAppArea && !isAdminArea) return undefined;
 
   const session = await readSession(request);
   const loginUrl = new URL('/admin/login', request.url);
@@ -50,7 +56,7 @@ export async function checkStageAuth(request: NextRequest): Promise<NextResponse
   }
 
   // 后台限管理员；非 admin 回个人区并带提示标记
-  if (path.startsWith('/admin') && session.role !== 'admin') {
+  if (isAdminArea && session.role !== 'admin') {
     const appUrl = new URL('/app', request.url);
     appUrl.searchParams.set('notice', 'admin_only');
     return NextResponse.redirect(appUrl, 302);

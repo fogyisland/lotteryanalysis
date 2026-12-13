@@ -33,6 +33,9 @@ export type DbSetupResult =
         // 连上了但建表失败（第 ① 页）：数据库账号可能没有 CREATE 权限，
         // 或者库是只读的。跟第 ④ 页的 db_unavailable（连不上）分开报。
         | 'schema_failed'
+        // 密码里的字符组合**无法无损写进 .env**（见 formatEnvValue）：
+        // 同时含 $ / 换行 / 单引号，且含引号或反斜杠。
+        | 'invalid_password_chars'
         // 系统已初始化完成 → 拒绝任何进一步的初始化调用（安全护栏）。
         | 'already_initialized'
         | 'unknown';
@@ -52,6 +55,14 @@ export type InitSetupResult =
       collectPlans: number;
       trainPlans: number;
       tables: number;
+      /**
+       * 「初始化完成」标记**有没有写进 .env**。
+       *
+       * false = 库里还没有管理员账号 → 不能写标记（否则未认证的人能抢先
+       * 把向导锁死，见 actions.ts 里的说明）。这种情况界面要明确告诉用户
+       * 「还差一个管理员账号」，而不是笼统地说「初始化完成」。
+       */
+      marked: boolean;
       /** 历史数据包（开奖历史）的导入结果；没放数据包时是空数组。 */
       seedData: Array<{
         file: string;

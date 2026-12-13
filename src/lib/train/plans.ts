@@ -228,8 +228,13 @@ const attemptMemory = new Map<string, { date: string; games: Set<string> }>();
 function attemptedGames(planCode: string, date: string): Set<string> {
   const record = attemptMemory.get(planCode);
   if (!record || record.date !== date) {
-    attemptMemory.set(planCode, { date, games: new Set() });
-    return new Set<string>();
+    // ⚠ 必须把**存进 map 的那个集合**返回出去。
+    // 早先这里 `set` 的是集合 A、`return` 的是集合 B ——
+    // 于是 markTrainPlanGameAttempted 往 B 里 add，A 永远为空，
+    // 「今天试过」的记录在当天第一次失败时丢失（被调用顺序掩盖了）。
+    const games = new Set<string>();
+    attemptMemory.set(planCode, { date, games });
+    return games;
   }
   return record.games;
 }
@@ -247,6 +252,8 @@ export interface TrainPlanRunResult {
   busy: boolean;
   /** 计划覆盖的彩种今天都训完了 —— 调用方可以标记「今天跑过」。 */
   completed: boolean;
+  /** 启动失败（插行失败等）的彩种 —— 调用方据此告警。 */
+  failedGames: string[];
 }
 
 /**
@@ -275,6 +282,8 @@ export async function runTrainPlan(
 ): Promise<TrainPlanRunResult> {
   const jobUuids: string[] = [];
   const skippedGames: string[] = [];
+  // 启动失败的彩种（插行失败等）—— 带回给调用方去发告警。
+  const failedGames: string[] = [];
   const now = opts.now ?? new Date();
 
   // 目标彩种的确定顺序：
@@ -296,7 +305,7 @@ export async function runTrainPlan(
 
   // 串行闸门：有训练在跑 → 这次不动，等它跑完（下一个 tick 再来）。
   if ((await listActiveTrainJobs()).length > 0) {
-    return { planCode: plan.code, jobUuids, skippedGames, busy: true, completed: false };
+    return { planCode: plan.code, jobUuids, skippedGames, busy: true, completed: false, failedGames };
   }
 
   // 今天已经训过的彩种（失败的也算 —— 否则失败的会被每分钟的 tick 无限重试）。
@@ -312,7 +321,7 @@ export async function runTrainPlan(
   const pending = targets.filter((code) => !done.includes(code));
 
   if (pending.length === 0) {
-    return { planCode: plan.code, jobUuids, skippedGames, busy: false, completed: true };
+    return { planCode: plan.code, jobUuids, skippedGames, busy: false, completed: true, failedGames };
   }
 
   const gameCode = pending[0]!;
@@ -332,7 +341,7 @@ export async function runTrainPlan(
       skippedGames.push(gameCode);
       // 被闸门拦下 → **就是** busy（早先这里报 false，调用方会误判成
       // 「正常但没启动」）。
-      return { planCode: plan.code, jobUuids, skippedGames, busy: true, completed: false };
+      return { planCode: plan.code, jobUuids, skippedGames, busy: true, completed: false, failedGames };
     }
     // 其它异常（比如插行失败）：**不要**抛出去。
     //
@@ -342,11 +351,16 @@ export async function runTrainPlan(
     //
     // 这里把它记进「今天已试过」的集合：本轮不再重试这个彩种，
     // 让计划能继续推进到下一个彩种；失败原因写进日志。
+    //
+    // ⚠ 但**不能静默**：失败原因要通过 failedGames 带回给调用方，
+    // 由调用方发一条告警（每天每计划一次）—— 早先在这里直接吞掉，
+    // 于是「计划起不来」只剩服务端日志，运维完全不知情。
     console.error(`[train] 计划 ${plan.code} 启动 ${gameCode} 失败：`, error);
     markTrainPlanGameAttempted(plan.code, gameCode, today);
-    return { planCode: plan.code, jobUuids, skippedGames, busy: false, completed: false };
+    failedGames.push(gameCode);
+    return { planCode: plan.code, jobUuids, skippedGames, busy: false, completed: false, failedGames };
   }
-  return { planCode: plan.code, jobUuids, skippedGames, busy: false, completed: false };
+  return { planCode: plan.code, jobUuids, skippedGames, busy: false, completed: false, failedGames };
 }
 
 export { DEFAULT_BATCH_SIZE };

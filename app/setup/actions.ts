@@ -7,12 +7,19 @@ import {
   updateEnvFile,
   dbEnvValues,
   envFilePath,
+  formatEnvValue,
   isSetupCompletedInEnvFile,
   markSetupCompletedInEnvFile,
+  clearSetupCompletedInEnvFile,
   readEnvFile,
 } from '../../src/lib/db/setup-config';
-import { setDbConnectionOverride } from '../../src/lib/db/config';
-import { countAdmins, registerUser } from '../../src/lib/auth/users';
+import { setDbConnectionOverride, isDbConfigured } from '../../src/lib/db/config';
+import {
+  countAdmins,
+  findUserByEmail,
+  registerUser,
+  updateUserRole,
+} from '../../src/lib/auth/users';
 import { createSession, ensureSessionSecret } from '../../src/lib/auth/session';
 import { writeSetting, getSiteConfig } from '../../src/lib/settings';
 import { seedDatabase } from '../../src/lib/db/seed';
@@ -69,8 +76,20 @@ export async function setupDatabaseAction(
   // 「还没有任何账号」时工作），所以一旦系统初始化完成，就必须拒绝任何
   // 进一步的调用 —— 否则未认证的人可以直接 POST 改写配置文件里的 MYSQL_*，
   // 把应用连到他自己的库，再建一个 admin 行就能接管站点。
+  //
+  // ⚠ 但「标记残留 + 数据库没配」是个**死胡同**：标记还在（拒绝），
+  // 而库没配（连不上、登录页也用不了）—— 用户被卡在第 ① 页，
+  // 只能手工去 .env 删 SETUP_COMPLETED 才能脱困。
+  // 所以：数据库**没配**时放行第 ① 步（让它能重新配置）——
+  // 风险可控：那种状态下本来就没有可被接管的数据。
   if (isSetupCompletedInEnvFile()) {
-    return { ok: false, error: 'already_initialized' };
+    if (isDbConfigured()) {
+      return { ok: false, error: 'already_initialized' };
+    }
+    // 重新配置数据库 = 「从头再来」→ 顺手把「初始化完成」标记清掉，
+    // 否则第 ②、③ 页仍被标记挡着 → 管理员账号建不出来 → 还是死局。
+    console.warn('[setup] 检测到「初始化完成」标记但数据库未配置 —— 允许重新配置并清除标记。');
+    clearSetupCompletedInEnvFile();
   }
 
   // 用**填写的**配置单独试连 —— 不能走全局 pool：进程环境变量里的 MYSQL_* 优先级
@@ -90,6 +109,16 @@ export async function setupDatabaseAction(
 
     // 连上了才落盘：连不上就别在 .env 里留下一个坏配置。
     // 只改 MYSQL_* 这几个键，.env 里其它内容（SECRET…）原样保留。
+    //
+    // ⚠ 先判定「这些值能不能无损写进 .env」：含 $ / 换行 / 单引号且含引号或
+    // 反斜杠的组合做不到（dotenv 与 systemd 的转义规则相反）——
+    // 与其写一个注定读不回来的密码，不如当场说清楚。
+    try {
+      for (const value of Object.values(config)) formatEnvValue(String(value));
+    } catch (formatError) {
+      console.error('[setup] 数据库配置无法写入配置文件：', formatError);
+      return { ok: false, error: 'invalid_password_chars' };
+    }
     //
     // ⚠ 写失败**不是死路**：下面的密钥生成与建表必须继续做。
     // 早先这里直接 return，把向导永久卡在第 ① 页 —— 而错误提示却说
@@ -177,14 +206,40 @@ export async function setupAdminAction(
   // 为什么需要：向导的步进状态只存在客户端（useState），一刷新就回到第 ① 页；
   // 而第 ① 页重做后到第 ② 页，registerUser 会撞「邮箱已被注册」——
   // 于是第 ③、④ 页永远走不到（实测：刷新后卡死在第 ② 页）。
-  // 这里把「已经建好管理员」当成成功，让人能接着走第 ③、④ 页。
-  const admins = await countAdmins(pool);
+  //
+  // ⚠ 但要确认「跳过的这个管理员是不是本次提交的那个」：若别人抢先用
+  // /admin/login 的开放注册占了 admin（首个注册者即 admin），运维自己填的
+  // 邮箱/密码**根本没被创建**，向导却显示成功 → 运维最后没有后台账号。
+  // 所以：邮箱对不上就明确报错，别静默跳过。
+  //
+  // ⚠ countAdmins 也要容错：表还没建（users 表是第 ① 页 ensureSchema 建的，
+  // 但建表本身可能失败）时它会抛 —— 直接冒出去就是 server action 500，
+  // 用户看到「服务出错」而不是「建表失败，请重试第 ① 页」。
+  let admins = 0;
+  try {
+    admins = await countAdmins(pool);
+  } catch (error) {
+    console.error('[setup] 查询管理员数量失败（users 表可能还没建）：', error);
+    return { ok: false, error: 'unknown' };
+  }
   if (admins > 0) {
-    console.log('[setup] 管理员账号已存在，跳过创建（继续下一步）。');
-    await seedDatabase(pool).catch((error) => {
-      console.error('[setup] 播种失败（第 ④ 页会重试）：', error);
+    const existing = await findUserByEmail(pool, email).catch((error) => {
+      console.error('[setup] 查询用户失败：', error);
+      return null;
     });
-    return { ok: true };
+    if (existing && existing.role === 'admin') {
+      console.log('[setup] 管理员账号已存在，跳过创建（继续下一步）。');
+      await seedDatabase(pool).catch((error) => {
+        console.error('[setup] 播种失败（第 ④ 页会重试）：', error);
+      });
+      resetRate(ip);
+      return { ok: true };
+    }
+    // 库里有管理员，但不是这个邮箱 → 运维填的账号建不出来。
+    if (existing) {
+      return { ok: false, error: 'email_taken' };
+    }
+    console.log('[setup] 库中已有其它管理员账号，但本次填写的邮箱不存在 —— 继续创建。');
   }
 
   let user;
@@ -203,6 +258,17 @@ export async function setupAdminAction(
     if (msg.includes('email_taken')) return { ok: false, error: 'email_taken' };
     recordFailure(ip);
     return { ok: false, error: 'unknown' };
+  }
+
+  // ⚠ registerUser 只把**第一个**用户给 admin。若库里已经有普通成员
+  // （比如别人先用开放注册注册了账号），这里建出来的是 **member** ——
+  // 向导却一路放行，而系统从此**永远没有管理员**（后台的建用户/改角色
+  // 都要管理员会话，只能手工改库）。
+  // 所以：建完发现不是 admin，就把它提升为 admin。
+  if (user.role !== 'admin') {
+    await updateUserRole(pool, user.id, 'admin');
+    user = { ...user, role: 'admin' as const };
+    console.log('[setup] 库中已有其它账号，已把本次创建的账号提升为管理员。');
   }
 
   try {
@@ -285,8 +351,14 @@ export async function setupInitAction(
     // 「还没有任何账号」时工作），未认证的人抢先调用它就能把向导锁死 ——
     // 标记一写，第 ② 页就再也建不了管理员了（DoS）。
     // 有管理员才写，语义也更准确：初始化完成 = 有管理员 + 种子齐了。
-    if ((await countAdmins(pool)) > 0) {
+    const adminCount = await countAdmins(pool).catch((error) => {
+      console.error('[setup] 查询管理员数量失败：', error);
+      return 0;
+    });
+    let marked = false;
+    if (adminCount > 0) {
       markSetupCompletedInEnvFile();
+      marked = true;
     } else {
       console.warn('[setup] 还没有管理员账号 —— 不写「初始化完成」标记（否则向导会被锁死）。');
     }
@@ -298,6 +370,7 @@ export async function setupInitAction(
       collectPlans: result.plansInserted,
       trainPlans: result.trainPlansInserted,
       tables: (tables as unknown[]).length,
+      marked,
       seedData,
     };
   } catch (error) {
