@@ -167,7 +167,8 @@ describe('全新空库上的初始化流程', () => {
     );
     const site = (siteRows as unknown as Array<{ value: string }>)[0]!;
     expect(JSON.parse(site.value).name).toBe('验证站');
-  });
+    // 超时放宽：第 ④ 页会导入历史数据包（3.8 万期），并行时 MySQL 争用很慢。
+  }, 300_000);
 
   it('历史数据包在目录里时会被导入（没有就跳过 —— 数据包不进 git）', async () => {
     const { setupInitAction } = await import('../../app/setup/actions');
@@ -187,5 +188,7 @@ describe('全新空库上的初始化流程', () => {
     const [rows] = await adminPool.query(`SELECT COUNT(*) n FROM \`${FRESH_DB}\`.draws`);
     const draws = (rows as unknown as Array<{ n: number }>)[0]?.n ?? 0;
     expect(draws).toBeGreaterThan(0);
-  });
+    // 超时要放宽：这里会**真的导入 3.8 万期**历史数据（数据包在仓库的
+    // data/backups/ 里），并行跑其它用例时 MySQL 争用，单个用例要 100 秒以上。
+  }, 300_000);
 });
