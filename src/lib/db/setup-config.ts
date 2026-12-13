@@ -336,7 +336,8 @@ export function updateEnvFile(values: Record<string, string>): EnvWriteStrategy 
   const replaced = new Set<string>();
   const outLines: string[] = [];
 
-  for (const line of lines) {
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index] ?? '';
     const trimmed = line.trim();
     if (!trimmed || trimmed.startsWith('#')) {
       outLines.push(line);
@@ -352,6 +353,36 @@ export function updateEnvFile(values: Record<string, string>): EnvWriteStrategy 
     const useColon = eq < 0 && colon > 0;
     const sepIndex = useColon ? colon : eq;
     const key = sepIndex > 0 ? withoutExport.slice(0, sepIndex).trim() : '';
+
+    // ⚠ **跨行值**（引号没在同一行闭合）：不能按行重建 ——
+    // 重建会把值截断成第一行，后面几行变成孤儿行 → 配置被写坏。
+    // 遇到这种值：**整体跳过**（原样保留）并记一条警告。
+    // 宁可不改，也不要写坏 —— 改值可以让用户手工改这一处。
+    if (sepIndex > 0) {
+      const rawValue = withoutExport.slice(sepIndex + 1).trim();
+      const quote = rawValue[0];
+      if ((quote === '"' || quote === "'" || quote === '`') && findClosingQuote(rawValue, quote) === -1) {
+        // 找到这个跨行值的结束行（收尾引号所在行）
+        let end = index;
+        let combined = rawValue;
+        while (end + 1 < lines.length) {
+          end += 1;
+          combined += `\n${lines[end] ?? ''}`;
+          if (findClosingQuote(combined, quote) !== -1) break;
+        }
+        const isTarget = key && Object.prototype.hasOwnProperty.call(values, key);
+        if (isTarget) {
+          console.warn(
+            `[env-config] ${key} 的值跨多行，无法安全改写 —— 已原样保留，请手工修改这一处。`,
+          );
+        }
+        // 原样保留这一整段（值 + 它的续行）
+        for (let i = index; i <= end; i += 1) outLines.push(lines[i] ?? '');
+        index = end;
+        continue;
+      }
+    }
+
     if (key && Object.prototype.hasOwnProperty.call(values, key)) {
       if (!replaced.has(key)) {
         // 值一律加引号 + 转义（见 formatEnvValue 的注释）：

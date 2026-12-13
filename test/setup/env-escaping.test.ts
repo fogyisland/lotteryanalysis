@@ -11,12 +11,13 @@
 //
 // 而这个文件同时被四个解析器读，规则必须一致（各自写一套解析器早晚会漂移）。
 import { describe, it, expect } from 'vitest';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   parseEnvFile,
   formatEnvValue,
+  updateEnvFile,
 } from '../../src/lib/db/setup-config';
 import { parseEnvContent } from '../../src/lib/mcp/load-env';
 
@@ -129,6 +130,55 @@ describe('值转义（写 → 读往返）', () => {
       'OK=3',
     ].join('\n'));
     expect(parsed).toEqual({ OK: '3' });
+  });
+
+  it('写回时：冒号分隔的键也要被替换（dotenv 支持这种写法）', () => {
+    // 早先只认 `=` → 旧行留着、新的追加在后面 → 文件里两个同名键。
+    const dir = mkdtempSync(join(tmpdir(), 'env-write-'));
+    try {
+      const path = join(dir, '.env');
+      writeFileSync(path, 'MYSQL_HOST: db.local\nMYSQL_PORT: 3306\nOTHER=keep\n', 'utf8');
+      const saved = process.env.LOTTERY_ENV_FILE;
+      process.env.LOTTERY_ENV_FILE = path;
+      try {
+        updateEnvFile({ MYSQL_HOST: 'new-host', MYSQL_PORT: '3307' });
+        const content = readFileSync(path, 'utf8');
+        // 每个键只出现一次（没有重复键）
+        expect(content.split(/\r?\n/).filter((l) => l.startsWith('MYSQL_HOST'))).toHaveLength(1);
+        const parsed = parseEnvFile(content);
+        expect(parsed.MYSQL_HOST).toBe('new-host');
+        expect(parsed.MYSQL_PORT).toBe('3307');
+        expect(parsed.OTHER).toBe('keep');
+      } finally {
+        if (saved === undefined) delete process.env.LOTTERY_ENV_FILE;
+        else process.env.LOTTERY_ENV_FILE = saved;
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('写回时：跨行的值原样保留，不被截断成孤儿行', () => {
+    // 按行重建会把跨行值截断成第一行 → 后面几行变成孤儿行 → 配置被写坏。
+    // 宁可不改这个键（打警告），也不要写坏。
+    const dir = mkdtempSync(join(tmpdir(), 'env-write-'));
+    try {
+      const path = join(dir, '.env');
+      writeFileSync(path, 'CERT="line1\nline2"\nMYSQL_HOST=old\n', 'utf8');
+      const saved = process.env.LOTTERY_ENV_FILE;
+      process.env.LOTTERY_ENV_FILE = path;
+      try {
+        updateEnvFile({ MYSQL_HOST: 'new-host' });
+        const parsed = parseEnvFile(readFileSync(path, 'utf8'));
+        expect(parsed.CERT).toBe('line1\nline2'); // 完整
+        expect(parsed.MYSQL_HOST).toBe('new-host'); // 别的键照常改
+      } finally {
+        if (saved === undefined) delete process.env.LOTTERY_ENV_FILE;
+        else process.env.LOTTERY_ENV_FILE = saved;
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
