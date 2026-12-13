@@ -1,5 +1,8 @@
 import '../_lib/mock-client.js';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { mkdtempSync, writeFileSync, utimesSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { getTestPool } from '../setup.js';
 import { truncateAllTables } from '../_lib/truncate.js';
 import {
@@ -13,7 +16,6 @@ import {
   listRunningTrainJobs,
   reapDeadTrainJobs,
 } from '../../src/lib/train/db.js';
-import { toMySQLDatetime } from '../../src/lib/db/util.js';
 
 const pool = getTestPool;
 
@@ -138,15 +140,18 @@ describe('model_train_jobs CRUD', () => {
     expect((await getTrainJob('pending'))!.status).toBe('pending');
   });
 
-  it('跑得太久的任务会被回收（卡死兜底）', async () => {
+  it('日志不更新的任务会被回收（卡死兜底）', async () => {
     // 训练进程「活着但卡死」时 pid 一直有效 → 串行闸门永远认为有人在训，
-    // 不训练也不报错。超过最长时长就判为异常卡住，收掉它。
-    await insertTrainJob(baseJob({ jobUuid: 'stuck', status: 'running', pid: process.pid }));
-    const longAgo = new Date(Date.now() - 7 * 60 * 60 * 1000);
-    await pool().query(
-      `UPDATE model_train_jobs SET started_at = ? WHERE job_uuid = 'stuck'`,
-      [toMySQLDatetime(longAgo.toISOString())],
-    );
+    // 不训练也不报错。判据是**日志有没有在长**（每轮写一次），
+    // 不是「跑了多久」—— 合法训练可以很长（500 轮 ≈ 7.9 小时）。
+    const logPath = join(mkdtempSync(join(tmpdir(), 'train-stall-')), 'stuck.log');
+    writeFileSync(logPath, 'x');
+    const old = new Date(Date.now() - 60 * 60 * 1000);
+    utimesSync(logPath, old, old);
+
+    await insertTrainJob(baseJob({
+      jobUuid: 'stuck', status: 'running', pid: process.pid, logPath,
+    }));
 
     expect(await reapDeadTrainJobs()).toBe(1);
     expect((await getTrainJob('stuck'))!.status).toBe('failed');

@@ -8,6 +8,9 @@
 // 三条路径都受同一把锁约束，不存在「从某个入口绕过去」的情况。
 import '../_lib/mock-client.js';
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
+import { mkdtempSync, writeFileSync, utimesSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import * as cp from 'node:child_process';
 import { getTestPool } from '../setup.js';
 import { truncateAllTables } from '../_lib/truncate.js';
@@ -124,14 +127,26 @@ describe('存活判定（看门狗与串行闸门共用同一口径）', () => {
     expect(isTrainJobAlive(job)).toBe(false);
   });
 
-  it('跑太久（超过最长时长）→ 不算活着（卡死兜底）', () => {
-    // pid 还活着，但从 started_at 起已经过去 7 小时 → 判成卡死，
-    // 闸门放开、看门狗回收。
-    // 不这样兜底的话：一个卡死的训练进程会永久堵住所有训练，且没有任何告警。
-    const job = { ...base, pid: process.pid };
-    // base.startedAt 是「当前时间」，所以 now 要在它**之后** 7 小时。
-    const now = Date.now() + 7 * 60 * 60 * 1000;
-    expect(isTrainJobAlive(job, now)).toBe(false);
+  it('日志很久没更新 → 不算活着（卡死兜底）', () => {
+    // pid 还活着，但日志半小时没动 → 判成卡死，闸门放开、看门狗回收。
+    // 判据是「日志有没有在长」而不是「跑了多久」——
+    // 一次合法的训练可以很长（500 轮 × 57 秒 ≈ 7.9 小时），
+    // 用总时长去判会误杀正常训练。
+    const logPath = join(mkdtempSync(join(tmpdir(), 'train-stall-')), 'stuck.log');
+    writeFileSync(logPath, 'x');
+    // 把日志的修改时间改成 1 小时前
+    const old = new Date(Date.now() - 60 * 60 * 1000);
+    utimesSync(logPath, old, old);
+
+    const job = { ...base, pid: process.pid, logPath };
+    expect(isTrainJobAlive(job)).toBe(false);
+  });
+
+  it('日志还在更新 → 活着（哪怕跑了很久）', () => {
+    const logPath = join(mkdtempSync(join(tmpdir(), 'train-live-')), 'live.log');
+    writeFileSync(logPath, 'x');
+    const job = { ...base, pid: process.pid, logPath };
+    expect(isTrainJobAlive(job)).toBe(true);
   });
 
   it('活动任务列表只含真的在跑的那些', async () => {

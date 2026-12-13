@@ -5,6 +5,7 @@
 // 训练任务没有 batch 概念），因此单独一张 model_train_jobs 表。
 
 import { randomUUID } from 'node:crypto';
+import { statSync } from 'node:fs';
 import { pool, type Db } from '../db/client';
 import { firstRow, toMySQLDatetime } from '../db/util';
 import { pidAlive } from '../scheduler/pid-alive';
@@ -353,20 +354,18 @@ function toDateTimeString(value: string | Date | null): string | null {
 }
 
 /**
- * 训练任务的最长允许时长（毫秒）。
+ * 训练日志多久没更新就判定为「卡死」（分钟）。
  *
- * 为什么需要：**训练进程卡死但没退出**（LSTM 收敛到 NaN 后空转、内存耗尽后
- * 挂起、等某个 I/O）时，pid 一直活着 → 串行闸门永远认为「有人在训」→
- * 不训练、也不报错，周计划每个 tick 都 busy 然后跳过。**永久卡死且无告警。**
+ * 为什么看日志而不是看总时长：一次**合法**的训练可以很长 ——
+ * 500 轮（MAX_EPOCHS）× 57 秒/轮 ≈ **7.9 小时**（纯 JS 后端）。
+ * 用「跑满 6 小时就杀」会把正常的训练误杀（而且是跑了几小时之后才杀，
+ * 最坏情况）。
  *
- * 另外 pid 也可能被系统回收复用（机器重启 / pid 回卷）—— 旧行里的 pid
- * 指向了别的进程，pidAlive 一直为真，同样锁死。
- *
- * 所以加一条兜底：超过这个时长就判定为「异常卡住」，看门狗会把它收掉
- * （标记 failed），闸门随之放开。6 小时对应纯 JS 后端 100 轮 × 8 彩种
- * 串行的最坏情况，留足余量。
+ * 日志每轮写一次（原生约 19 秒/轮、纯 JS 约 57 秒/轮），所以
+ * **30 分钟没有任何输出 = 真的卡住了**（NaN 空转、内存耗尽挂起、等 I/O）。
+ * 这个判据既不误杀长训练，又能抓住卡死。
  */
-export const TRAIN_JOB_MAX_DURATION_MS = 6 * 60 * 60 * 1000;
+export const TRAIN_JOB_STALL_MINUTES = 30;
 
 /**
  * 这个训练任务是不是「真的还在跑」。
@@ -376,15 +375,38 @@ export const TRAIN_JOB_MAX_DURATION_MS = 6 * 60 * 60 * 1000;
  * 三处口径必须一致，否则会出现「看门狗认为它死了、闸门认为它还活着」
  * （或反过来）的诡异状态。
  *
- * 超时也算「不在跑」：见 TRAIN_JOB_MAX_DURATION_MS 的说明。
+ * 三个判据（任一不满足即视为「不在跑」）：
+ *   1. 状态不是 running/pending → 早就结束了；
+ *   2. **日志很久没更新** → 进程还活着但卡住了（见 TRAIN_JOB_STALL_MINUTES）；
+ *   3. pid 不在了 → 进程没了（还没拿到 pid 的新行给 60 秒宽限期）。
  */
 export function isTrainJobAlive(job: TrainJob, now: number = Date.now()): boolean {
   if (job.status !== 'running' && job.status !== 'pending') return false;
   const started = parseMysqlDateTime(job.startedAt);
-  // 卡死兜底：跑太久了就不算「活着」（看门狗会收它）。
-  if (started > 0 && now - started > TRAIN_JOB_MAX_DURATION_MS) return false;
-  if (job.pid !== null) return pidAlive(job.pid);
+  if (job.pid !== null) {
+    // pid 还在但日志不动 → 卡死。这条同时兜住了「pid 被系统回收复用」：
+    // 旧行里的 pid 指向别的进程，但日志不会长。
+    const mtime = logMtime(job.logPath);
+    if (mtime !== null && now - mtime > TRAIN_JOB_STALL_MINUTES * 60_000) return false;
+    return pidAlive(job.pid);
+  }
+  // 还没拿到 pid 的新行：给宽限期，否则刚 spawn 的训练会被误判成死的
   return now - started < TRAIN_JOB_START_GRACE_MS;
+}
+
+/**
+ * 训练日志的最后修改时间（毫秒）；文件不存在或读不到时返回 null。
+ *
+ * 读不到时**不**据此判死 —— 日志路径可能因为重装/清理而失效，
+ * 那时只能退回「pid 活着就算活着」（宁可漏判卡死，也不误杀正常训练）。
+ */
+function logMtime(logPath: string): number | null {
+  if (!logPath) return null;
+  try {
+    return statSync(logPath).mtimeMs;
+  } catch {
+    return null;
+  }
 }
 
 /**
