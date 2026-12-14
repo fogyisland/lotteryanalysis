@@ -20,6 +20,14 @@ export interface UserRow {
 export const MIN_PASSWORD_LENGTH = 8;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+/**
+ * 「用户不存在」分支用来把耗时补齐的假哈希（bcrypt cost=12，与真实哈希同代）。
+ *
+ * 用固定值而不是每次现算：现算反而会多花一次完整 hash 的时间（是 compare
+ * 的数倍），把两条路径又拉开。内容无所谓 —— 没有任何真实密码能匹配它。
+ */
+const DUMMY_HASH = '$2b$12$TT6r3Hzuj4jmp9lparJ78Obw3x2G88KuTyUVi/WmFkSgcIsTLAsEi';
+
 /** 后台用户管理用：不含 password_hash 的安全投影。 */
 export interface UserSummary {
   id: number;
@@ -186,7 +194,16 @@ export async function registerUser(db: Db, email: string, password: string): Pro
 export async function signInUser(db: Db, email: string, password: string): Promise<UserRow> {
   const [rows] = await db.query('SELECT * FROM users WHERE email = ?', [email]);
   const row = firstRow<UserRow>(rows);
-  if (!row) throw new BadCredentialsError();
+  if (!row) {
+    // 用户不存在时也要跑一次 bcrypt。
+    //
+    // 否则「有没有这个邮箱」可以用响应时间来分辨：bcrypt cost=12 约 200–300ms，
+    // 而「查不到用户」几乎立刻返回。攻击者先枚举出哪些邮箱注册过，再对这些
+    // 账号做密码爆破（限流只按 IP 计数，换 IP 即可）。这里比对一个固定的
+    // 假哈希，把两条路径的耗时拉平。
+    await verifyPassword(password, DUMMY_HASH);
+    throw new BadCredentialsError();
+  }
   const ok = await verifyPassword(password, row.password_hash);
   if (!ok) throw new BadCredentialsError();
   // Pin UPDATE + SELECT on one connection: pool round-robin + REPEATABLE-READ

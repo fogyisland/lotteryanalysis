@@ -7,7 +7,20 @@ import { getTestPool } from '../setup.js';
 import { truncateAllTables } from '../_lib/truncate.js';
 import { countUsers } from '../../src/lib/auth/users';
 
-vi.mock('next/headers', () => ({ headers: vi.fn(async () => new Headers()) }));
+// 简易 cookie 罐：向导的「已解锁」证明是一枚 iron-session 密封 cookie。
+// 真实运行时由浏览器持有；这里是服务端的 cookies() 读写面，测试里换成内存 Map。
+const cookieJar = vi.hoisted(() => new Map<string, string>());
+vi.mock('next/headers', () => ({
+  headers: vi.fn(async () => new Headers()),
+  cookies: vi.fn(async () => ({
+    get: (name: string) => {
+      const value = cookieJar.get(name);
+      return value === undefined ? undefined : { name, value };
+    },
+    set: (name: string, value: string) => { cookieJar.set(name, value); },
+    delete: (name: string) => { cookieJar.delete(name); },
+  })),
+}));
 vi.mock('next/cache', () => ({ revalidatePath: () => {} }));
 vi.mock('../../src/lib/auth/session', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/lib/auth/session')>();
@@ -21,17 +34,32 @@ const pool = getTestPool;
 // 否则会写进仓库真的 .env（把本机的 /setup 也标成「已完成」）。
 let tmpEnv: string;
 let savedEnvFile: string | undefined;
+let savedSecret: string | undefined;
 
 beforeEach(async () => {
   await truncateAllTables(pool());
   tmpEnv = join(mkdtempSync(join(tmpdir(), 'setup-actions-')), '.env');
   savedEnvFile = process.env.LOTTERY_ENV_FILE;
   process.env.LOTTERY_ENV_FILE = tmpEnv;
+  cookieJar.clear();
+
+  // 这些用例测的是「第 ②③④ 页的业务逻辑」，所以直接具备「已在第 ① 页
+  // 输入过口令」的前提（真实流程由 app/setup/actions.ts 的 token 门负责，
+  // 那些语义在 test/setup/gate.test.ts 里单独覆盖）。
+  //
+  // 固定一把 SESSION_SECRET：证明 cookie 用它密封，而 ensureSessionSecret()
+  // 在已有可用密钥时**不会**往临时 .env 里写东西（下面有断言 .env 为空的用例）。
+  savedSecret = process.env.SESSION_SECRET;
+  process.env.SESSION_SECRET = 'x'.repeat(48);
+  const { grantSetupProof } = await import('../../src/lib/setup/token');
+  await grantSetupProof();
 });
 
 afterEach(() => {
   if (savedEnvFile === undefined) delete process.env.LOTTERY_ENV_FILE;
   else process.env.LOTTERY_ENV_FILE = savedEnvFile;
+  if (savedSecret === undefined) delete process.env.SESSION_SECRET;
+  else process.env.SESSION_SECRET = savedSecret;
   rmSync(tmpEnv, { force: true });
   vi.restoreAllMocks();
 });

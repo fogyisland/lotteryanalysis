@@ -10,11 +10,28 @@ function blankConfig(): SmtpConfig {
   return {
     enabled: false, host: '', port: 587, secure: false,
     user: '', pass: '', from: '', to: [], events: ['test'],
+    allowSelfSigned: false,
   };
 }
 
-export function SmtpConfigPanel({ defaults }: { defaults: SmtpConfig }) {
+export function SmtpConfigPanel({
+  defaults,
+  hasPassword = false,
+}: {
+  /**
+   * ⚠ 这里的 `defaults.pass` **必须是空串**。
+   *
+   * 组件是客户端组件，props 会被序列化进 RSC/HTML 载荷 —— 传明文密码进去
+   * 等于把 SMTP 密码发给每一个能打开这个页面的人（界面用 type=password
+   * 遮不住 DOM 里的 value）。真正的密码只留在服务端（settings 表 + 通知发送）。
+   */
+  defaults: SmtpConfig;
+  /** 服务端是否已经存过密码（只用来决定输入框的 placeholder）。 */
+  hasPassword?: boolean;
+}) {
   const [cfg, setCfg] = useState<SmtpConfig>(defaults);
+  // 密码单独一个 state，初值永远是空：留空 = 不修改（服务端会沿用已存的）。
+  const [pass, setPass] = useState('');
   const [recipients, setRecipients] = useState(defaults.to.join('\n'));
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -39,12 +56,19 @@ export function SmtpConfigPanel({ defaults }: { defaults: SmtpConfig }) {
     setSaved(false);
     const payload: SmtpConfig = {
       ...cfg,
+      pass,
       to: recipients.split(/[\n,;，；]/).map((x) => x.trim()).filter(Boolean),
     };
     startTransition(async () => {
       const r = await saveSmtpConfigAction(JSON.stringify(payload));
-      if (r.ok) setSaved(true);
-      else setError(r.error);
+      if (r.ok) {
+        setSaved(true);
+        // 与代理一致：保存成功后清空密码框，别让明文停在浏览器里。
+        setPass('');
+      } else {
+        setError(r.error);
+        setSaved(false);
+      }
     });
   }
 
@@ -107,10 +131,10 @@ export function SmtpConfigPanel({ defaults }: { defaults: SmtpConfig }) {
           密码
           <input
             type="password"
-            value={cfg.pass}
-            placeholder={defaults.pass ? '已保存，留空则不修改' : '邮箱密码或授权码'}
+            value={pass}
+            placeholder={hasPassword ? '已保存，留空则不修改' : '邮箱密码或授权码'}
             autoComplete="new-password"
-            onChange={(e) => update({ pass: e.target.value })}
+            onChange={(e) => { setPass(e.target.value); setSaved(false); }}
           />
         </label>
         <label>
@@ -129,6 +153,14 @@ export function SmtpConfigPanel({ defaults }: { defaults: SmtpConfig }) {
             onChange={(e) => update({ secure: e.target.checked })}
           />
           SSL/TLS（465 端口通常勾选，587 通常不勾选）
+        </label>
+        <label className="switch-row">
+          <input
+            type="checkbox"
+            checked={cfg.allowSelfSigned === true}
+            onChange={(e) => update({ allowSelfSigned: e.target.checked })}
+          />
+          允许自签名证书（仅内网自建邮件服务器需要；勾选后无法防范中间人）
         </label>
       </div>
 

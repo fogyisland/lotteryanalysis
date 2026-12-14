@@ -1,10 +1,22 @@
 export type SetupResult =
   | { ok: true }
-  | { ok: false; error: 'password_mismatch' | 'password_too_short' | 'invalid_email' | 'email_taken' | 'already_initialized' | 'too_many_attempts' | 'unknown' };
+  | {
+      ok: false;
+      error:
+        | 'password_mismatch'
+        | 'password_too_short'
+        | 'invalid_email'
+        | 'email_taken'
+        | 'already_initialized'
+        | 'too_many_attempts'
+        // 向导没解锁（第 ① 页没输过初始化口令）→ 回到第 ① 页。
+        | 'setup_locked'
+        | 'unknown';
+    };
 
 export type NotifySetupResult =
   | { ok: true }
-  | { ok: false; error: 'invalid_wecom' | 'invalid_smtp' | 'already_initialized' | 'unknown' };
+  | { ok: false; error: 'invalid_wecom' | 'invalid_smtp' | 'already_initialized' | 'setup_locked' | 'unknown' };
 
 /** 第 ① 页：数据库连接。 */
 export type DbSetupResult =
@@ -38,13 +50,21 @@ export type DbSetupResult =
         | 'invalid_password_chars'
         // 系统已初始化完成 → 拒绝任何进一步的初始化调用（安全护栏）。
         | 'already_initialized'
+        // 未输入初始化口令 / 口令不对（见 src/lib/setup/token.ts）。
+        // 这两个错误只出现在第 ① 页 —— 它必须能在「一个账号都没有」时工作，
+        // 所以只能靠「服务器上的口令」证明调用方是运维本人。
+        | 'setup_token_required'
+        | 'setup_token_invalid'
+        // 标记存在、数据库连不上（死胡同）：要求运维显式设 LOTTERY_ALLOW_REINIT=1
+        // 才允许重写 MYSQL_*。不能只看「连不上」——数据库抖动同样会连不上。
+        | 'reinit_requires_flag'
         | 'unknown';
     };
 
 /** 第 ③ 页：网站名称。 */
 export type SiteSetupResult =
   | { ok: true; name: string; tagline: string }
-  | { ok: false; error: 'invalid_name' | 'already_initialized' | 'unknown' };
+  | { ok: false; error: 'invalid_name' | 'already_initialized' | 'setup_locked' | 'unknown' };
 
 /** 第 ④ 页：初始化 + seeds 的结果摘要。 */
 export type InitSetupResult =
@@ -95,4 +115,4 @@ export type InitSetupResult =
         error?: string;
       }>;
     }
-  | { ok: false; error: 'db_unavailable' | 'already_initialized' | 'unknown' };
+  | { ok: false; error: 'db_unavailable' | 'already_initialized' | 'setup_locked' | 'unknown' };

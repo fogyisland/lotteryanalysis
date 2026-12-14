@@ -114,7 +114,7 @@ export default async function NumbersPage({ params, searchParams }: NumbersPageP
         <div className="chart-frame">
           <div className="chart-head">
             <div>
-              <h3 className="chart-title">历史主号码出现次数</h3>
+              <h2 className="chart-title">历史主号码出现次数</h2>
               <p className="chart-sub">
                 {trustedFrom
                   ? `统计区间为 ${trustedFrom} 之后的开奖（更早的公开历史数据已知有系统性号码偏差），柱高为该号码作为主号开出的总次数。`
@@ -132,7 +132,7 @@ export default async function NumbersPage({ params, searchParams }: NumbersPageP
           <div className="chart-frame">
             <div className="chart-head">
               <div>
-                <h3 className="chart-title">历史{specialLabel}出现次数</h3>
+                <h2 className="chart-title">历史{specialLabel}出现次数</h2>
                 <p className="chart-sub">
                   玉青柱高为{specialLabel}单独开出的次数（范围 {meta.specialRange!.min}–{meta.specialRange!.max}），
                   与主号码分开统计；平均每号 {specialAvg.toFixed(1)} 次。

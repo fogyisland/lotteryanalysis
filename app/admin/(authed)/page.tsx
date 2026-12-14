@@ -39,7 +39,7 @@ export default async function AdminPage() {
       <header className="page-intro">
         <div>
           <span className="eyebrow">数据维护</span>
-          <h2 className="page-title">采集控制</h2>
+          <h1 className="page-title">采集控制</h1>
           <p className="page-lede">查看各彩种数据覆盖情况，触发采集并跟踪后台任务。采集任务会在后台运行。</p>
         </div>
       </header>

@@ -249,6 +249,9 @@ export type PredictError =
   | { ok: false; error: 'invalid_weights' }
   | { ok: false; error: 'invalid_params' }
   | { ok: false; error: 'compute_timeout' }
+  // 限速：预测是 CPU 密集型（tfjs 推理 + 上千期统计），匿名也能调用，
+  // 不设配额等于给了一个免费的算力放大器。
+  | { ok: false; error: 'rate_limited' }
   | { ok: false; error: 'all_providers_failed' };
 
 export type PredictResponse = PredictResult | PredictError;

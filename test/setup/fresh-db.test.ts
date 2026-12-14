@@ -20,7 +20,19 @@ vi.setConfig({ testTimeout: 90_000 });
 
 // 这个文件**故意不引入** mock-client.js：它要把应用指向一个自己新建的空库，
 // 而不是共享的测试 schema（共享 schema 的表早就建好了，测不出问题）。
-vi.mock('next/headers', () => ({ headers: vi.fn(async () => new Headers()) }));
+const cookieJar = vi.hoisted(() => new Map<string, string>());
+vi.mock('next/headers', () => ({
+  headers: vi.fn(async () => new Headers()),
+  // 向导第 ① 页输对口令后写「已解锁」cookie，后面几页靠它放行。
+  cookies: vi.fn(async () => ({
+    get: (name: string) => {
+      const value = cookieJar.get(name);
+      return value === undefined ? undefined : { name, value };
+    },
+    set: (name: string, value: string) => { cookieJar.set(name, value); },
+    delete: (name: string) => { cookieJar.delete(name); },
+  })),
+}));
 vi.mock('next/cache', () => ({ revalidatePath: () => {} }));
 vi.mock('../../src/lib/auth/session', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/lib/auth/session')>();
@@ -56,6 +68,7 @@ beforeEach(async () => {
   );
   tmpEnv = join(mkdtempSync(join(tmpdir(), 'fresh-setup-')), '.env');
   process.env.LOTTERY_ENV_FILE = tmpEnv;
+  cookieJar.clear();
   savedSecret = process.env.SESSION_SECRET;
   savedSeedDir = process.env.LOTTERY_SEED_DIR;
   delete process.env.SESSION_SECRET;   // 模拟「服务器上没配密钥」
@@ -81,6 +94,7 @@ afterEach(async () => {
 async function connectToFreshDb(): Promise<void> {
   const { setupDatabaseAction } = await import('../../app/setup/actions');
   const { getPoolConfig } = await import('../../src/lib/db/config');
+  const { currentSetupToken } = await import('../../src/lib/setup/token');
   const cfg = getPoolConfig();
   const result = await setupDatabaseAction(null, fd({
     host: cfg.host ?? '127.0.0.1',
@@ -89,6 +103,9 @@ async function connectToFreshDb(): Promise<void> {
     password: cfg.password ?? '',
     database: FRESH_DB,
     poolSize: '10',
+    // 第 ① 页要求「服务器上的初始化口令」—— 运维是从 data/setup-token
+    // 或启动日志里拿到的，这里直接读同一个函数。
+    setupToken: currentSetupToken(),
   }));
   expect(result.ok).toBe(true);
 }

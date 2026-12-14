@@ -8,6 +8,7 @@ import { cancelJobAction, rollbackJobAction } from './(authed)/actions';
 import { cleanupFinishedJobsAction, rerunFailedJobAction } from './(authed)/jobs/actions';
 import { collectErrorMessage } from './(authed)/action-error-messages';
 import type { CollectError } from './(authed)/action-types';
+import { SHARED_ERROR_LABELS } from './error-labels';
 
 const POLL_MS = 5000;
 
@@ -28,15 +29,13 @@ function formatDateTime(value: string): string {
 }
 
 const CLEANUP_ERROR_LABELS: Record<string, string> = {
-  no_session: '登录已失效，请重新登录',
-  forbidden: '当前账号无权执行该操作',
+  ...SHARED_ERROR_LABELS,
   invalid_days: '清理天数不合法',
   cleanup_failed: '清理失败，请稍后重试',
 };
 
 const RERUN_ERROR_LABELS: Record<string, string> = {
-  no_session: '登录已失效，请重新登录',
-  forbidden: '当前账号无权执行该操作',
+  ...SHARED_ERROR_LABELS,
   not_found: '任务不存在或已被清理',
   not_failed: '只有失败任务可重跑',
   job_running: '该彩种已有任务在运行，请稍后再试',
@@ -215,7 +214,12 @@ export function JobsCenter({
             <a
               key={item.key}
               href={buildHref({ ...query, status: item.key }, { page: null })}
-              aria-pressed={active}
+              /*
+                这些是链接（点了会整页重载），不是开关按钮 —— `aria-pressed`
+                只适用于 toggle button。当前筛选用 `aria-current="page"`，
+                读屏才会念「当前页」。
+              */
+              aria-current={active ? 'page' : undefined}
               className={`admin-filter-chip${active ? ' active' : ''}`}
             >
               {item.label}

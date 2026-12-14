@@ -36,4 +36,19 @@ describe('客户端 IP', () => {
     const long = '9'.repeat(200);
     expect(fromHeaders({ 'x-real-ip': long })).toHaveLength(64);
   });
+
+  it('LOTTERY_TRUST_PROXY=0 时不再读这两个头（端口直接暴露在公网时的姿势）', () => {
+    process.env.LOTTERY_TRUST_PROXY = '0';
+    try {
+      // 没有可信代理时这两个头是**客户端可控**的：信了就等于把限流白送。
+      expect(fromHeaders({ 'x-real-ip': '203.0.113.7' })).toBe('unknown');
+      expect(fromHeaders({ 'x-forwarded-for': '1.2.3.4, 203.0.113.7' })).toBe('unknown');
+    } finally {
+      delete process.env.LOTTERY_TRUST_PROXY;
+    }
+  });
+
+  it('头里的控制字符与引号会被清掉（不能把脏字节写进审计与 SQL 参数）', () => {
+    expect(fromHeaders({ 'x-real-ip': '1.2.3.4"\'\u0000\n' })).toBe('1.2.3.4');
+  });
 });

@@ -26,7 +26,7 @@ export default async function OverviewPage() {
       <header className="page-intro">
         <div>
           <span className="eyebrow">运营总览</span>
-          <h2 className="page-title">总览</h2>
+          <h1 className="page-title">总览</h1>
           <p className="page-lede">
             近 30 天数据增长、采集成功率与待处理事项一览。所有数字按当前数据库实时统计。
           </p>

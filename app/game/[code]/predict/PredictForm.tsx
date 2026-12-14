@@ -117,15 +117,27 @@ export default function PredictForm({
           <legend>模型权重</legend>
           <label>
             贝叶斯 <output>{bayes.toFixed(2)}</output>
-            <input type="range" min="0" max="1" step={DEFAULT_AMPLITUDE} value={bayes} onChange={(e) => setBayes(Number(e.target.value))} />
+            <input
+              type="range" min="0" max="1" step={DEFAULT_AMPLITUDE} value={bayes}
+              aria-label="贝叶斯权重" aria-valuetext={bayes.toFixed(2)}
+              onChange={(e) => setBayes(Number(e.target.value))}
+            />
           </label>
           <label>
             马尔可夫 <output>{markov.toFixed(2)}</output>
-            <input type="range" min="0" max="1" step={DEFAULT_AMPLITUDE} value={markov} onChange={(e) => setMarkov(Number(e.target.value))} />
+            <input
+              type="range" min="0" max="1" step={DEFAULT_AMPLITUDE} value={markov}
+              aria-label="马尔可夫权重" aria-valuetext={markov.toFixed(2)}
+              onChange={(e) => setMarkov(Number(e.target.value))}
+            />
           </label>
           <label className="wide-field">
             深度学习 <output>{dl.toFixed(2)}</output>
-            <input type="range" min="0" max="1" step={DEFAULT_AMPLITUDE} value={dl} onChange={(e) => setDl(Number(e.target.value))} />
+            <input
+              type="range" min="0" max="1" step={DEFAULT_AMPLITUDE} value={dl}
+              aria-label="深度学习权重" aria-valuetext={dl.toFixed(2)}
+              onChange={(e) => setDl(Number(e.target.value))}
+            />
           </label>
           <p className={sumOk ? 'weight-status' : 'weight-status invalid'} role="status">
             权重合计 {sum.toFixed(2)} {sumOk ? '· 可生成' : '· 请调整至 1.00'}
@@ -138,11 +150,19 @@ export default function PredictForm({
           <legend>回测设置</legend>
           <label>
             调整灵敏度 <output>{gamma.toFixed(1)}</output>
-            <input type="range" min="0.1" max="10" step="0.1" value={gamma} onChange={(e) => setGamma(Number(e.target.value))} />
+            <input
+              type="range" min="0.1" max="10" step="0.1" value={gamma}
+              aria-label="调整灵敏度" aria-valuetext={`${gamma.toFixed(1)}（越大越偏向近期）`}
+              onChange={(e) => setGamma(Number(e.target.value))}
+            />
           </label>
           <label>
             回看期数 <output>{K}</output>
-            <input type="range" min="50" max="500" step="50" value={K} onChange={(e) => setK(Number(e.target.value))} />
+            <input
+              type="range" min="50" max="500" step="50" value={K}
+              aria-label="回看期数" aria-valuetext={`${K} 期`}
+              onChange={(e) => setK(Number(e.target.value))}
+            />
           </label>
         </fieldset>
       )}
@@ -180,15 +200,27 @@ export default function PredictForm({
         <summary>高级参数</summary>
         <label>
           温度平滑 <output>{temperature.toFixed(2)}</output>
-          <input type="range" min="0.1" max="3" step="0.1" value={temperature} onChange={(e) => setTemperature(Number(e.target.value))} />
+          <input
+            type="range" min="0.1" max="3" step="0.1" value={temperature}
+            aria-label="温度平滑" aria-valuetext={temperature.toFixed(2)}
+            onChange={(e) => setTemperature(Number(e.target.value))}
+          />
         </label>
         <label>
           均匀平滑 <output>{lambdaSmooth.toFixed(2)}</output>
-          <input type="range" min="0" max="0.5" step="0.01" value={lambdaSmooth} onChange={(e) => setLambdaSmooth(Number(e.target.value))} />
+          <input
+            type="range" min="0" max="0.5" step="0.01" value={lambdaSmooth}
+            aria-label="均匀平滑" aria-valuetext={lambdaSmooth.toFixed(2)}
+            onChange={(e) => setLambdaSmooth(Number(e.target.value))}
+          />
         </label>
         <label>
           推荐组合数 <output>{topN}</output>
-          <input type="range" min="1" max="50" step="1" value={topN} onChange={(e) => setTopN(Number(e.target.value))} />
+          <input
+            type="range" min="1" max="50" step="1" value={topN}
+            aria-label="推荐组合数" aria-valuetext={`${topN} 组`}
+            onChange={(e) => setTopN(Number(e.target.value))}
+          />
         </label>
       </details>
 

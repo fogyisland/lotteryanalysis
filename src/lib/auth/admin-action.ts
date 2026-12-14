@@ -31,8 +31,11 @@ export async function requireAdminAction(): Promise<AdminActionGuard> {
         return { ok: false, error: 'no_session' };
       }
     } catch (error) {
-      // 数据库抖动时 fail-open，避免把所有管理员踢下线
-      console.error('[admin-action] session_epoch 校验失败，按有效会话继续：', error);
+      // **失败即拒绝**：校验做不了（数据库不可用）时不能默认「会话有效」。
+      // 否则「强制下线」在数据库抖动期间被静默绕过，而这正是攻击者最容易
+      // 制造的状态（打满连接数 / 等一次故障）。
+      console.error('[admin-action] session_epoch 校验失败 → 拒绝本次写操作（fail-closed）：', error);
+      return { ok: false, error: 'no_session' };
     }
   }
 

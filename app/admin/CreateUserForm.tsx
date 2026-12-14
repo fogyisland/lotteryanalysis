@@ -3,15 +3,14 @@
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { createUserAction } from './(authed)/users/actions';
+import { SHARED_ERROR_LABELS } from './error-labels';
 
 const ERROR_LABELS: Record<string, string> = {
-  no_session: '登录已失效，请重新登录',
-  forbidden: '当前账号无权新建用户',
+  ...SHARED_ERROR_LABELS,
   invalid_user: '角色参数不合法',
   invalid_email: '邮箱格式不正确',
   password_too_short: '密码至少需要 8 位',
   email_taken: '该邮箱已被注册',
-  unknown: '新建失败，请稍后重试',
 };
 
 export function CreateUserForm() {

@@ -1,7 +1,8 @@
 import { notFound, redirect } from 'next/navigation';
 import { readFile, stat } from 'node:fs/promises';
 import { getJob } from '../../../../src/lib/jobs/db';
-import { getSession } from '../../../../src/lib/auth/session';
+import { jobStatusBadge } from '../../../../src/lib/jobs/status';
+import { getActiveSession } from '../../../../src/lib/auth/session';
 import { LogStream } from './LogStream';
 
 export default async function LogPage({
@@ -9,7 +10,9 @@ export default async function LogPage({
 }: {
   params: Promise<{ jobUuid: string }>;
 }): Promise<React.ReactNode> {
-  const session = await getSession();
+  // 与 /admin/logs 同理：不在 (authed) 路由组里，必须自己校验 epoch
+  // （「强制下线」后立刻失效）。
+  const session = await getActiveSession();
   if (!session) {
     redirect('/admin/login');
   }
@@ -37,7 +40,7 @@ export default async function LogPage({
       <header className="log-header">
         <div className="log-topline">
           <a href="/admin" className="btn btn-collect">← 返回控制台</a>
-          <span className={`job-status ${job.status}`}>{job.status}</span>
+          <span className={jobStatusBadge(job.status).className}>{jobStatusBadge(job.status).label}</span>
         </div>
         <h1 className="page-title">Job 日志</h1>
         <dl className="log-meta">

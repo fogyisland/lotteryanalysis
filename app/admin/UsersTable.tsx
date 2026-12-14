@@ -3,13 +3,13 @@
 import { Fragment, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import type { UserSummary } from '../../src/lib/auth/users';
+import { SHARED_ERROR_LABELS } from './error-labels';
 import {
   deleteUserAction, forceLogoutAction, resetPasswordAction, setUserRoleAction,
 } from './(authed)/users/actions';
 
 const ERROR_LABELS: Record<string, string> = {
-  no_session: '登录已失效，请重新登录',
-  forbidden: '当前账号无权执行该操作',
+  ...SHARED_ERROR_LABELS,
   invalid_user: '用户参数不合法',
   invalid_email: '邮箱格式不正确',
   password_too_short: '密码长度不足',
@@ -18,7 +18,6 @@ const ERROR_LABELS: Record<string, string> = {
   last_admin: '至少需要保留一名管理员',
   self_delete: '不能删除当前登录账号',
   self_role: '不能修改当前登录账号的角色',
-  unknown: '操作失败，请稍后重试',
 };
 
 function formatDateTime(value: string | null): string {
@@ -93,7 +92,7 @@ export function UsersTable({
       {notice && <p className="save-success" role="status">{notice}</p>}
 
       <div className="table-wrap">
-        <table className="draws admin-users-table">
+        <table className="draws admin-users-table table-cards">
           <thead>
             <tr>
               <th>ID</th>
@@ -112,18 +111,18 @@ export function UsersTable({
                 <Fragment key={user.id}>
                   <tr className={isSelf ? 'is-current-user' : undefined}>
                     <td className="num">{user.id}</td>
-                    <td>
+                    <td data-label="邮箱">
                       <strong>{user.email}</strong>
                       {isSelf && <span className="user-self-tag">当前账号</span>}
                     </td>
-                    <td>
+                    <td data-label="角色">
                       <span className={`admin-badge ${user.role === 'admin' ? 'live' : ''}`}>
                         {user.role === 'admin' ? '管理员' : '成员'}
                       </span>
                     </td>
-                    <td>{formatDateTime(user.created_at)}</td>
-                    <td>{formatDateTime(user.last_login_at)}</td>
-                    <td>
+                    <td data-label="注册时间">{formatDateTime(user.created_at)}</td>
+                    <td data-label="最近登录">{formatDateTime(user.last_login_at)}</td>
+                    <td data-label="操作">
                       <span className="row-actions">
                         <button
                           type="button"

@@ -3,9 +3,10 @@
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { adminRevokeMcpTokenAction } from './actions';
+import { SESSION_EXPIRED_LABEL } from '../../error-labels';
 
 const ERROR_LABELS: Record<string, string> = {
-  no_session: '登录已失效，请重新登录',
+  no_session: SESSION_EXPIRED_LABEL,
   forbidden: '当前账号无权吊销令牌',
   not_found: '令牌不存在或已被吊销',
   unknown: '操作失败，请稍后重试',

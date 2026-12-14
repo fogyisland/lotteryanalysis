@@ -29,8 +29,10 @@ function buildTransport(cfg: SmtpConfig) {
     auth: cfg.user
       ? { user: cfg.user, pass: cfg.pass }
       : undefined,
-    // 自签名证书的内网邮件服务器常用；生产可按需改为 false
-    tls: { rejectUnauthorized: false },
+    // 自签名证书的内网邮件服务器常用 —— 但**必须是显式选项**（默认校验证书）。
+    // 早先硬编码 rejectUnauthorized: false：任何能插入网络路径的人都能拿到
+    // SMTP AUTH 凭据（授权码通常就是邮箱密码），并把告警邮件读走。
+    tls: cfg.allowSelfSigned ? { rejectUnauthorized: false } : undefined,
     connectionTimeout: 8000,
     greetingTimeout: 8000,
     socketTimeout: 8000,

@@ -25,6 +25,14 @@ const SETUP_ERRORS: Record<string, string> = {
   schema_failed: '连接成功，但建表失败：数据库账号需要 CREATE / ALTER 权限（或该库是只读的）',
   invalid_name: '网站名称不能为空（不超过 64 字）',
   db_unavailable: '数据库还连不上，请回到第一步确认连接配置',
+  // 初始化口令（见 src/lib/setup/token.ts）。口令只能从服务器上拿到：
+  // .env 里的 SETUP_TOKEN，或 data/setup-token 文件（服务端日志里也打印过）。
+  setup_token_required: '请填写服务器上的初始化口令（.env 的 SETUP_TOKEN 或 data/setup-token）',
+  setup_token_invalid: '初始化口令不正确 —— 请核对 .env 的 SETUP_TOKEN 或 data/setup-token',
+  reinit_requires_flag:
+    '系统已初始化完成，只是当前数据库连不上。确要重新配置：'
+    + '在 .env 里加 LOTTERY_ALLOW_REINIT=1 后重启服务，并重新输入初始化口令',
+  setup_locked: '向导已锁定 —— 请回到第 ① 步输入初始化口令',
   invalid_password_chars:
     '这个数据库配置无法写进配置文件（某个值同时含 $、换行或单引号，且含引号/反斜杠）'
     + '—— 请换一个值，或把密码放到宝塔的「环境变量」里（MYSQL_PASSWORD）',
@@ -165,12 +173,18 @@ export function SetupWizard({
   dbSource,
   dbDefaults,
   envPath,
+  tokenPath,
+  tokenFromEnv,
 }: {
   defaultSiteName: string;
   defaultTagline: string;
   dbSource: string;
   dbDefaults: DbDefaults;
   envPath: string;
+  /** 初始化口令文件的位置（`.env` 同目录下的 data/setup-token）。 */
+  tokenPath: string;
+  /** `.env` 里是否已经显式写了 SETUP_TOKEN（写了就以它为准）。 */
+  tokenFromEnv: boolean;
 }) {
   const [step, setStep] = useState<Step>(1);
   const [dbState, dbAction] = useActionState<DbSetupResult | null, FormData>(setupDatabaseAction, null);
@@ -178,6 +192,7 @@ export function SetupWizard({
   const [siteState, siteAction] = useActionState<SiteSetupResult | null, FormData>(setupSiteAction, null);
   const [initState, initAction] = useActionState<InitSetupResult | null, FormData>(setupInitAction, null);
   const [notifyState, notifyAction] = useActionState<NotifySetupResult | null, FormData>(setupNotifyAction, null);
+  const headingRef = useRef<HTMLHeadingElement | null>(null);
 
   // 每一步一个进度 id：服务端用它写进度文件，客户端用它轮询。
   // 换步就换新 id —— 免得第 ① 页的进度被第 ④ 页读到。
@@ -193,21 +208,41 @@ export function SetupWizard({
     if (siteState?.ok) setStep(4);
   }, [siteState]);
 
+  // 换步之后把焦点送到新一步的标题上：否则「提交按钮」随表单卸载，焦点掉回
+  // body，键盘 / 读屏用户既不知道已经换步，也容易以为按钮没生效而重复提交。
+  // 首次渲染（step 恒为 1）不动焦点。
+  const mounted = useRef(false);
+  useEffect(() => {
+    if (!mounted.current) {
+      mounted.current = true;
+      return;
+    }
+    headingRef.current?.focus();
+  }, [step]);
+
   return (
     <div className="setup-wizard">
       <ol className="setup-steps" aria-label="初始化步骤">
         {STEPS.map((s) => (
-          <li key={s.n} className={s.n === step ? 'active' : s.n < step ? 'done' : ''}>
+          <li
+            key={s.n}
+            className={s.n === step ? 'active' : s.n < step ? 'done' : ''}
+            aria-current={s.n === step ? 'step' : undefined}
+          >
             <span>{s.n < step ? '✓' : s.n}</span>
             {s.label}
           </li>
         ))}
       </ol>
+      {/* 换步播报：视觉上靠左栏高亮，读屏只能靠这条 live region。 */}
+      <p className="sr-only" role="status">
+        第 {step} 步，共 {STEPS.length} 步：{STEPS[step - 1]?.label}
+      </p>
 
       {step === 1 ? (
         <form action={dbAction} className="setup-form">
           <input type="hidden" name="progressId" value={progressId} />
-          <h2>连接数据库</h2>
+          <h2 ref={headingRef} tabIndex={-1}>连接数据库</h2>
           <p className="muted">
             填写 MySQL 连接信息。保存后会写入 <code>{envPath}</code>
             （只改 MYSQL_* 这几行，SECRET 等原样保留），并立即重连生效
@@ -224,6 +259,27 @@ export function SetupWizard({
             （MySQL 建表的 DDL 比较慢），属正常现象，别重复点。
             表建好后第 ② 步才能创建管理员账号。
           </p>
+
+          {/* 初始化口令：向导的 action 在「一个账号都没有」的状态下也必须能用，
+              所以只能靠一个**只在服务器上**的凭证来证明「调用的是运维本人」。
+              没有它，先到的人就能把 MYSQL_* 指向自己的库并抢注首个管理员。 */}
+          <div className="setup-gate">
+            <label>
+              初始化口令
+              <input type="text" name="setupToken" autoComplete="off" spellCheck={false} placeholder="48 位十六进制" />
+            </label>
+            <p className="muted">
+              {tokenFromEnv ? (
+                <>口令已在 <code>.env</code> 里由 <code>SETUP_TOKEN</code> 指定 —— 问部署的人要。</>
+              ) : (
+                <>
+                  口令自动生成在服务器上的 <code>{tokenPath}</code>（权限 600），
+                  启动日志里也打印过一行 <code>[setup] 初始化向导第 ① 页需要它：…</code>。
+                </>
+              )}
+              {' '}只在第一次初始化（或明确打开了 <code>LOTTERY_ALLOW_REINIT</code> 的重配）时需要。
+            </p>
+          </div>
 
           <div className="setup-field-grid">
             <label>主机地址<input type="text" name="host" defaultValue={dbDefaults.host} required /></label>
@@ -249,7 +305,7 @@ export function SetupWizard({
         </form>
       ) : step === 2 ? (
         <form action={adminAction} className="setup-form">
-          <h2>创建管理员账号</h2>
+          <h2 ref={headingRef} tabIndex={-1}>创建管理员账号</h2>
           <p className="muted">这是系统第一个账号，将拥有后台管理权限。之后的注册用户均为普通成员。</p>
           <label>邮箱地址<input type="email" name="email" required autoComplete="email" placeholder="admin@example.com" /></label>
           <label>密码<input type="password" name="password" required minLength={8} autoComplete="new-password" placeholder="至少 8 位" /></label>
@@ -261,7 +317,7 @@ export function SetupWizard({
         </form>
       ) : step === 3 ? (
         <form action={siteAction} className="setup-form">
-          <h2>设置网站名称</h2>
+          <h2 ref={headingRef} tabIndex={-1}>设置网站名称</h2>
           <p className="muted">
             会用于页面标题、后台侧栏与登录页。改完随时能在后台「通知与调度」里再调。
           </p>
@@ -274,7 +330,7 @@ export function SetupWizard({
         </form>
       ) : (
         <div className="setup-form">
-          <h2>初始化数据库</h2>
+          <h2 ref={headingRef} tabIndex={-1}>初始化数据库</h2>
           <p className="muted">
             建表（缺表补表、缺列补列、缺索引补索引）并写入种子数据：8 个彩种的玩法
             元数据、默认设置、采集与训练计划。全部幂等 —— 重复点不会破坏已有数据。

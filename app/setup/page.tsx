@@ -3,7 +3,8 @@ import { pool } from '../../src/lib/db/client';
 import { getSiteConfig } from '../../src/lib/settings';
 import { DEFAULTS } from '../../src/lib/settings';
 import { describeDbConfig, isDbConfigured } from '../../src/lib/db/config';
-import { envFilePath, isSetupCompletedInEnvFile } from '../../src/lib/db/setup-config';
+import { envFilePath, isSetupCompletedInEnvFile, readEnvFile } from '../../src/lib/db/setup-config';
+import { currentSetupToken, setupTokenPath } from '../../src/lib/setup/token';
 import { SetupWizard } from './SetupWizard';
 
 export const dynamic = 'force-dynamic';
@@ -35,6 +36,11 @@ export default async function SetupPage() {
   // 数据库都没配的时候，标记多半是上一次部署留下的残留（清库重来时忘了删），
   // 那时应该让人重新走一遍向导，而不是把他送去一个连不上的登录页。
   if (completed && configured) redirect('/admin/login');
+
+  // 打开向导的这一刻就把口令准备好（生成 + 落盘 + 打进服务端日志）。
+  // 否则运维看到「请输入初始化口令」却不知道该去哪儿找 —— 而口令必须是
+  // **带外**的（只能从服务器上取），不可能出现在页面上。
+  currentSetupToken();
 
   // 没配数据库时不要去查库（getSiteConfig 会抛）—— 用默认站点名即可。
   const site = configured
@@ -68,6 +74,8 @@ export default async function SetupPage() {
           dbSource={source}
           dbDefaults={dbDefaults}
           envPath={envFilePath()}
+          tokenPath={setupTokenPath()}
+          tokenFromEnv={Boolean((readEnvFile().SETUP_TOKEN ?? '').trim())}
         />
         <p className="setup-footnote">初始化完成后，你可以随时在管理后台修改这些设置。</p>
       </div>

@@ -48,7 +48,7 @@ export function CollectRowButton({ gameCode }: { gameCode: string }) {
       >
         {isPending ? '启动中…' : '全量'}
       </button>
-      {err && <span className="collect-error">{collectErrorMessage(err)}</span>}
+      {err && <span className="collect-error" role="alert">{collectErrorMessage(err)}</span>}
     </span>
   );
 }

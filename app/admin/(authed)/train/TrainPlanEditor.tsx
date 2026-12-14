@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { saveTrainPlanAction, toggleTrainPlanAction } from './actions';
 import type { TrainActionError } from './actions';
+import { SESSION_EXPIRED_LABEL } from '../../error-labels';
 
 /** 可编辑的训练预设。 */
 export interface TrainPlanEditView {
@@ -36,7 +37,7 @@ const WEEKDAYS = [
 ];
 
 const ERROR_MESSAGES: Record<TrainActionError, string> = {
-  no_session: '登录状态已失效，请重新登录。',
+  no_session: SESSION_EXPIRED_LABEL,
   forbidden: '只有管理员可以修改训练预设。',
   unknown_game: '未知彩种，请求已拒绝。',
   invalid_epochs: '轮数或批大小不合法（轮数 1–500，批大小 1–1024）。',
@@ -228,8 +229,13 @@ export function TrainPlanEditor({
             </div>
 
             <div className="settings-inline-form">
-              <label className="admin-filter-field">
-                <span>每周哪几天（留空 = 每天；不填时刻则不自动执行）</span>
+              {/*
+                每周几天是一组复选框，不能用一个 <label> 套住：label 只能关联
+                一个控件，读屏只会念「每周哪几天」，点文字还会意外勾上第一个
+                复选框。用 fieldset + legend 才是这一组正确的语义容器。
+              */}
+              <fieldset className="admin-filter-field">
+                <legend>每周哪几天（留空 = 每天；不填时刻则不自动执行）</legend>
                 <span className="train-plan-days">
                   {WEEKDAYS.map((day) => {
                     const selected = days === null || days.includes(day.value);
@@ -253,12 +259,12 @@ export function TrainPlanEditor({
                     );
                   })}
                 </span>
-              </label>
+              </fieldset>
             </div>
 
             <div className="settings-inline-form">
-              <label className="admin-filter-field">
-                <span>限定彩种（不勾 = 全部彩种）</span>
+              <fieldset className="admin-filter-field">
+                <legend>限定彩种（不勾 = 全部彩种）</legend>
                 <span className="train-plan-days">
                   {games.map((game) => (
                     <label key={game.code} className="train-plan-day">
@@ -276,7 +282,7 @@ export function TrainPlanEditor({
                     </label>
                   ))}
                 </span>
-              </label>
+              </fieldset>
             </div>
           </section>
         );

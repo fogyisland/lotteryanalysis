@@ -50,7 +50,7 @@ export default async function AuditPage({ searchParams }: AuditPageProps) {
       <header className="page-intro">
         <div>
           <span className="eyebrow">系统</span>
-          <h2 className="page-title">审计日志</h2>
+          <h1 className="page-title">审计日志</h1>
           <p className="page-lede">
             记录后台的关键写操作：用户与角色变更、开奖数据编辑与删除、任务清理、备份导入、
             设置变更等。仅记录操作人与结果，不保存密码。
@@ -98,7 +98,7 @@ export default async function AuditPage({ searchParams }: AuditPageProps) {
             </span>
           </div>
           <div className="table-wrap">
-            <table className="draws admin-audit-table">
+            <table className="draws admin-audit-table table-cards">
               <thead>
                 <tr>
                   <th>时间</th>
@@ -113,14 +113,14 @@ export default async function AuditPage({ searchParams }: AuditPageProps) {
                 {rows.map((row) => (
                   <tr key={row.id}>
                     <td>{formatDateTime(row.created_at)}</td>
-                    <td><strong>{row.actor_email}</strong></td>
-                    <td><span className="admin-badge">{auditActionLabel(row.action)}</span></td>
-                    <td>
+                    <td data-label="操作人"><strong>{row.actor_email}</strong></td>
+                    <td data-label="动作"><span className="admin-badge">{auditActionLabel(row.action)}</span></td>
+                    <td data-label="对象">
                       <code>{row.target_type}</code>
                       {row.target_id && <span className="game-code">{row.target_id}</span>}
                     </td>
-                    <td className="admin-audit-detail">{row.detail ?? '—'}</td>
-                    <td><code>{row.ip ?? '—'}</code></td>
+                    <td className="admin-audit-detail" data-label="详情">{row.detail ?? '—'}</td>
+                    <td data-label="IP"><code>{row.ip ?? '—'}</code></td>
                   </tr>
                 ))}
               </tbody>

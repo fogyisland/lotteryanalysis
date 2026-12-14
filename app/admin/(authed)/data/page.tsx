@@ -83,7 +83,7 @@ export default async function DataPage({ searchParams }: DataPageProps) {
       <header className="page-intro">
         <div>
           <span className="eyebrow">数据维护</span>
-          <h2 className="page-title">数据管理</h2>
+          <h1 className="page-title">数据管理</h1>
           <p className="page-lede">
             查看各彩种的数据覆盖情况与开奖记录。可按彩种、期号、开奖日期筛选，
             支持编辑补录、单条删除、批量删除与导出 CSV。

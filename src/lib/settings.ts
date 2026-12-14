@@ -71,6 +71,14 @@ export interface SmtpConfig {
   from: string;
   to: string[];
   events: NotifyEvent[];
+  /**
+   * 允许自签名 / 不受信任的 TLS 证书（默认 false）。
+   *
+   * 内网自建邮件服务器常用自签名证书，但把它当默认值意味着**任何网络路径上
+   * 的中间人都能读走 SMTP AUTH 凭据**（授权码 = 邮箱密码）。所以默认校验，
+   * 只在这个开关被显式打开时才放宽。
+   */
+  allowSelfSigned?: boolean;
 }
 
 export const DEFAULTS = {
@@ -94,6 +102,7 @@ export const DEFAULTS = {
   smtp: {
     enabled: false, host: '', port: 587, secure: false,
     user: '', pass: '', from: '', to: [], events: [],
+    allowSelfSigned: false,
   } as SmtpConfig,
 } as const;
 
@@ -173,6 +182,7 @@ function parseSmtp(raw: string): SmtpConfig {
   if (typeof j.user !== 'string' || typeof j.pass !== 'string' || typeof j.from !== 'string') throw new Error('bad credentials');
   if (!Array.isArray(j.to) || j.to.some((x) => typeof x !== 'string')) throw new Error('bad recipients');
   if (!Array.isArray(j.events) || j.events.some((e) => !NOTIFY_EVENTS.includes(e as NotifyEvent))) throw new Error('bad events');
+  if (j.allowSelfSigned !== undefined && typeof j.allowSelfSigned !== 'boolean') throw new Error('bad allowSelfSigned');
   return j;
 }
 

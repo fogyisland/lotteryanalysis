@@ -229,6 +229,8 @@ export async function saveSmtpConfigAction(raw: string): Promise<SmtpSaveResult>
       from: parsed.from.trim(),
       to: parsed.to.map((x) => String(x).trim()).filter(Boolean),
       events: [...new Set(parsed.events as NotifyEvent[])],
+      // 必须显式 true 才放宽证书校验；老配置里没有这个键 = 校验证书。
+      allowSelfSigned: parsed.allowSelfSigned === true,
     };
     await writeSetting(pool, 'smtp', cfg);
     revalidatePath('/admin/settings');

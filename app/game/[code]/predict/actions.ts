@@ -2,7 +2,9 @@
 
 import { pool } from '../../../../src/lib/db/client';
 import { getSession } from '../../../../src/lib/auth/session';
+import { clientIp } from '../../../../src/lib/auth/client-ip';
 import { savePredictRun } from '../../../../src/lib/predict/history';
+import { consumePredictQuota } from '../../../../src/lib/predict/throttle';
 import { runPredict, validateWeightConfig } from '../../../../src/lib/predict/run-predict';
 import type { GameCode } from '../../../lib/games';
 import type {
@@ -24,6 +26,13 @@ export async function predictAction(
 ): Promise<PredictActionResult> {
   const invalid = validateWeightConfig(config);
   if (invalid) return { ok: false, error: invalid };
+
+  // 配额先于计算：参数校验很便宜，真正贵的是 runPredict（读数据 + 推理）。
+  // 见 src/lib/predict/throttle.ts 的说明。
+  const ip = await clientIp();
+  if (!consumePredictQuota(`predict:${ip}`)) {
+    return { ok: false, error: 'rate_limited' };
+  }
 
   const response = await runPredict(pool, gameCode, config);
   if (!response.ok) return response;

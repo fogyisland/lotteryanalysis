@@ -10,6 +10,7 @@ import { TestAlertButton } from './TestAlertButton';
 import { WecomChannels } from './WecomChannels';
 import { SmtpConfigPanel } from './SmtpConfigPanel';
 import { AutomationPanels } from './AutomationPanels';
+import { splitProxyCredentials } from '../../../../src/lib/proxy';
 
 export default async function SettingsPage() {
   const [sched, alerts, poll, notify, smtp, collect, proxy, retention, backup, lastBackup, cpu] = await Promise.all([
@@ -26,12 +27,24 @@ export default async function SettingsPage() {
     getCpuConfig(pool),
   ]);
 
+  // 两个「输出到浏览器」的脱敏点：
+  //
+  //   · SMTP 密码：settings 表里是明文，但**绝不能**作为 props 传到客户端
+  //     组件（props 会进 RSC/HTML 载荷）。这里给空串 + 一个「有没有存过」的布尔。
+  //   · 抓取代理：库里存的是完整 URL（可能带 user:pass@），同样只给拆好的
+  //     主机 / 用户名 / 是否有密码。
+  //
+  // 为什么不能只靠界面 mask：`value={cfg.pass}` 的明文在 DOM 与载荷里，
+  // 打开 DevTools 或看 RSC 数据就能读到，跟 UI 上写了什么无关。
+  const smtpDefaults = { ...smtp, pass: '' };
+  const proxyInitial = splitProxyCredentials(proxy.url);
+
   return (
     <section className="admin-main">
       <header className="page-intro">
         <div>
           <span className="eyebrow">通知与自动化</span>
-          <h2 className="page-title">设置</h2>
+          <h1 className="page-title">设置</h1>
           <p className="page-lede">
             配置采集调度、采集范围、保留策略与备份计划，并管理告警与邮件通知。保存后立即生效。
           </p>
@@ -52,7 +65,18 @@ export default async function SettingsPage() {
           <p>控制每次抓取期数，以及登录记录、日志与任务的清理和定时备份</p>
         </div>
       </div>
-      <AutomationPanels collect={collect} proxy={proxy} retention={retention} backup={backup} cpu={cpu} />
+      <AutomationPanels
+        collect={collect}
+        proxy={{
+          base: proxyInitial.base,
+          username: proxyInitial.username,
+          hasPassword: proxyInitial.hasPassword,
+          scopes: proxy.scopes,
+        }}
+        retention={retention}
+        backup={backup}
+        cpu={cpu}
+      />
       {lastBackup && (
         <p className="admin-hint-note">
           <span aria-hidden="true">ⓘ</span>
@@ -67,7 +91,7 @@ export default async function SettingsPage() {
         </div>
       </div>
       <WecomChannels defaults={notify.channels} />
-      <SmtpConfigPanel defaults={smtp} />
+      <SmtpConfigPanel defaults={smtpDefaults} hasPassword={smtp.pass.length > 0} />
 
       <div className="section-heading">
         <div>

@@ -181,8 +181,13 @@ export async function requireSession(): Promise<SessionPayload> {
  * 读取会话并校验「强制下线」版本号。
  *
  * 每次调用多一次 `SELECT session_epoch`，只用于页面布局与后台写操作这类
- * 低 QPS 场景；数据库异常时按有效会话继续（fail-open），避免 DB 抖动把
- * 所有人踢下线。历史会话没有 epoch 字段时直接放行。
+ * 低 QPS 场景。
+ *
+ * ⚠ 校验做不了（数据库不可用）时**按「未登录」处理**（fail-closed）：
+ * 早先是 fail-open（「按有效会话继续」），于是「强制下线」只要撞上一次数据库
+ * 抖动就被静默绕过 —— 而制造抖动是最容易的攻击动作（打满连接数、等一次
+ * 故障窗口）。这里不销毁 cookie：数据库恢复后同一个 cookie 继续可用，
+ * 用户不会被无谓地永久踢下线，只是本次请求按未登录处理。
  */
 export async function getActiveSession(): Promise<SessionPayload | undefined> {
   const session = await getSession();
@@ -198,7 +203,8 @@ export async function getActiveSession(): Promise<SessionPayload | undefined> {
       return undefined;
     }
   } catch (error) {
-    console.error('[session] session_epoch 校验失败，按有效会话继续：', error);
+    console.error('[session] session_epoch 校验失败 → 按未登录处理（fail-closed）：', error);
+    return undefined;
   }
   return session;
 }

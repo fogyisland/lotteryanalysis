@@ -142,7 +142,7 @@ export default async function TrainPage({ searchParams }: TrainPageProps) {
       <header className="page-intro">
         <div>
           <span className="eyebrow">系统</span>
-          <h2 className="page-title">模型训练</h2>
+          <h1 className="page-title">模型训练</h1>
           <p className="page-lede">
             为每个彩种训练 LSTM 预测模型。训练在独立后台进程中执行，不会阻塞网页请求；
             完成后下一次「生成号码分析」会自动加载新模型。同一彩种同时只能有一个训练任务。

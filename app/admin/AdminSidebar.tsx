@@ -1,10 +1,23 @@
 ﻿'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import ThemeToggle from '../components/ThemeToggle';
 import { AdminIcon, type AdminIconName } from './AdminIcons';
+
+/** 900px 是后台抽屉的断点（见 app/globals.css 的 @media (max-width: 900px)）。 */
+function useIsMobile(): boolean {
+  const [isMobile, setIsMobile] = useState(false);
+  useEffect(() => {
+    const query = window.matchMedia('(max-width: 900px)');
+    const sync = () => setIsMobile(query.matches);
+    sync();
+    query.addEventListener('change', sync);
+    return () => query.removeEventListener('change', sync);
+  }, []);
+  return isMobile;
+}
 
 interface AdminSidebarProps {
   email: string;
@@ -65,22 +78,39 @@ function isActive(pathname: string, link: NavLink): boolean {
 export function AdminSidebar({ email, role, siteName }: AdminSidebarProps) {
   const pathname = usePathname();
   const [isOpen, setIsOpen] = useState(false);
+  const toggleRef = useRef<HTMLButtonElement | null>(null);
+  const panelRef = useRef<HTMLElement | null>(null);
+  const isMobile = useIsMobile();
 
   // 切换页面后收起移动端抽屉，避免遮挡内容
   useEffect(() => {
     setIsOpen(false);
   }, [pathname]);
 
+  // 打开时把焦点送进抽屉：手机上抽屉是覆盖层，不移动焦点的话键盘 / 读屏
+  // 用户仍停在「菜单」按钮上，看不出抽屉已经展开。
+  useEffect(() => {
+    if (!isMobile || !isOpen) return;
+    panelRef.current?.focus();
+  }, [isMobile, isOpen]);
+
+  const closeDrawer = useCallback((restoreFocus: boolean) => {
+    setIsOpen(false);
+    if (restoreFocus) toggleRef.current?.focus();
+  }, []);
+
   useEffect(() => {
     if (!isOpen) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setIsOpen(false);
+      if (event.key === 'Escape') closeDrawer(true);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isOpen]);
+  }, [isOpen, closeDrawer]);
 
   const accountInitial = email.trim().charAt(0).toUpperCase() || '管';
+  // 展开时按模态对话框处理；桌面端侧栏是常驻的，不能报成 dialog。
+  const isModal = isMobile && isOpen;
 
   return (
     <>
@@ -93,6 +123,7 @@ export function AdminSidebar({ email, role, siteName }: AdminSidebarProps) {
           </span>
         </Link>
         <button
+          ref={toggleRef}
           type="button"
           className="admin-menu-toggle"
           onClick={() => setIsOpen((open) => !open)}
@@ -107,9 +138,17 @@ export function AdminSidebar({ email, role, siteName }: AdminSidebarProps) {
       </header>
 
       <aside
+        ref={panelRef}
         id="admin-sidebar"
         className={`admin-sidebar${isOpen ? ' is-open' : ''}`}
         aria-label="后台导航"
+        role={isModal ? 'dialog' : undefined}
+        aria-modal={isModal ? true : undefined}
+        // 手机上收起时整块设为 inert：translateX 只是视觉移出屏幕，里面的
+        // 链接仍会被 Tab 聚焦（「退出登录」也能摸到），读屏也会念一串
+        // 看不见的导航项。桌面端侧栏常驻，不能 inert。
+        inert={isMobile && !isOpen}
+        tabIndex={-1}
       >
         <Link href="/admin" className="admin-sidebar-brand">
           <span className="admin-brand-mark" aria-hidden="true">洛</span>
@@ -162,7 +201,7 @@ export function AdminSidebar({ email, role, siteName }: AdminSidebarProps) {
       <div
         className={`admin-sidebar-scrim${isOpen ? ' show' : ''}`}
         aria-hidden="true"
-        onClick={() => setIsOpen(false)}
+        onClick={() => closeDrawer(true)}
       />
     </>
   );

@@ -36,7 +36,7 @@ export default async function BackupPage() {
       <header className="page-intro">
         <div>
           <span className="eyebrow">数据维护</span>
-          <h2 className="page-title">备份与迁移</h2>
+          <h1 className="page-title">备份与迁移</h1>
           <p className="page-lede">
             导出全库数据为 ZIP 备份，或从其他部署的备份中导入历史开奖。
             导入只补齐缺失期号，已有数据不会被覆盖。

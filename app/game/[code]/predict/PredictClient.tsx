@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import PredictForm from './PredictForm';
 import PredictOutput from './PredictOutput';
 import BaguaPanel from './BaguaPanel';
@@ -18,7 +18,15 @@ const ERROR_MESSAGES: Record<string, string> = {
   no_model: '模型未加载',
   compute_timeout: '计算超时',
   all_providers_failed: '所有模型均失败',
+  rate_limited: '请求太频繁了，请稍等一会儿再试',
 };
+
+type TabKey = 'ensemble' | 'bagua';
+
+const TABS: { key: TabKey; label: string }[] = [
+  { key: 'ensemble', label: '融合模型' },
+  { key: 'bagua', label: '八卦选号' },
+];
 
 export default function PredictClient({
   gameCode,
@@ -29,11 +37,12 @@ export default function PredictClient({
   models: PredictModelOption[];
   issues: ModelIssueRow[];
 }) {
-  const [tab, setTab] = useState<'ensemble' | 'bagua'>('ensemble');
+  const [tab, setTab] = useState<TabKey>('ensemble');
   const [result, setResult] = useState<PredictResult | null>(null);
   const [historyId, setHistoryId] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const tabRefs = useRef<Record<TabKey, HTMLButtonElement | null>>({ ensemble: null, bagua: null });
 
   // 默认用当前模型；当前模型缺失时退到第一个产物完整的版本。
   const initialModelVersion =
@@ -65,31 +74,54 @@ export default function PredictClient({
     }
   };
 
+  /**
+   * 选项卡的键盘行为（WAI-ARIA tabs 模式）：左右方向键切换、Home/End 跳到
+   * 首尾。早先只能点 —— 键盘用户按 Tab 进来后无法在两组之间切换。
+   */
+  const selectTab = (next: TabKey) => {
+    setTab(next);
+    tabRefs.current[next]?.focus();
+  };
+
+  const onTabKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, current: TabKey) => {
+    const index = TABS.findIndex((t) => t.key === current);
+    if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+      event.preventDefault();
+      const delta = event.key === 'ArrowRight' ? 1 : -1;
+      const next = TABS[(index + delta + TABS.length) % TABS.length]!;
+      selectTab(next.key);
+      return;
+    }
+    if (event.key === 'Home' || event.key === 'End') {
+      event.preventDefault();
+      selectTab(event.key === 'Home' ? TABS[0]!.key : TABS[TABS.length - 1]!.key);
+    }
+  };
+
   return (
     <>
       <div className="predict-tabs" role="tablist" aria-label="预测模式">
-        <button
-          id="predict-tab-ensemble"
-          type="button"
-          role="tab"
-          aria-selected={tab === 'ensemble'}
-          aria-controls="predict-panel-ensemble"
-          className={`predict-tab ${tab === 'ensemble' ? 'active' : ''}`}
-          onClick={() => setTab('ensemble')}
-        >
-          Ensemble
-        </button>
-        <button
-          id="predict-tab-bagua"
-          type="button"
-          role="tab"
-          aria-selected={tab === 'bagua'}
-          aria-controls="predict-panel-bagua"
-          className={`predict-tab ${tab === 'bagua' ? 'active' : ''}`}
-          onClick={() => setTab('bagua')}
-        >
-          Bagua
-        </button>
+        {TABS.map((entry) => {
+          const active = tab === entry.key;
+          return (
+            <button
+              key={entry.key}
+              ref={(node) => { tabRefs.current[entry.key] = node; }}
+              id={`predict-tab-${entry.key}`}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              // 只有一个可选项参与 Tab 序列（roving tabindex）。
+              tabIndex={active ? 0 : -1}
+              aria-controls={`predict-panel-${entry.key}`}
+              className={`predict-tab ${active ? 'active' : ''}`}
+              onClick={() => setTab(entry.key)}
+              onKeyDown={(event) => onTabKeyDown(event, entry.key)}
+            >
+              {entry.label}
+            </button>
+          );
+        })}
       </div>
 
       {tab === 'ensemble' && (
@@ -105,6 +137,16 @@ export default function PredictClient({
                 onModelVersionChange={setModelVersion}
               />
               {error && <div className="predict-error" role="alert">错误: {ERROR_MESSAGES[error] ?? error}</div>}
+              {/*
+                结果播报：结果区是结构复杂的表格，直接给它 aria-live 会把
+                每一格都念出来。这里放一条短播报，说明「算完了、有几组」，
+                用户再自己去读表格。
+              */}
+              <p className="sr-only" role="status">
+                {result
+                  ? `已生成推荐组合，共 ${result.topCombinations.length} 组${result.target ? `，目标期号 ${result.target.issue}` : ''}`
+                  : ''}
+              </p>
               {result && <PredictOutput result={result} gameCode={gameCode} />}
               {result && historyId !== null && <SavedRunNote historyId={historyId} />}
             </div>

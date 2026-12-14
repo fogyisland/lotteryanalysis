@@ -80,7 +80,7 @@ export default async function SystemPage() {
       <header className="page-intro">
         <div>
           <span className="eyebrow">系统</span>
-          <h2 className="page-title">系统状态</h2>
+          <h1 className="page-title">系统状态</h1>
           <p className="page-lede">
             数据库连通性、运行环境与调度配置一览。配置项可在「通知与调度」中修改。
           </p>

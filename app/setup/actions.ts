@@ -23,6 +23,14 @@ import {
 } from '../../src/lib/auth/users';
 import { createSession, ensureSessionSecret } from '../../src/lib/auth/session';
 import { createProgressReporter } from '../../src/lib/setup/progress';
+import {
+  clearSetupProof,
+  discardSetupToken,
+  hasSetupProof,
+  grantSetupProof,
+  isReinitAllowed,
+  verifySetupToken,
+} from '../../src/lib/setup/token';
 import { writeSetting, getSiteConfig } from '../../src/lib/settings';
 import { seedDatabase } from '../../src/lib/db/seed';
 import { ensureSchema } from '../../src/lib/db/client';
@@ -132,17 +140,46 @@ export async function setupDatabaseAction(
   // 登录页又因为连不上库而用不了 → 用户既进不去后台、也改不了连接参数，
   // 只能手工去 .env 删 SETUP_COMPLETED 才能脱困。
   //
-  // 所以：标记存在时先**试连当前配置** ——
-  //   · 连得上 → 站点是好的 → 拒绝（保持安全护栏）；
-  //   · 连不上 → 站点本来就是坏的 → 允许重新配置，并清掉标记
-  //     （重新配置 = 「从头再来」，清标记后第 ②、③ 页才不会被挡住）。
+  // ⚠ 「连不上」**不能**直接当作通行证：数据库抖动、连接数被打满、MySQL
+  // 正在重启，都会让 canConnectCurrentDb() 返回 false —— 任何人都能等到
+  // 那一刻来重写配置（DoS 一下库就能把守卫降级成空）。所以这条逃生门要求
+  // 运维在服务器上显式开：LOTTERY_ALLOW_REINIT=1（写在 .env 或 systemd 环境）。
   if (isSetupCompletedInEnvFile()) {
     if (await canConnectCurrentDb()) {
       return { ok: false, error: 'already_initialized' };
     }
-    console.warn(
-      '[setup] 检测到「初始化完成」标记但当前数据库连不上 —— 允许重新配置并清除标记。',
-    );
+    if (!isReinitAllowed()) {
+      console.warn(
+        '[setup] 标记存在但当前数据库连不上；未设置 LOTTERY_ALLOW_REINIT=1 → 拒绝重新配置。'
+        + '确需重配：在 .env（或 systemd 环境变量）里加 LOTTERY_ALLOW_REINIT=1 后重启服务。',
+      );
+      return { ok: false, error: 'reinit_requires_flag' };
+    }
+    console.warn('[setup] LOTTERY_ALLOW_REINIT=1 → 允许重新配置并清除「初始化完成」标记。');
+  }
+
+  // 初始化口令：第 ① 页是**唯一**的输入点，之后靠密封 cookie（2 小时）放行。
+  //
+  // 为什么第 ① 页必须验口令：在「一个账号都没有」的状态下，走到这一步的人
+  // 就能把 MYSQL_* 指到自己的库，再在那里注册第一个用户（自动成为 admin）。
+  // 口令只能从服务器上拿到（.env 的 SETUP_TOKEN，或 data/setup-token 文件），
+  // 纯 HTTP 面上拿不到。详见 src/lib/setup/token.ts。
+  if (!(await hasSetupProof())) {
+    const submittedToken = String(formData.get('setupToken') ?? '');
+    if (!submittedToken) {
+      return { ok: false, error: 'setup_token_required' };
+    }
+    if (!verifySetupToken(submittedToken)) {
+      // 与登录一致：口令错也拖 500ms，别让「立刻返回」成为试探的信号。
+      await delay(500);
+      console.warn('[setup] 初始化口令不正确 → 拒绝配置数据库。');
+      return { ok: false, error: 'setup_token_invalid' };
+    }
+    await grantSetupProof();
+  }
+
+  // 口令过了才清标记（重新配置 = 「从头再来」，第 ④ 页会重新写上）。
+  if (isSetupCompletedInEnvFile()) {
     clearSetupCompletedInEnvFile();
   }
 
@@ -260,6 +297,13 @@ export async function setupAdminAction(
   if (isSetupCompletedInEnvFile()) {
     return { ok: false, error: 'already_initialized' };
   }
+  // 未在第 ① 页输过初始化口令 → 不许建账号。
+  //
+  // 这条挡的是「先到先得」：注册表里的人如果不是运维，向导后面会把他
+  // 提升成 admin（见下文的说明），等于把站点交出去。
+  if (!(await hasSetupProof())) {
+    return { ok: false, error: 'setup_locked' };
+  }
 
   // 管理员**已经存在**（上一步建成功了、然后用户刷新了页面）→ 让他继续往下走。
   //
@@ -371,6 +415,10 @@ export async function setupSiteAction(
   if (isSetupCompletedInEnvFile()) {
     return { ok: false, error: 'already_initialized' };
   }
+  // 没在第 ① 页输过初始化口令 → 不许往下走（见 src/lib/setup/token.ts）。
+  if (!(await hasSetupProof())) {
+    return { ok: false, error: 'setup_locked' };
+  }
 
   try {
     await writeSetting(pool, 'site', { name, tagline });
@@ -393,6 +441,9 @@ export async function setupInitAction(
 ): Promise<InitSetupResult> {
   if (isSetupCompletedInEnvFile()) {
     return { ok: false, error: 'already_initialized' };
+  }
+  if (!(await hasSetupProof())) {
+    return { ok: false, error: 'setup_locked' };
   }
 
   // 进度上报：导入 3.8 万期历史数据要十几秒，页面不能只有一个转圈的按钮。
@@ -452,10 +503,12 @@ export async function setupInitAction(
     // 为什么写 .env 而不是 settings 表：判定「是否已初始化」时不依赖数据库 ——
     // MySQL 正在重启时 /setup 照样能打开并给出正确提示。
     //
-    // **只有管理员账号存在时才写**：这个 action 本身没有鉴权（它必须能在
-    // 「还没有任何账号」时工作），未认证的人抢先调用它就能把向导锁死 ——
-    // 标记一写，第 ② 页就再也建不了管理员了（DoS）。
-    // 有管理员才写，语义也更准确：初始化完成 = 有管理员 + 种子齐了。
+    // **只有管理员账号存在时才写**：未认证的人抢先把标记写上，第 ② 页就再也
+    // 建不了管理员了（DoS）—— 标记一写，向导就锁死了。有管理员才写，
+    // 语义也更准确：初始化完成 = 有管理员 + 种子齐了。
+    //
+    // （哨兵之外还有一道门：走到这里必须已经输过初始化口令，见上面的
+    //   hasSetupProof 检查与 src/lib/setup/token.ts。）
     progress?.update(94, '正在写入初始化完成标记…');
     const adminCount = await countAdmins(pool).catch((error) => {
       console.error('[setup] 查询管理员数量失败：', error);
@@ -468,6 +521,12 @@ export async function setupInitAction(
       marked = true;
     } else {
       console.warn('[setup] 还没有管理员账号 —— 不写「初始化完成」标记（否则向导会被锁死）。');
+    }
+    if (marked && markerWritten) {
+      // 口令的使命结束：删掉 + 清掉「已解锁」cookie。
+      // 留着的话，以后谁按旧文档手工删掉 SETUP_COMPLETED，它立刻又能用。
+      discardSetupToken();
+      await clearSetupProof();
     }
     progress?.done(
       marked ? '初始化完成' : '初始化完成（还差一个管理员账号）',
@@ -514,6 +573,11 @@ export async function setupNotifyAction(
 ): Promise<NotifySetupResult> {
   if (isSetupCompletedInEnvFile()) {
     return { ok: false, error: 'already_initialized' };
+  }
+  // 未解锁时：匿名调用方能把通知通道指向自己的服务器，等运维走完向导，
+  // 站点就会持续把开奖 / 采集 / 预测事件 POST 到攻击者那里。
+  if (!(await hasSetupProof())) {
+    return { ok: false, error: 'setup_locked' };
   }
 
   const wecomUrl = String(formData.get('wecomUrl') ?? '').trim();

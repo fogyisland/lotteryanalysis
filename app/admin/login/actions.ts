@@ -4,7 +4,8 @@ import { redirect } from 'next/navigation';
 import { pool } from '../../../src/lib/db/client';
 import { registerUser, signInUser } from '../../../src/lib/auth/users';
 import { createSession } from '../../../src/lib/auth/session';
-import { checkRate, recordFailure, resetRate } from '../../../src/lib/auth/rate-limit';
+import { checkRate, checkRegisterRate, recordFailure, recordRegister, resetRate } from '../../../src/lib/auth/rate-limit';
+import { isSetupCompletedInEnvFile } from '../../../src/lib/db/setup-config';
 import { recordLoginAttempt } from '../../../src/lib/auth/login-attempts';
 import { clientIp } from '../../../src/lib/auth/client-ip';
 import {
@@ -30,13 +31,26 @@ export async function registerAction(
   const password = String(formData.get('password') ?? '');
   const ip = await clientIp();
 
-  if (!checkRate(ip)) {
-    await recordLoginAttempt(pool, { email, ip, ok: false, reason: 'rate_limited' });
+  // 初始化没走完时，唯一的账号创建入口是向导第 ② 页。
+  //
+  // 为什么：`registerUser` 把**第一个**用户设成 admin。代理为了让登录页
+  // 可用而豁免了 /admin/login，于是「部署完成 → 运维还没走向导」这段时间里，
+  // 任何先到的人注册一个账号就是管理员；运维随后走完向导只会多建**第二个**
+  // 管理员，攻击者依然在。所以这条路在未初始化时必须关掉 —— 未初始化时
+  // 也没有任何账号可登录，关掉它不影响正常使用。
+  if (!isSetupCompletedInEnvFile()) {
+    return { ok: false, error: 'setup_required' };
+  }
+
+  // 注册配额（成功也计数）。见 src/lib/auth/rate-limit.ts 的说明。
+  if (!checkRegisterRate(ip)) {
+    await recordLoginAttempt(pool, { email, ip, ok: false, reason: 'register_rate_limited' });
     return { ok: false, error: 'too_many_attempts' };
   }
 
   try {
     const user = await registerUser(pool, email, password);
+    recordRegister(ip);
     await recordLoginAttempt(pool, { email: user.email, ip, ok: true, reason: 'register' });
     await createSession({
       userId: user.id,
@@ -44,8 +58,8 @@ export async function registerAction(
       role: user.role,
       epoch: user.session_epoch ?? 0,
     });
-    resetRate(ip);
   } catch (e) {
+    recordRegister(ip);
     await delay(LOGIN_DELAY_MS);
     if (e instanceof EmailTakenError) {
       await recordLoginAttempt(pool, { email, ip, ok: false, reason: 'email_taken' });

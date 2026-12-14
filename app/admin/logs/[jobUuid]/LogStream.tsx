@@ -2,6 +2,14 @@
 
 import { useEffect, useRef, useState } from 'react';
 
+/** SSE `end` 事件带的是任务状态码（job.status），这里翻成中文。 */
+const END_LABELS: Record<string, string> = {
+  done: '任务已完成',
+  failed: '任务失败',
+  cancelled: '任务已取消',
+  rolled_back: '任务已回滚',
+};
+
 export function LogStream(props: {
   jobUuid: string;
   initialContent: string;
@@ -61,20 +69,34 @@ export function LogStream(props: {
     }
   }, [content]);
 
+  // 四种状态各有独立文案：早先「连接中」与「接收中」用同一句话，用户分不清
+  // 「连上了没有」；出错时还把服务端的英文错误原样贴出来。
   const statusText =
-    status === 'connecting' ? '实时连接中…' :
-    status === 'streaming' ? '实时连接中…' :
-    status === 'closed' ? `已停止（${endStatus ?? 'done'}）` :
-    status === 'error' ? `连接出错：${errorMsg ?? 'unknown'}` :
-    '';
+    status === 'connecting' ? '正在连接日志流…' :
+    status === 'streaming' ? '实时接收中（任务结束后自动断开）' :
+    status === 'closed' ? `已结束：${END_LABELS[endStatus ?? ''] ?? '任务已结束'}` :
+    status === 'error'
+      ? '日志流已中断（任务可能已经结束，或网络断开）—— 刷新页面可看到完整日志'
+      : '';
+  const isBusy = status === 'connecting' || status === 'streaming';
 
   return (
     <section className="log-stream-section">
-      <p className={`log-status log-status-${status} muted`}>
+      {/* role=status + aria-live：读屏用户不会盯着一个不断变长的 <pre>，
+          连接状态的变化必须主动播报一次（初始渲染不播报，所以用 aria-live
+          而不是 role=alert —— 后者会把「正在连接」也当成警告念）。 */}
+      <p className={`log-status log-status-${status} muted`} role="status" aria-live="polite">
         <span className="log-status-dot" aria-hidden="true" />
         {statusText}
+        {status === 'error' && errorMsg ? <span className="sr-only">（{errorMsg}）</span> : null}
       </p>
-      <pre ref={preRef} className="log-stream" onScroll={onScroll}>
+      <pre
+        ref={preRef}
+        className="log-stream"
+        onScroll={onScroll}
+        aria-busy={isBusy}
+        aria-label="任务日志"
+      >
         {content || (props.fileExists ? '' : '等待日志生成…')}
       </pre>
     </section>

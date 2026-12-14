@@ -48,7 +48,7 @@ export async function AdminTable({ rows }: { rows: GameAdminRow[] }) {
   );
   return (
     <div className="admin-table-wrap">
-    <table className="draws">
+    <table className="draws table-cards">
       <thead>
         <tr>
           <th>彩种</th>
@@ -72,12 +72,12 @@ export async function AdminTable({ rows }: { rows: GameAdminRow[] }) {
                   <strong>{r.name}</strong>{' '}
                   <span className="game-code">{r.code}</span>
                 </td>
-                <td><code>{r.source}</code></td>
-                <td className="num">{fmtCount(r.count)}</td>
-                <td>{fmtDate(r.first_issue_date)}</td>
-                <td>{fmtFetchedAt(r.last_fetched_at)}</td>
-                <td><span className={badge.className}>{badge.label}</span></td>
-                <td><CollectRowButton gameCode={r.code} /></td>
+                <td data-label="来源"><code>{r.source}</code></td>
+                <td className="num" data-label="期数">{fmtCount(r.count)}</td>
+                <td data-label="首次开奖">{fmtDate(r.first_issue_date)}</td>
+                <td data-label="最近采集">{fmtFetchedAt(r.last_fetched_at)}</td>
+                <td data-label="状态"><span className={badge.className}>{badge.label}</span></td>
+                <td data-label="操作"><CollectRowButton gameCode={r.code} /></td>
               </tr>
               <tr className="detail-row">
                 <td colSpan={7} className="detail-cell">

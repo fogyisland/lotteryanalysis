@@ -49,7 +49,7 @@ export function CollectControls() {
       >
         {isPending ? '启动中…' : '拉取全部历史'}
       </button>
-      {err && <span className="collect-error">{collectErrorMessage(err)}</span>}
+      {err && <span className="collect-error" role="alert">{collectErrorMessage(err)}</span>}
     </div>
   );
 }

@@ -4,6 +4,7 @@ import { Fragment, useCallback, useMemo, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import type { AdminDrawRow } from '../lib/admin-data';
 import { deleteDrawAction, deleteDrawsAction, updateDrawAction } from './(authed)/data/actions';
+import { SHARED_ERROR_LABELS } from './error-labels';
 
 interface GameOption {
   code: string;
@@ -11,13 +12,11 @@ interface GameOption {
 }
 
 const ERROR_LABELS: Record<string, string> = {
-  no_session: '登录已失效，请重新登录',
-  forbidden: '当前账号无权执行该操作',
+  ...SHARED_ERROR_LABELS,
   not_found: '该期记录不存在或已被删除',
   invalid_target: '缺少彩种或期号',
   invalid_payload: '填写的日期或号码不合法',
   delete_failed: '删除失败，请稍后重试',
-  unknown: '操作失败，请稍后重试',
 };
 
 function parseNumbers(raw: string): string[] {
@@ -197,7 +196,7 @@ export function DrawsManager({
       ) : (
         <>
           <div className="table-wrap">
-            <table className="draws admin-draws-table">
+            <table className="draws admin-draws-table table-cards">
               <thead>
                 <tr>
                   <th className="admin-select-cell">
@@ -225,7 +224,7 @@ export function DrawsManager({
                   return (
                     <Fragment key={key}>
                       <tr className={selected.has(key) ? 'is-selected' : undefined}>
-                        <td className="admin-select-cell">
+                        <td className="admin-select-cell" data-label="选择">
                           <input
                             type="checkbox"
                             checked={selected.has(key)}
@@ -233,7 +232,7 @@ export function DrawsManager({
                             aria-label={`选择 ${key}`}
                           />
                         </td>
-                        <td>
+                        <td data-label="彩种">
                           <strong>{gameName.get(draw.game_code) ?? draw.game_code}</strong>
                           <span className="game-code">{draw.game_code}</span>
                           {isLegacy(draw) && (
@@ -242,9 +241,9 @@ export function DrawsManager({
                             </span>
                           )}
                         </td>
-                        <td><code>{draw.issue}</code></td>
-                        <td>{draw.draw_date}</td>
-                        <td>
+                        <td data-label="期号"><code>{draw.issue}</code></td>
+                        <td data-label="开奖日期">{draw.draw_date}</td>
+                        <td data-label="号码">
                           <span className="draw-number-balls">
                             {main.map((number, index) => (
                               <span key={`m-${index}-${number}`} className="ball">{number}</span>
@@ -254,8 +253,8 @@ export function DrawsManager({
                             ))}
                           </span>
                         </td>
-                        <td>{formatDateTime(draw.fetched_at)}</td>
-                        <td>
+                        <td data-label="采集时间">{formatDateTime(draw.fetched_at)}</td>
+                        <td data-label="操作">
                           <span className="row-actions">
                             <button
                               type="button"

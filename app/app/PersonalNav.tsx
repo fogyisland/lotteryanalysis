@@ -1,5 +1,6 @@
 'use client';
 
+import { useCallback, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import ThemeToggle from '../components/ThemeToggle';
@@ -22,9 +23,34 @@ const LINKS = [
 
 export function PersonalNav({ email, isAdmin, siteName }: PersonalNavProps) {
   const pathname = usePathname();
+  const navRef = useRef<HTMLElement | null>(null);
+
+  // 把导航的**实测**高度写进 --stage-nav-h。
+  //
+  // 这个变量是「彩种同级导航 .game-subnav 吸顶位置」的唯一来源。原先写死
+  // 65px（桌面）/ 93px（手机），两个都是量出来的魔法数字：换了字体、改了
+  // 链接、站名变长导致折行，吸顶位置就对不齐 —— 要么盖住导航，要么露一条
+  // 缝看到下面滚过去的内容。实测一次、随字号/折行/旋转变化重新测。
+  const syncHeight = useCallback(() => {
+    const nav = navRef.current;
+    if (!nav) return;
+    const height = Math.round(nav.getBoundingClientRect().height);
+    if (height > 0) {
+      document.documentElement.style.setProperty('--stage-nav-h', `${height}px`);
+    }
+  }, []);
+
+  useEffect(() => {
+    syncHeight();
+    const nav = navRef.current;
+    if (!nav || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(syncHeight);
+    observer.observe(nav);
+    return () => observer.disconnect();
+  }, [syncHeight, pathname]);
 
   return (
-    <header className="stage-nav">
+    <header ref={navRef} className="stage-nav">
       <div className="stage-nav-inner">
         <Link href="/app" className="stage-brand">
           <span className="stage-brand-mark" aria-hidden="true">洛</span>

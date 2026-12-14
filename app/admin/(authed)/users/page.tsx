@@ -44,7 +44,7 @@ export default async function UsersPage() {
       <header className="page-intro">
         <div>
           <span className="eyebrow">系统</span>
-          <h2 className="page-title">用户管理</h2>
+          <h1 className="page-title">用户管理</h1>
           <p className="page-lede">
             管理账号角色、密码与会话。注册入口保持开放，首个注册用户自动成为管理员，
             后续注册均为普通成员；管理员也可直接新建账号。
@@ -114,7 +114,7 @@ export default async function UsersPage() {
         </div>
       ) : (
         <div className="table-wrap">
-          <table className="draws admin-login-table">
+          <table className="draws admin-login-table table-cards">
             <thead>
               <tr>
                 <th>时间</th>
@@ -128,14 +128,14 @@ export default async function UsersPage() {
               {attempts.map((attempt) => (
                 <tr key={attempt.id}>
                   <td>{formatDateTime(attempt.created_at)}</td>
-                  <td><strong>{attempt.email}</strong></td>
-                  <td><code>{attempt.ip}</code></td>
-                  <td>
+                  <td data-label="邮箱"><strong>{attempt.email}</strong></td>
+                  <td data-label="来源 IP"><code>{attempt.ip}</code></td>
+                  <td data-label="结果">
                     <span className={`admin-badge ${attempt.ok ? 'live' : 'error'}`}>
                       {attempt.ok ? '成功' : '失败'}
                     </span>
                   </td>
-                  <td>{attempt.reason ? (REASON_LABELS[attempt.reason] ?? attempt.reason) : '—'}</td>
+                  <td data-label="说明">{attempt.reason ? (REASON_LABELS[attempt.reason] ?? attempt.reason) : '—'}</td>
                 </tr>
               ))}
             </tbody>

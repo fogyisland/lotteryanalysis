@@ -21,7 +21,7 @@ export default async function AdminMcpPage() {
       <header className="page-intro">
         <div>
           <span className="eyebrow">系统</span>
-          <h2 className="page-title">MCP 令牌</h2>
+          <h1 className="page-title">MCP 令牌</h1>
           <p className="page-lede">
             平台上的 MCP 访问令牌一览。令牌按人发放：普通用户只能拿到查询级，
             管理员可自助申请管理级。怀疑泄露时，在这里直接吊销 —— 客户端下次请求即失效。

@@ -10,6 +10,7 @@ import { jobDuration } from '../../../../src/lib/jobs/status';
 import { trainStatusBadge } from './status';
 import { FORCE_PURE_JS_ENV } from '../../../../src/lib/predict/backend-env';
 import type { ModelTrainingMeta } from '../../../../src/lib/predict/types';
+import { SESSION_EXPIRED_LABEL } from '../../error-labels';
 
 export interface TrainGameView {
   code: string;
@@ -41,7 +42,7 @@ const LONG_RUN_EPOCHS = 200;
 const POLL_MS = 5000;
 
 const ERROR_MESSAGES: Record<TrainActionError, string> = {
-  no_session: '登录状态已失效，请重新登录。',
+  no_session: SESSION_EXPIRED_LABEL,
   forbidden: '只有管理员可以启动模型训练。',
   unknown_game: '未知彩种，请求已拒绝。',
   invalid_epochs: '训练轮数不合法。',
@@ -383,7 +384,7 @@ export function TrainPanel({
         </div>
       ) : (
         <div className="admin-table-wrap">
-          <table className="draws">
+          <table className="draws table-cards">
             <thead>
               <tr>
                 <th>任务</th>
@@ -403,20 +404,20 @@ export function TrainPanel({
                 return (
                   <tr key={job.jobUuid}>
                     <td><code>{job.jobUuid.slice(0, 8)}</code></td>
-                    <td>{job.gameCode}</td>
-                    <td>
+                    <td data-label="彩种">{job.gameCode}</td>
+                    <td data-label="状态">
                       <span className={badge.className}>{badge.label}</span>
                       {job.error && job.status === 'failed' && (
                         <span className="train-row-error" title={job.error}>{job.error}</span>
                       )}
                     </td>
-                    <td className="num">{job.options.epochs ?? '—'}</td>
-                    <td className="num">
+                    <td className="num" data-label="轮数">{job.options.epochs ?? '—'}</td>
+                    <td className="num" data-label="载入期数">
                       {job.trainDraws !== null ? job.trainDraws.toLocaleString('zh-CN') : '—'}
                     </td>
-                    <td>{formatDateTime(job.startedAt)}</td>
-                    <td className="num">{jobDuration(job.startedAt, job.finishedAt)}</td>
-                    <td>
+                    <td data-label="开始时间">{formatDateTime(job.startedAt)}</td>
+                    <td className="num" data-label="耗时">{jobDuration(job.startedAt, job.finishedAt)}</td>
+                    <td data-label="操作">
                       <span className="row-actions">
                         <a
                           className="btn btn-collect"

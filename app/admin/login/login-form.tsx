@@ -21,17 +21,29 @@ const ERROR_LABELS: Record<string, string> = {
   too_many_attempts: '尝试次数过多，请稍后再试',
   signin_failed: '登录失败，请稍后重试',
   register_failed: '注册失败，请稍后重试',
+  setup_required: '系统尚未完成初始化 —— 请先用初始化向导创建管理员账号',
 };
 
-export function LoginForm({ initialMode = 'signin' }: { initialMode?: 'register' | 'signin' }) {
-  const [mode, setMode] = useState<'register' | 'signin'>(initialMode);
+export function LoginForm({
+  initialMode = 'signin',
+  setupRequired = false,
+}: {
+  initialMode?: 'register' | 'signin';
+  /**
+   * 初始化向导还没走完。此时只显示登录（并提示去向导）：
+   * 「第一个注册者自动成为管理员」这条规则在公开注册上就是接管漏洞，
+   * 未初始化时账号只能由向导第 ② 页创建。
+   */
+  setupRequired?: boolean;
+}) {
+  const [mode, setMode] = useState<'register' | 'signin'>(setupRequired ? 'signin' : initialMode);
   const action = mode === 'register' ? registerAction : signInAction;
   const [state, formAction] = useActionState<ActionResult | null, FormData>(action, null);
 
   // 每次切换模式都重新挂载 form，清掉上一个模式的错误状态
   const formKey = mode;
   const labels = mode === 'register'
-    ? { title: '创建个人账号', submit: '注册并进入', hint: '注册即可使用个人空间的数据与分析功能。首个账号将成为系统管理员。' }
+    ? { title: '创建个人账号', submit: '注册并进入', hint: '注册即可使用个人空间的数据与分析功能。' }
     : { title: '登录个人空间', submit: '登录', hint: '使用你的邮箱与密码登录。' };
 
   return (
@@ -55,12 +67,19 @@ export function LoginForm({ initialMode = 'signin' }: { initialMode?: 'register'
         )}
         <Submit label={labels.submit} />
       </form>
-      <p className="login-switch">
-        {mode === 'register' ? '已有账号？' : '还没有账号？'}
-        <button type="button" onClick={() => setMode(mode === 'register' ? 'signin' : 'register')}>
-          {mode === 'register' ? '去登录' : '免费注册'}
-        </button>
-      </p>
+      {setupRequired ? (
+        <p className="login-forgot">
+          系统还没完成初始化：请先打开 <a href="/setup">初始化向导</a> 创建管理员账号
+          （需要服务器上的初始化口令）。
+        </p>
+      ) : (
+        <p className="login-switch">
+          {mode === 'register' ? '已有账号？' : '还没有账号？'}
+          <button type="button" onClick={() => setMode(mode === 'register' ? 'signin' : 'register')}>
+            {mode === 'register' ? '去登录' : '免费注册'}
+          </button>
+        </p>
+      )}
       {mode === 'signin' && (
         <p className="login-forgot">
           忘记密码？站内没有自助找回 —— 请联系<strong>站点管理员</strong>在后台「用户管理」中重置密码

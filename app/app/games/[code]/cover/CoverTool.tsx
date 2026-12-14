@@ -150,7 +150,7 @@ export default function CoverTool({
           </div>
 
           <div className="table-wrap">
-            <table className="draws draws-detail">
+            <table className="draws draws-detail table-cards">
               <caption className="sr-only">覆盖矩阵生成的注与形态评估</caption>
               <thead>
                 <tr>
@@ -170,18 +170,18 @@ export default function CoverTool({
                   return (
                     <tr key={`${index}-${bet.join('-')}`}>
                       <td>{index + 1}</td>
-                      <td>
+                      <td data-label="号码">
                         <span className="combo-balls">
                           {bet.map((n) => (
                             <span className="ball ball-sm" key={n}>{String(n).padStart(2, '0')}</span>
                           ))}
                         </span>
                       </td>
-                      <td className="num">{features.sum}</td>
-                      <td className="num">{features.span}</td>
-                      <td className="num">{features.acValue}</td>
-                      <td className="num">{features.popularity}</td>
-                      <td>
+                      <td className="num" data-label="和值">{features.sum}</td>
+                      <td className="num" data-label="跨度">{features.span}</td>
+                      <td className="num" data-label="AC 值">{features.acValue}</td>
+                      <td className="num" data-label="热选度">{features.popularity}</td>
+                      <td data-label="提示">
                         {hot ? (
                           <span className="muted" title={features.popularityReasons.join('；')}>
                             偏大众（{features.popularityReasons[0] ?? '形态常见'}）

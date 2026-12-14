@@ -14,11 +14,68 @@ interface LoadedModel {
   dispose(): void;
 }
 
+/**
+ * 进程级的模型缓存条目。
+ *
+ * 为什么要共享：`runPredict` 每次请求都新建一个 DlProvider，并在 finally 里
+ * dispose —— 于是**每一次预测**都要重新读 model.json + weights.bin、重建
+ * tf.LayersModel。训练出来的模型是几百 KB 的小网络，但 tfjs 的装载开销
+ * （JSON 解析、权重张量分配、算子图构建）要几百毫秒到数秒，且每次都会
+ * 让 RSS 抖一下。预测是交互式入口（点一次按钮 = 一次请求），这个代价完全
+ * 不该重复支付。
+ *
+ * 失效方式：key 里带上 model.json / weights.bin 的 mtimeMs + size，
+ * 重新训练覆盖权重后 key 变化 → 下次请求自然装载新模型；旧条目留在缓存里
+ * 等着被淘汰（数量有上限，见 MAX_SHARED_MODELS）。
+ */
+interface SharedModel {
+  key: string;
+  loaded: LoadedModel;
+  meta: ModelTrainingMeta | null;
+  version: string;
+  /** 正在使用它的 provider 实例数：> 0 时不能被淘汰（否则推理会中途失手）。 */
+  refs: number;
+  lastUsed: number;
+}
+
+const MAX_SHARED_MODELS = 8;
+const sharedModels = new Map<string, SharedModel>();
+const inflightLoads = new Map<string, Promise<SharedModel>>();
+
+/** 淘汰最久未用、且没有实例在用的条目（腾出槽位）。 */
+function evictIfNeeded(): void {
+  while (sharedModels.size >= MAX_SHARED_MODELS) {
+    let victim: SharedModel | null = null;
+    for (const entry of sharedModels.values()) {
+      if (entry.refs > 0) continue;
+      if (!victim || entry.lastUsed < victim.lastUsed) victim = entry;
+    }
+    if (!victim) return; // 全都在用：宁可暂时超出上限，也不打断推理
+    sharedModels.delete(victim.key);
+    try {
+      victim.loaded.dispose();
+    } catch (error) {
+      console.warn('[DlProvider] 淘汰模型失败：', error);
+    }
+  }
+}
+
+/**
+ * 单个 DlProvider 里的模型装载失败计数上限。
+ *
+ * 模型文件缺失 / 权重损坏时，tryLoadModel 会每次请求都抛一次；没有这个
+ * 闸门的话，一个坏文件会让每个预测请求都白跑一遍文件系统检查 + tfjs
+ * 初始化（在手机上表现为「点按钮要等很久」）。
+ */
+const MAX_LOAD_ATTEMPTS = 3;
+
 export class DlProvider implements ScoringProvider {
   readonly name = 'dl' as const;
   private model: LoadedModel | null = null;
   private modelVersion: string = 'fallback';
   private meta: ModelTrainingMeta | null = null;
+  private shared: SharedModel | null = null;
+  private loadAttempts = 0;
 
   constructor(
     private readonly gameCode: string,
@@ -30,10 +87,11 @@ export class DlProvider implements ScoringProvider {
     const N = maxNum;
 
     // Try lazy-load model
-    if (!this.model) {
+    if (!this.model && this.loadAttempts < MAX_LOAD_ATTEMPTS) {
       try {
         await this.tryLoadModel();
       } catch (e) {
+        this.loadAttempts += 1;
         console.warn(`[DlProvider ${this.gameCode}] model load failed, using uniform fallback:`, e);
       }
     }
@@ -86,7 +144,13 @@ export class DlProvider implements ScoringProvider {
   }
 
   dispose(): void {
-    this.model?.dispose();
+    // 只断开实例对共享模型的引用，**不**销毁模型本体：它是进程级缓存，
+    // 下一个请求还要用（见文件头的 sharedModels 说明）。
+    if (this.shared) {
+      this.shared.refs = Math.max(0, this.shared.refs - 1);
+      this.shared.lastUsed = Date.now();
+      this.shared = null;
+    }
     this.model = null;
   }
 
@@ -94,11 +158,60 @@ export class DlProvider implements ScoringProvider {
     return new Array(N).fill(1 / N);
   }
 
+  /** 缓存 key：路径 + 模型文件的 mtime/大小（重新训练后自然失效）。 */
+  private cacheKey(): string {
+    const parts: string[] = [this.gameCode, this.opts.modelPath];
+    try {
+      const stat = fs.statSync(this.opts.modelPath);
+      parts.push(`${stat.mtimeMs}:${stat.size}`);
+      const weightsPath = weightsPathForModel(this.opts.modelPath);
+      if (fs.existsSync(weightsPath)) {
+        const wstat = fs.statSync(weightsPath);
+        parts.push(`${wstat.mtimeMs}:${wstat.size}`);
+      }
+    } catch {
+      // 文件不存在时就走「装载失败」分支，key 只由路径决定。
+    }
+    return parts.join('|');
+  }
+
+  private attach(shared: SharedModel): void {
+    this.shared = shared;
+    this.model = shared.loaded;
+    this.meta = shared.meta;
+    this.modelVersion = shared.version;
+  }
+
   private async tryLoadModel(): Promise<void> {
-    if (!fs.existsSync(this.opts.modelPath)) {
+    if (!fs.existsSync(/*turbopackIgnore: true*/ this.opts.modelPath)) {
       throw new Error(`model file not found: ${this.opts.modelPath}`);
     }
 
+    const key = this.cacheKey();
+    const hit = sharedModels.get(key);
+    if (hit) {
+      hit.refs += 1;
+      hit.lastUsed = Date.now();
+      this.attach(hit);
+      return;
+    }
+
+    // 并发请求共享同一次装载：否则同时点两次会各自读一遍权重。
+    let inflight = inflightLoads.get(key);
+    if (!inflight) {
+      inflight = this.loadShared(key);
+      inflightLoads.set(key, inflight);
+      void inflight.finally(() => inflightLoads.delete(key)).catch(() => {
+        // 失败已经由 await 的一方处理；这里只是清理在途表。
+      });
+    }
+    const shared = await inflight;
+    shared.refs += 1;
+    shared.lastUsed = Date.now();
+    this.attach(shared);
+  }
+
+  private async loadShared(key: string): Promise<SharedModel> {
     // 动态加载 tfjs，避免没用到模型时也把整个运行时读进内存。
     const { tf } = await loadTf();
     const model = await loadLayersModelFromFile(this.opts.modelPath);
@@ -120,11 +233,19 @@ export class DlProvider implements ScoringProvider {
       },
       dispose: () => model.dispose(),
     };
-    this.model = wrapped;
-    this.meta = readTrainingMeta(this.opts.modelPath);
 
-    // Compute version hash from model.json + weights.bin
-    this.modelVersion = this.computeVersionHash();
+    evictIfNeeded();
+    const shared: SharedModel = {
+      key,
+      loaded: wrapped,
+      meta: readTrainingMeta(this.opts.modelPath),
+      // 哈希要反映「模型身份」：同样的权重 + 同样的拓扑 = 同一个模型。
+      version: this.computeVersionHash(),
+      refs: 0,
+      lastUsed: Date.now(),
+    };
+    sharedModels.set(key, shared);
+    return shared;
   }
 
   private computeVersionHash(): string {

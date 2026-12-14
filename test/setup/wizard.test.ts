@@ -17,7 +17,20 @@ import {
 } from '../../src/lib/db/config';
 import { getSiteConfig, getSiteName } from '../../src/lib/settings';
 
-vi.mock('next/headers', () => ({ headers: vi.fn(async () => new Headers()) }));
+// 简易 cookie 罐：向导第 ① 页输对口令后会写一枚「已解锁」的密封 cookie，
+// 后面几页靠它放行。真实运行时在浏览器里；测试里换成内存 Map。
+const cookieJar = vi.hoisted(() => new Map<string, string>());
+vi.mock('next/headers', () => ({
+  headers: vi.fn(async () => new Headers()),
+  cookies: vi.fn(async () => ({
+    get: (name: string) => {
+      const value = cookieJar.get(name);
+      return value === undefined ? undefined : { name, value };
+    },
+    set: (name: string, value: string) => { cookieJar.set(name, value); },
+    delete: (name: string) => { cookieJar.delete(name); },
+  })),
+}));
 vi.mock('next/cache', () => ({ revalidatePath: () => {} }));
 vi.mock('../../src/lib/auth/session', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/lib/auth/session')>();
@@ -31,6 +44,7 @@ function fd(fields: Record<string, string>): FormData {
 }
 
 let tmpEnv: string;
+let savedSecret: string | undefined;
 
 beforeEach(async () => {
   await truncateAllTables(getTestPool());
@@ -38,11 +52,24 @@ beforeEach(async () => {
   tmpEnv = join(mkdtempSync(join(tmpdir(), 'lottery-env-')), '.env');
   process.env.LOTTERY_ENV_FILE = tmpEnv;
   clearDbConnectionOverride();
+  cookieJar.clear();
+
+  // 第 ②③④ 页的用例默认「已经在第 ① 页输过口令」；口令门本身在
+  // test/setup/gate.test.ts 里单独覆盖。
+  //
+  // 固定一把 SESSION_SECRET：已有可用密钥时 ensureSessionSecret() 不会
+  // 往临时 .env 里写，下面「连不上时 .env 仍为空」之类的断言才成立。
+  savedSecret = process.env.SESSION_SECRET;
+  process.env.SESSION_SECRET = 'x'.repeat(48);
+  const { grantSetupProof } = await import('../../src/lib/setup/token');
+  await grantSetupProof();
 });
 
 afterEach(async () => {
   delete process.env.LOTTERY_ENV_FILE;
   clearDbConnectionOverride();
+  if (savedSecret === undefined) delete process.env.SESSION_SECRET;
+  else process.env.SESSION_SECRET = savedSecret;
   rmSync(tmpEnv, { force: true });
   vi.restoreAllMocks();
 });

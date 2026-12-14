@@ -8,9 +8,10 @@ import {
   MAX_TOKEN_TTL_DAYS,
   MIN_TOKEN_TTL_DAYS,
 } from '../../../src/lib/mcp/tokens';
+import { SESSION_EXPIRED_LABEL } from '../../admin/error-labels';
 
 const ERROR_LABELS: Record<string, string> = {
-  no_session: '登录已失效，请重新登录',
+  no_session: SESSION_EXPIRED_LABEL,
   forbidden: '只有管理员可以申请管理级令牌',
   invalid_label: '请填写令牌名称（不超过 64 字）',
   invalid_ttl: `有效期需在 ${MIN_TOKEN_TTL_DAYS}–${MAX_TOKEN_TTL_DAYS} 天之间`,

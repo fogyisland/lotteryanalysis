@@ -66,7 +66,7 @@ export default async function JobsPage({ searchParams }: JobsPageProps) {
       <header className="page-intro">
         <div>
           <span className="eyebrow">运营</span>
-          <h2 className="page-title">任务中心</h2>
+          <h1 className="page-title">任务中心</h1>
           <p className="page-lede">
             按彩种、状态与开始日期筛选采集任务；失败任务可回滚该批次写入的开奖数据，
             也可直接重跑最近几期。运行中的任务每 5 秒自动刷新。

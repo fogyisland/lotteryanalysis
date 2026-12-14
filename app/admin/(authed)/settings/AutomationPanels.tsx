@@ -3,10 +3,10 @@
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import type {
-  BackupScheduleConfig, CollectConfig, CpuConfig, ProxyConfig, RetentionConfig,
+  BackupScheduleConfig, CollectConfig, CpuConfig, RetentionConfig,
 } from '../../../../src/lib/settings';
 import {
-  PROXY_SCOPES, PROXY_SCOPE_LABELS, splitProxyCredentials, maskProxyUrl,
+  PROXY_SCOPES, PROXY_SCOPE_LABELS, maskProxyUrl,
   type ProxyScope,
 } from '../../../../src/lib/proxy';
 import {
@@ -14,10 +14,10 @@ import {
   saveCollectRangeAction, saveCpuQuotaAction, saveRetentionAction,
   saveFetchProxyAction, testFetchProxyAction,
 } from './actions';
+import { SHARED_ERROR_LABELS } from '../../error-labels';
 
 const ERROR_LABELS: Record<string, string> = {
-  no_session: '登录已失效，请重新登录',
-  forbidden: '当前账号无权执行该操作',
+  ...SHARED_ERROR_LABELS,
   invalid_range: '采集期数需为 1–100 的整数',
   invalid_retention: '保留天数需为 0–3650 的整数（0 表示不清理）',
   invalid_schedule: '备份时间或保留份数不合法',
@@ -25,7 +25,6 @@ const ERROR_LABELS: Record<string, string> = {
   invalid_proxy: '代理地址不合法（要像 http://127.0.0.1:7890，只支持 http/https）',
   unreachable: '代理测试失败：连不上数据源（详见提示）',
   backup_failed: '备份生成失败，请查看服务端日志',
-  unknown: '操作失败，请稍后重试',
 };
 
 function formatBytes(bytes: number): string {
@@ -40,6 +39,21 @@ function Feedback({ error, notice }: { error: string | null; notice: string | nu
   return null;
 }
 
+/**
+ * 抓取代理面板的**脱敏**默认值。
+ *
+ * 为什么不是 ProxyConfig：存库里的是完整 URL，里面可能带 `user:pass@`。
+ * 把整个对象当 props 传给客户端组件 = 密码被序列化进 RSC/HTML 载荷，
+ * 即使界面上用 `maskProxyUrl` 遮住了，浏览器里仍然拿得到明文。
+ * 所以页面这一侧就拆好：只给主机（base）、用户名、和一个「有没有密码」的布尔。
+ */
+export interface FetchProxyDefaults {
+  base: string;
+  username: string;
+  hasPassword: boolean;
+  scopes: ProxyScope[];
+}
+
 export function AutomationPanels({
   collect,
   proxy,
@@ -48,7 +62,7 @@ export function AutomationPanels({
   cpu,
 }: {
   collect: CollectConfig;
-  proxy: ProxyConfig;
+  proxy: FetchProxyDefaults;
   retention: RetentionConfig;
   backup: BackupScheduleConfig;
   cpu: CpuConfig;
@@ -135,13 +149,15 @@ function CollectRangePanel({ defaults }: { defaults: CollectConfig }) {
  * 代理自己也访问不了目标站）—— 不给试一下的按钮，用户只能去跑一次
  * 完整采集才发现，那要好几分钟。
  */
-function FetchProxyPanel({ defaults }: { defaults: ProxyConfig }) {
+function FetchProxyPanel({ defaults }: { defaults: FetchProxyDefaults }) {
   const router = useRouter();
   // 存的是一个完整 URL，但界面按代理服务商给的方式拆成四项：
   // 主机、端口、用户名、密码 —— 让人自己拼 URL 太容易出错。
-  const initial = splitProxyCredentials(defaults.url);
-  const [proxy, setProxy] = useState(initial.base);
-  const [username, setUsername] = useState(initial.username);
+  //
+  // ⚠ base/username/hasPassword 是**服务端拆好的脱敏值**：完整 URL（含密码）
+  // 根本不会进入客户端载荷；密码框永远是空的，留空即「不修改」。
+  const [proxy, setProxy] = useState(defaults.base);
+  const [username, setUsername] = useState(defaults.username);
   const [password, setPassword] = useState('');
   const [scopes, setScopes] = useState<ProxyScope[]>(defaults.scopes);
   const [error, setError] = useState<string | null>(null);
@@ -235,7 +251,7 @@ function FetchProxyPanel({ defaults }: { defaults: ProxyConfig }) {
           <input
             type="password"
             value={password}
-            placeholder={initial.hasPassword ? '已保存（留空 = 不修改）' : '（可选）'}
+            placeholder={defaults.hasPassword ? '已保存（留空 = 不修改）' : '（可选）'}
             onChange={(event) => setPassword(event.target.value)}
             autoComplete="new-password"
           />

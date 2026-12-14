@@ -101,7 +101,7 @@ export default async function LoginPage({
           <a href="/" className="login-mobile-brand">
             <span aria-hidden="true">洛</span> {siteName}
           </a>
-          <LoginForm initialMode={initialMode} />
+          <LoginForm initialMode={initialMode} setupRequired={needsSetup} />
           {needsSetup && (
             <p className="setup-hint">
               首次部署？<a href="/setup">使用初始化向导创建管理员</a>

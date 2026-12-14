@@ -91,7 +91,9 @@ export function WecomChannels({ defaults }: WecomChannelsProps) {
               type="url"
               value={c.webhookUrl}
               placeholder="https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=..."
-              style={{ width: 360 }}
+              // 固定 360px 在窄屏上会把整块内容撑出容器（手机上要横向拖）。
+              // 上限留着，宽度改成随容器收缩。
+              style={{ width: '100%', maxWidth: 360, minWidth: 0 }}
               onChange={(e) => update(c.id, { webhookUrl: e.target.value })}
             />
           </label>{' '}

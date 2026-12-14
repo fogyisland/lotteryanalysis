@@ -321,15 +321,17 @@ describe('会话版本号（强制下线）', () => {
     expect(await requireAdminAction()).toMatchObject({ ok: true });
   });
 
-  it('数据库校验异常时 fail-open，不把管理员踢下线', async () => {
+  it('数据库校验异常时 fail-closed，拒绝写操作', async () => {
     const userId = await seedAdmin();
     vi.spyOn(session, 'getSession').mockResolvedValue({
       userId, email: 'admin@x.com', role: 'admin', createdAt: 1, epoch: 0,
     });
     vi.spyOn(users, 'getSessionEpoch').mockRejectedValue(new Error('db down'));
 
+    // 校验做不了 = 不能证明会话未被强制下线 → 拒绝。
+    // （早先是 fail-open：数据库抖动期间「强制下线」会被静默绕过。）
     const guard = await requireAdminAction();
-    expect(guard.ok).toBe(true);
+    expect(guard).toEqual({ ok: false, error: 'no_session' });
   });
 
   it('重置密码同时递增版本号', async () => {

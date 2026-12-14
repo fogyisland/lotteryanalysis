@@ -1,5 +1,5 @@
 import { redirect } from 'next/navigation';
-import { getSession } from '../../../src/lib/auth/session';
+import { getActiveSession } from '../../../src/lib/auth/session';
 import { listLogFiles, readLogFile } from '../../../src/lib/jobs/log-files';
 
 export const dynamic = 'force-dynamic';
@@ -21,7 +21,11 @@ interface LogsPageProps {
 }
 
 export default async function LogsPage({ searchParams }: LogsPageProps) {
-  const session = await getSession();
+  // 这两页不在 (authed) 路由组里（它们下面还挂着 SSE 的 route handler），
+  // 所以不能被那个 layout 的守卫覆盖 —— 必须自己校验「强制下线」版本号。
+  // 早先只调 getSession()：管理员点了「强制下线」之后，只要不退出登录，
+  // 仍能在这里浏览全部采集日志，直到 7 天的 cookie 到期。
+  const session = await getActiveSession();
   if (!session) redirect('/admin/login');
 
   const params = await searchParams;
