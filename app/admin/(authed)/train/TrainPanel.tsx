@@ -328,7 +328,7 @@ export function TrainPanel({
               )}
               {game.modelExists !== game.weightsExists && (
                 <p className="train-card-warn">
-                  模型文件与权重必须**成对**存在（缺一个推理端就加载不了，会退回均匀分布）。
+                  模型文件与权重必须<strong>成对</strong>存在（缺一个推理端就加载不了，会退回均匀分布）。
                   重新训练一次即可修复。
                 </p>
               )}
@@ -345,7 +345,7 @@ export function TrainPanel({
                   <>
                     <a
                       className="btn btn-collect"
-                      href={`/game/${encodeURIComponent(game.code)}/predict`}
+                      href={`/app/games/${encodeURIComponent(game.code)}/predict`}
                     >
                       去生成号码分析
                     </a>
