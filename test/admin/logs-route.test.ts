@@ -1,7 +1,7 @@
 import '../_lib/mock-client.js';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { NextRequest } from 'next/server';
-import * as session from '../../src/lib/auth/session';
+import * as adminApi from '../../src/lib/auth/admin-api';
 import * as jobsDb from '../../src/lib/jobs/db';
 import * as logStream from '../../src/lib/jobs/log-stream';
 
@@ -18,8 +18,8 @@ describe('/admin/logs/[jobUuid]/stream SSE 多行 data 字段编码', () => {
   afterEach(() => { vi.restoreAllMocks(); });
 
   it('多行日志每行变成独立 data: 字段，end 事件正常发送', async () => {
-    // mock session → 登录态
-    vi.spyOn(session, 'getSession').mockResolvedValue(VALID_SESSION);
+    // mock 管理员登录态
+    vi.spyOn(adminApi, 'getAdminSession').mockResolvedValue(VALID_SESSION);
 
     // mock getJob：terminal 状态跳过 tail 循环
     vi.spyOn(jobsDb, 'getJob').mockResolvedValue({

@@ -65,8 +65,21 @@ export default function PredictOutput({
         .join('\n')
       : '';
 
+    const text = disclaimer + combos + compounds;
     try {
-      await navigator.clipboard.writeText(disclaimer + combos + compounds);
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        const ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+        if (!ok) throw new Error('execCommand copy failed');
+      }
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1800);
     } catch {

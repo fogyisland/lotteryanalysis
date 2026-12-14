@@ -195,7 +195,7 @@
 }
 .ctaPrimary {
   background: var(--jade);
-  color: #0b1011;
+  color: var(--on-jade);
   font-weight: 600;
 }
 .ctaPrimary:hover { background: var(--jade-dark); }

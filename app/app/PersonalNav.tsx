@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import ThemeToggle from '../components/ThemeToggle';
 
 interface PersonalNavProps {
   email: string;
@@ -47,6 +48,7 @@ export function PersonalNav({ email, isAdmin, siteName }: PersonalNavProps) {
           })}
         </nav>
         <div className="stage-actions">
+          <ThemeToggle />
           {isAdmin && (
             <Link href="/admin" className="stage-admin-link">管理后台</Link>
           )}

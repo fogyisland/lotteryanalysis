@@ -20,7 +20,6 @@ export default async function AdminLayout({ children }: { children: ReactNode })
 
   return (
     <div className="admin-shell">
-      <a className="skip-link" href="#main-content">跳到主内容</a>
       <AdminSidebar email={session.email} role={session.role} siteName={siteName} />
       <div className="admin-workspace">
         <main id="main-content" className="admin-main">{children}</main>

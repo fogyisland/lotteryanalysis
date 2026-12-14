@@ -85,6 +85,11 @@ export class DlProvider implements ScoringProvider {
     return this.model ? this.meta : null;
   }
 
+  dispose(): void {
+    this.model?.dispose();
+    this.model = null;
+  }
+
   private uniformFallback(N: number): number[] {
     return new Array(N).fill(1 / N);
   }
@@ -100,13 +105,18 @@ export class DlProvider implements ScoringProvider {
     const wrapped: LoadedModel = {
       predict: async (input: number[][]) => {
         const x = tf.tensor3d([input]);
-        const yTensor = model.predict(x) as Tensor;
-        // Squeeze batch dim: [1, N+1] from model output
-        const squeezed = yTensor.as2D(1, yTensor.shape[yTensor.shape.length - 1]!) as Tensor;
-        const y = squeezed.array() as Promise<number[][]>;
-        x.dispose();
-        squeezed.dispose();
-        return await y;
+        let yTensor: Tensor | null = null;
+        let squeezed: Tensor | null = null;
+        try {
+          yTensor = model.predict(x) as Tensor;
+          // Squeeze batch dim: [1, N+1] from model output
+          squeezed = yTensor.as2D(1, yTensor.shape[yTensor.shape.length - 1]!) as Tensor;
+          return await (squeezed.array() as Promise<number[][]>);
+        } finally {
+          x.dispose();
+          yTensor?.dispose();
+          squeezed?.dispose();
+        }
       },
       dispose: () => model.dispose(),
     };

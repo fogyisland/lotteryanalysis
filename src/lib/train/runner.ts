@@ -110,10 +110,11 @@ export async function spawnTrain(opts: SpawnTrainOptions): Promise<SpawnTrainRes
     },
   });
 
-  // 上面的 findRunning 只能挡住「已有任务」的常规场景；两次点击几乎同时到达时
-  // 两者都可能通过检查并插入。插入后再确认自己是该彩种最早的活动任务：
+  // 上面的 listActiveTrainJobs 只能挡住「已有任务」的常规场景；两次点击几乎同时到达时
+  // 两者都可能通过检查并插入。插入后再确认自己是全局最早的活动训练任务：
   // 依赖 id 自增 + 自动提交，后插入的一方必然看到先插入的记录，从而让出。
-  const owner = await findRunningTrainJobForGame(opts.gameCode);
+  const activeAfter = await listActiveTrainJobs();
+  const owner = activeAfter[0];
   if (!owner || owner.jobUuid !== jobUuid) {
     await finishTrainJob(jobUuid, 'failed', '与并发训练任务冲突，已让出', 1);
     throw new TrainRunningError(owner?.jobUuid ?? jobUuid);

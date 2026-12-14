@@ -69,7 +69,11 @@ export async function listUsers(db: Db): Promise<UserSummary[]> {
 }
 
 export async function updateUserRole(db: Db, userId: number, role: UserRole): Promise<void> {
-  await db.query('UPDATE users SET role = ? WHERE id = ?', [role, userId]);
+  // 变更角色同时使旧会话失效，防止降权后仍凭旧 cookie 访问管理接口
+  await db.query(
+    'UPDATE users SET role = ?, session_epoch = session_epoch + 1 WHERE id = ?',
+    [role, userId],
+  );
 }
 
 /** 后台「新建用户」：与开放注册同一套校验，但角色由管理员指定。 */
@@ -157,17 +161,20 @@ export async function registerUser(db: Db, email: string, password: string): Pro
   if (password.length < MIN_PASSWORD_LENGTH) throw new PasswordTooShortError(MIN_PASSWORD_LENGTH);
   if (!EMAIL_RE.test(email)) throw new InvalidEmailError();
 
-  const isFirst = (await countUsers(db)) === 0;
-  const role: UserRole = isFirst ? 'admin' : 'member';
   const hash = await hashPassword(password);
   try {
-    const [info] = await db.query(
-      'INSERT INTO users (email, password_hash, role) VALUES (?, ?, ?)',
-      [email, hash, role],
-    );
-    const insertId = (info as { insertId: number }).insertId;
-    const [rows] = await db.query('SELECT * FROM users WHERE id = ?', [insertId]);
-    return firstRow<UserRow>(rows) as UserRow;
+    return await tx(async (conn) => {
+      const [countRows] = await conn.query('SELECT COUNT(*) AS n FROM users FOR UPDATE');
+      const count = Number(firstRow<{ n: number | string }>(countRows)?.n ?? 0);
+      const role: UserRole = count === 0 ? 'admin' : 'member';
+      const [info] = await conn.query(
+        'INSERT INTO users (email, password_hash, role) VALUES (?, ?, ?)',
+        [email, hash, role],
+      );
+      const insertId = (info as { insertId: number }).insertId;
+      const [rows] = await conn.query('SELECT * FROM users WHERE id = ?', [insertId]);
+      return firstRow<UserRow>(rows) as UserRow;
+    });
   } catch (e) {
     if ((e as { code?: string }).code === 'ER_DUP_ENTRY') {
       throw new EmailTakenError();

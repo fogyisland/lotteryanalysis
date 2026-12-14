@@ -98,6 +98,7 @@ export async function runPredict(
   gameCode: GameCode,
   config: WeightConfig,
 ): Promise<PredictResponse> {
+  let providers: ReturnType<typeof getProviders> | undefined;
   try {
     const invalid = validateWeightConfig(config);
     if (invalid) return { ok: false, error: invalid };
@@ -137,7 +138,7 @@ export async function runPredict(
     );
 
     // 3. Provider predictions（全量历史，旧 → 新）
-    const providers = getProviders(gameCode);
+    providers = getProviders(gameCode);
     const [bayesProbs, markovProbs, dlLogits] = await Promise.all([
       providers.bayes.score({ gameCode, draws: mainDraws, maxNum, pickCount: meta.mainPick }),
       providers.markov.score({ gameCode, draws: mainDraws, maxNum, pickCount: meta.mainPick }),
@@ -269,5 +270,7 @@ export async function runPredict(
   } catch (e) {
     console.error('runPredict error:', e);
     return { ok: false, error: 'db_error' };
+  } finally {
+    providers?.dl.dispose();
   }
 }

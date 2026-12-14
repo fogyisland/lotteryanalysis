@@ -391,6 +391,10 @@ export async function setupInitAction(
   _prev: InitSetupResult | null,
   formData: FormData,
 ): Promise<InitSetupResult> {
+  if (isSetupCompletedInEnvFile()) {
+    return { ok: false, error: 'already_initialized' };
+  }
+
   // 进度上报：导入 3.8 万期历史数据要十几秒，页面不能只有一个转圈的按钮。
   const progress = createProgressReporter(
     String(formData.get('progressId') ?? ''),
@@ -508,6 +512,10 @@ export async function setupNotifyAction(
   _prev: NotifySetupResult | null,
   formData: FormData,
 ): Promise<NotifySetupResult> {
+  if (isSetupCompletedInEnvFile()) {
+    return { ok: false, error: 'already_initialized' };
+  }
+
   const wecomUrl = String(formData.get('wecomUrl') ?? '').trim();
   const smtpHost = String(formData.get('smtpHost') ?? '').trim();
   const smtpPort = Number(formData.get('smtpPort') ?? 587);

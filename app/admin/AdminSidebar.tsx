@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import ThemeToggle from '../components/ThemeToggle';
 
 interface AdminSidebarProps {
   email: string;
@@ -138,6 +139,7 @@ export function AdminSidebar({ email, role, siteName }: AdminSidebarProps) {
         </nav>
 
         <div className="admin-sidebar-footer">
+          <ThemeToggle />
           <Link href="/app" className="admin-back-link">
             <span aria-hidden="true">←</span> 返回个人空间
           </Link>

@@ -22,6 +22,7 @@ export async function fireWebhook(db: Db, payload: AlertPayload): Promise<void> 
       // 走不走代理由「代理范围」里的「通用告警 webhook」决定（默认不走）。
       await fetchExternal(cfg.webhookUrl, {
         method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
         signal: AbortSignal.timeout(5_000),
       }, 'alerts');

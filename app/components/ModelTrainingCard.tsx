@@ -148,7 +148,7 @@ export default function ModelTrainingCard({ gameCode, gameName, current, jobs }:
       </p>
       <p className="muted" style={{ marginTop: '0.25rem' }}>
         <strong>「最终损失」是训练集上的二元交叉熵</strong> —— 越小说明模型把训练数据
-        拟合得越紧，但**不代表预测准确**，更不代表中奖概率。模型的准确度要看
+        拟合得越紧，但<strong>不代表预测准确</strong>，更不代表中奖概率。模型的准确度要看
         <strong> Brier 校准分</strong>（后台「模型训练」页的排行榜按它排序）。
       </p>
     </section>

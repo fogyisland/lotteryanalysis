@@ -1,8 +1,8 @@
 import { rmSync, existsSync } from 'node:fs';
-import { join } from 'node:path';
 import { tx } from '../db/client';
 import { toMySQLDatetime } from '../db/util';
-import { getJob, updateJobStatus } from './db';
+import { rawPath } from '../paths';
+import { getJob } from './db';
 
 export class UnknownJobError extends Error {
   constructor(public readonly jobUuid: string) {
@@ -28,13 +28,13 @@ export async function rollbackJob(jobUuid: string): Promise<{ deletedDraws: numb
       [job.gameCode, job.batchId],
     );
     deletedDraws = Number((info as { affectedRows: number }).affectedRows);
-    await updateJobStatus(jobUuid, {
-      status: 'rolled_back',
-      finishedAt: toMySQLDatetime(new Date().toISOString()),
-    });
+    await conn.query(
+      `UPDATE jobs SET status = 'rolled_back', finished_at = ? WHERE job_uuid = ?`,
+      [toMySQLDatetime(new Date().toISOString()), jobUuid],
+    );
   });
 
-  const rawDir = join('data', 'raw', job.gameCode, job.batchId);
+  const rawDir = rawPath(job.gameCode, job.batchId);
   if (existsSync(rawDir)) {
     rmSync(rawDir, { recursive: true, force: true });
   }

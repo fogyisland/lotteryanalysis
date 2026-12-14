@@ -158,7 +158,7 @@ export async function getJob(jobUuid: string): Promise<Job | null> {
 
 export async function findRunningJobForGame(gameCode: string): Promise<Job | null> {
   const [rows] = await pool.query(
-    `SELECT * FROM jobs WHERE game_code = ? AND status = 'running' LIMIT 1`,
+    `SELECT * FROM jobs WHERE game_code = ? AND status IN ('pending', 'running') LIMIT 1`,
     [gameCode],
   );
   const row = firstRow<JobRow>(rows);

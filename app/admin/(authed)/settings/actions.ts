@@ -1,7 +1,6 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import { getSession } from '../../../../src/lib/auth/session';
 import { requireAdminAction } from '../../../../src/lib/auth/admin-action';
 import { pool } from '../../../../src/lib/db/client';
 import {
@@ -38,8 +37,9 @@ import type {
 } from './action-types';
 
 export async function saveSettingsAction(formData: FormData): Promise<SaveResult> {
-  const session = await getSession();
-  if (!session) return { ok: false, error: 'no_session' };
+  const guard = await requireAdminAction();
+  if (!guard.ok) return { ok: false, error: guard.error };
+  const { session } = guard;
 
   const fireAt = String(formData.get('fireAt') ?? '');
   if (!/^\d{2}:\d{2}$/.test(fireAt)) return { ok: false, error: 'invalid_fire_at' };
@@ -77,8 +77,9 @@ export async function saveSettingsAction(formData: FormData): Promise<SaveResult
 }
 
 export async function runNowAction(): Promise<RunNowResult> {
-  const session = await getSession();
-  if (!session) return { ok: false, error: 'no_session' };
+  const guard = await requireAdminAction();
+  if (!guard.ok) return { ok: false, error: guard.error };
+  const { session } = guard;
 
   try {
     const r = await runScheduledCollect(pool, { triggerUserId: session.userId });
@@ -93,8 +94,9 @@ export async function runNowAction(): Promise<RunNowResult> {
 }
 
 export async function sendTestAlertAction(): Promise<TestAlertResult> {
-  const session = await getSession();
-  if (!session) return { ok: false, error: 'no_session' };
+  const guard = await requireAdminAction();
+  if (!guard.ok) return { ok: false, error: guard.error };
+  const { session } = guard;
 
   try {
     const cfg = await getAlertsConfig(pool);
@@ -117,8 +119,9 @@ export async function sendTestAlertAction(): Promise<TestAlertResult> {
 const MAX_WECOM_CHANNELS = 10;
 
 export async function saveWecomChannelsAction(raw: string): Promise<WecomSaveResult> {
-  const session = await getSession();
-  if (!session) return { ok: false, error: 'no_session' };
+  const guard = await requireAdminAction();
+  if (!guard.ok) return { ok: false, error: guard.error };
+  const { session } = guard;
 
   let parsed: unknown;
   try {
@@ -168,8 +171,9 @@ export async function saveWecomChannelsAction(raw: string): Promise<WecomSaveRes
 }
 
 export async function sendWecomChannelTestAction(channelId: string): Promise<WecomTestResult> {
-  const session = await getSession();
-  if (!session) return { ok: false, error: 'no_session' };
+  const guard = await requireAdminAction();
+  if (!guard.ok) return { ok: false, error: guard.error };
+  const { session } = guard;
 
   try {
     const cfg = await getNotifyConfig(pool);
@@ -189,8 +193,9 @@ export async function sendWecomChannelTestAction(channelId: string): Promise<Wec
 
 /** 保存邮件通道配置；密码留空表示沿用已保存的密码。 */
 export async function saveSmtpConfigAction(raw: string): Promise<SmtpSaveResult> {
-  const session = await getSession();
-  if (!session) return { ok: false, error: 'no_session' };
+  const guard = await requireAdminAction();
+  if (!guard.ok) return { ok: false, error: guard.error };
+  const { session } = guard;
 
   let parsed: Partial<SmtpConfig>;
   try {
@@ -235,8 +240,9 @@ export async function saveSmtpConfigAction(raw: string): Promise<SmtpSaveResult>
 }
 
 export async function sendSmtpTestAction(): Promise<SmtpTestResult> {
-  const session = await getSession();
-  if (!session) return { ok: false, error: 'no_session' };
+  const guard = await requireAdminAction();
+  if (!guard.ok) return { ok: false, error: guard.error };
+  const { session } = guard;
   try {
     const cfg = await getSmtpConfig(pool);
     if (!cfg.enabled || !cfg.host || cfg.to.length === 0) {

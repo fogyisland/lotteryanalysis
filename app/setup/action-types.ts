@@ -4,7 +4,7 @@ export type SetupResult =
 
 export type NotifySetupResult =
   | { ok: true }
-  | { ok: false; error: 'invalid_wecom' | 'invalid_smtp' | 'unknown' };
+  | { ok: false; error: 'invalid_wecom' | 'invalid_smtp' | 'already_initialized' | 'unknown' };
 
 /** 第 ① 页：数据库连接。 */
 export type DbSetupResult =

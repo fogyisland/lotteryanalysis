@@ -43,6 +43,7 @@ export function TokenManager({
   const [ttlDays, setTtlDays] = useState(DEFAULT_TOKEN_TTL_DAYS);
   const [error, setError] = useState<string | null>(null);
   const [issued, setIssued] = useState<string | null>(null);
+  const [copiedIssued, setCopiedIssued] = useState(false);
   const [isPending, startTransition] = useTransition();
 
   const onCreate = () => {
@@ -64,6 +65,7 @@ export function TokenManager({
   };
 
   const onRevoke = (id: number) => {
+    if (!window.confirm('确认吊销该令牌？吊销后使用此令牌的客户端将立即收到 401。')) return;
     setError(null);
     startTransition(async () => {
       const result = await revokeMcpTokenAction(id);
@@ -73,6 +75,28 @@ export function TokenManager({
       }
       router.refresh();
     });
+  };
+
+  const onCopyIssued = async () => {
+    if (!issued) return;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(issued);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = issued;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      setCopiedIssued(true);
+      window.setTimeout(() => setCopiedIssued(false), 1800);
+    } catch {
+      setCopiedIssued(false);
+    }
   };
 
   return (
@@ -133,7 +157,12 @@ export function TokenManager({
         {issued && (
           <div className="mcp-token-issued" role="status">
             <strong>令牌已生成 —— 请立刻复制，之后不再显示：</strong>
-            <code>{issued}</code>
+            <div className="mcp-token-issued-row">
+              <code>{issued}</code>
+              <button type="button" className="btn" onClick={onCopyIssued}>
+                {copiedIssued ? '已复制' : '复制令牌'}
+              </button>
+            </div>
           </div>
         )}
       </section>

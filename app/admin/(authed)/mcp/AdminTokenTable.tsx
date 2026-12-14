@@ -30,6 +30,7 @@ export function AdminTokenTable({ tokens }: { tokens: AdminTokenRow[] }) {
   const [isPending, startTransition] = useTransition();
 
   const onRevoke = (id: number) => {
+    if (!window.confirm('确认强制吊销该用户的 MCP 令牌？吊销后立即生效。')) return;
     setError(null);
     startTransition(async () => {
       const result = await adminRevokeMcpTokenAction(id);

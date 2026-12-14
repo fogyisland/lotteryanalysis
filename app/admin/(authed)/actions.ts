@@ -1,6 +1,6 @@
 'use server';
 
-import { getSession } from '../../../src/lib/auth/session';
+import { requireAdminAction } from '../../../src/lib/auth/admin-action';
 import { SOURCES } from '../../../src/lib/sources/registry';
 import { spawnCollect, cancelByPid, JobRunningError } from '../../../src/lib/jobs/runner';
 import { rollbackJob, UnknownJobError, NoBatchError } from '../../../src/lib/jobs/rollback';
@@ -13,8 +13,9 @@ export async function triggerCollectAction(
   gameCode: string,
   mode: CollectMode = 'recent',
 ): Promise<TriggerResult> {
-  const session = await getSession();
-  if (!session) return { ok: false, error: 'no_session' };
+  const guard = await requireAdminAction();
+  if (!guard.ok) return { ok: false, error: guard.error };
+  const { session } = guard;
 
   if (!SOURCES.some(s => s.code === gameCode)) {
     return { ok: false, error: 'unknown_game' };
@@ -40,8 +41,9 @@ export async function triggerCollectAction(
 export async function triggerCollectAllAction(
   mode: CollectMode = 'recent',
 ): Promise<TriggerAllResult> {
-  const session = await getSession();
-  if (!session) return { ok: false, error: 'no_session' };
+  const guard = await requireAdminAction();
+  if (!guard.ok) return { ok: false, error: guard.error };
+  const { session } = guard;
 
   const jobUuids: string[] = [];
   for (const source of SOURCES) {
@@ -59,14 +61,16 @@ export async function triggerCollectAllAction(
         // 同 game 已 running → skip，不 abort 整批
         continue;
       }
+      console.error(`[admin] triggerCollectAll spawn failed for ${source.code}:`, e);
     }
   }
   return { ok: true, jobUuids };
 }
 
 export async function cancelJobAction(jobUuid: string): Promise<CancelResult> {
-  const session = await getSession();
-  if (!session) return { ok: false, error: 'no_session' };
+  const guard = await requireAdminAction();
+  if (!guard.ok) return { ok: false, error: guard.error };
+  const { session } = guard;
 
   const job = await getJob(jobUuid);
   if (!job) return { ok: false, error: 'not_found' };
@@ -78,8 +82,9 @@ export async function cancelJobAction(jobUuid: string): Promise<CancelResult> {
 }
 
 export async function rollbackJobAction(jobUuid: string): Promise<RollbackResult> {
-  const session = await getSession();
-  if (!session) return { ok: false, error: 'no_session' };
+  const guard = await requireAdminAction();
+  if (!guard.ok) return { ok: false, error: guard.error };
+  const { session } = guard;
 
   try {
     const { deletedDraws } = await rollbackJob(jobUuid);

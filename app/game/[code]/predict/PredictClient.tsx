@@ -50,14 +50,24 @@ export default function PredictClient({ gameCode }: { gameCode: string }) {
 
   return (
     <>
-      <div className="predict-tabs">
+      <div className="predict-tabs" role="tablist" aria-label="预测模式">
         <button
+          id="predict-tab-ensemble"
+          type="button"
+          role="tab"
+          aria-selected={tab === 'ensemble'}
+          aria-controls="predict-panel-ensemble"
           className={`predict-tab ${tab === 'ensemble' ? 'active' : ''}`}
           onClick={() => setTab('ensemble')}
         >
           Ensemble
         </button>
         <button
+          id="predict-tab-bagua"
+          type="button"
+          role="tab"
+          aria-selected={tab === 'bagua'}
+          aria-controls="predict-panel-bagua"
           className={`predict-tab ${tab === 'bagua' ? 'active' : ''}`}
           onClick={() => setTab('bagua')}
         >
@@ -66,19 +76,23 @@ export default function PredictClient({ gameCode }: { gameCode: string }) {
       </div>
 
       {tab === 'ensemble' && (
-        <>
+        <div id="predict-panel-ensemble" role="tabpanel" aria-labelledby="predict-tab-ensemble">
           <PredictForm gameCode={gameCode} onSubmit={handlePredict} loading={loading} />
-          {error && <div className="predict-error">错误: {ERROR_MESSAGES[error] ?? error}</div>}
+          {error && <div className="predict-error" role="alert">错误: {ERROR_MESSAGES[error] ?? error}</div>}
           {result && <PredictOutput result={result} gameCode={gameCode} />}
           {result && historyId !== null && (
             <p className="predict-history-note">
               已保存到预测历史 · <Link href={`/app/predictions/${historyId}`}>查看这次结果</Link>
             </p>
           )}
-        </>
+        </div>
       )}
 
-      {tab === 'bagua' && <BaguaPanel gameCode={gameCode} />}
+      {tab === 'bagua' && (
+        <div id="predict-panel-bagua" role="tabpanel" aria-labelledby="predict-tab-bagua">
+          <BaguaPanel gameCode={gameCode} />
+        </div>
+      )}
     </>
   );
 }

@@ -1,30 +1,30 @@
-export type SaveError = 'no_session' | 'invalid_fire_at' | 'invalid_webhook_url'
+export type SaveError = 'no_session' | 'forbidden' | 'invalid_fire_at' | 'invalid_webhook_url'
                       | 'invalid_interval' | 'unknown';
 export type SaveResult = { ok: true } | { ok: false; error: SaveError };
 
-export type RunNowError = 'no_session' | 'job_running' | 'unknown';
+export type RunNowError = 'no_session' | 'forbidden' | 'job_running' | 'unknown';
 export type RunNowResult =
   | { ok: true; jobUuids: string[] }
   | { ok: false; error: RunNowError; existingJobUuid?: string };
 
 export type TestAlertResult =
   | { ok: true }
-  | { ok: false; error: 'no_session' | 'no_webhook_url' | 'unknown' };
+  | { ok: false; error: 'no_session' | 'forbidden' | 'no_webhook_url' | 'unknown' };
 
-export type WecomSaveError = 'no_session' | 'invalid_payload' | 'invalid_channel'
+export type WecomSaveError = 'no_session' | 'forbidden' | 'invalid_payload' | 'invalid_channel'
                           | 'too_many_channels' | 'unknown';
 export type WecomSaveResult = { ok: true } | { ok: false; error: WecomSaveError };
 
 export type WecomTestResult =
   | { ok: true }
-  | { ok: false; error: 'no_session' | 'no_channel' | 'send_failed' | 'unknown' };
+  | { ok: false; error: 'no_session' | 'forbidden' | 'no_channel' | 'send_failed' | 'unknown' };
 
-export type SmtpSaveError = 'no_session' | 'invalid_payload' | 'invalid_channel' | 'unknown';
+export type SmtpSaveError = 'no_session' | 'forbidden' | 'invalid_payload' | 'invalid_channel' | 'unknown';
 export type SmtpSaveResult = { ok: true } | { ok: false; error: SmtpSaveError };
 
 export type SmtpTestResult =
   | { ok: true }
-  | { ok: false; error: 'no_session' | 'not_configured' | 'send_failed' | 'unknown' };
+  | { ok: false; error: 'no_session' | 'forbidden' | 'not_configured' | 'send_failed' | 'unknown' };
 
 export type SettingsGuardError = 'no_session' | 'forbidden';
 

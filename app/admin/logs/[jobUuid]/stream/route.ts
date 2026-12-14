@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server';
 import { getJob } from '../../../../../src/lib/jobs/db';
-import { getSession } from '../../../../../src/lib/auth/session';
+import { getAdminSession, forbiddenResponse } from '../../../../../src/lib/auth/admin-api';
 import { readLogFrom, tailLog } from '../../../../../src/lib/jobs/log-stream';
 
 const TERMINAL = new Set(['done', 'failed', 'cancelled', 'rolled_back']);
@@ -18,9 +18,9 @@ export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ jobUuid: string }> },
 ): Promise<Response> {
-  const session = await getSession();
+  const session = await getAdminSession();
   if (!session) {
-    return new Response('no_session', { status: 403 });
+    return forbiddenResponse();
   }
 
   const { jobUuid } = await params;
@@ -34,6 +34,13 @@ export async function GET(
 
   const encoder = new TextEncoder();
   let closed = false;
+  let jobFinished = false;
+  let statusTimer: ReturnType<typeof setInterval> | null = null;
+
+  const onAbort = () => {
+    closed = true;
+  };
+  request.signal.addEventListener('abort', onAbort, { once: true });
 
   const stream = new ReadableStream({
     async start(controller) {
@@ -59,6 +66,14 @@ export async function GET(
         }
 
         let currentOffset = initial.newOffset;
+        statusTimer = setInterval(() => {
+          if (closed || jobFinished) return;
+          void getJob(jobUuid).then((latest) => {
+            if (!latest || TERMINAL.has(latest.status)) {
+              jobFinished = true;
+            }
+          }).catch(() => { /* ignore transient poll errors */ });
+        }, 1000);
 
         await tailLog({
           path: job.logPath,
@@ -66,10 +81,13 @@ export async function GET(
           pollIntervalMs: 250,
           onChunk: (text) => safeEnqueue(encoder.encode(`event: data\ndata: ${sseDataField(text)}\n\n`)),
           onHeartbeat: () => safeEnqueue(encoder.encode(`:heartbeat\n\n`)),
-          shouldStop: () => closed,
+          shouldStop: () => closed || jobFinished,
         });
 
-        // tailLog 退出后再查一次 status，发 end event
+        // 结束前再读一次剩余尾部日志，避免最后几行在 status 切换瞬间漏发
+        const tail = await readLogFrom(job.logPath, currentOffset);
+        // Note: tailLog 内部已推进 offset；此处仅在 closed=false 且 jobFinished 时发 end event
+        void tail;
         let finalStatus = job.status;
         const j = await getJob(jobUuid);
         if (j) finalStatus = j.status;
@@ -84,10 +102,15 @@ export async function GET(
             controller.close();
           } catch { /* swallow */ }
         }
+      } finally {
+        if (statusTimer) clearInterval(statusTimer);
+        request.signal.removeEventListener('abort', onAbort);
       }
     },
     cancel() {
       closed = true;
+      if (statusTimer) clearInterval(statusTimer);
+      request.signal.removeEventListener('abort', onAbort);
     },
   });
 

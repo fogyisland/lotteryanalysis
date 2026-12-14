@@ -47,9 +47,11 @@ export default function AnalysisTabs({ data, initialTab = 'frequency' }: {
         {TAB_KEYS.map((k) => (
           <button
             key={k}
+            id={`analysis-tab-${k}`}
             type="button"
             role="tab"
             aria-selected={active === k}
+            aria-controls={`analysis-panel-${k}`}
             className={active === k ? 'active' : ''}
             onClick={() => setActive(k)}
           >
@@ -57,7 +59,12 @@ export default function AnalysisTabs({ data, initialTab = 'frequency' }: {
           </button>
         ))}
       </div>
-      <div role="tabpanel" data-tab={active}>
+      <div
+        id={`analysis-panel-${active}`}
+        role="tabpanel"
+        aria-labelledby={`analysis-tab-${active}`}
+        data-tab={active}
+      >
         {active === 'frequency' && <FrequencyTab data={data.frequency} />}
         {active === 'omission'  && <OmissionTab  data={data.omission} />}
         {active === 'structure' && <StructureTab data={data.structure} />}

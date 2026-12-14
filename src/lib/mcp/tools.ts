@@ -42,6 +42,11 @@ function assertGameCode(gameCode: string): GameCode {
   return gameCode as GameCode;
 }
 
+function clampInt(value: number, min: number, max: number, fallback: number): number {
+  if (!Number.isFinite(value)) return fallback;
+  return Math.min(max, Math.max(min, Math.trunc(value)));
+}
+
 function rowToDrawSummary(r: DrawRow): DrawSummary {
   return {
     issue: r.issue,
@@ -100,6 +105,7 @@ export async function getLatestDraws(
   db: Db = pool,
   shard: ShardId | 'all' = 'current',
 ): Promise<DrawSummary[]> {
+  const safeLimit = clampInt(limit, 1, 500, 5);
   const code = assertGameCode(gameCode);
   const def = shard === 'all' ? null : getDataShards(code).find((s) => s.id === shard);
   const where: string[] = ['game_code = ?'];
@@ -115,7 +121,7 @@ export async function getLatestDraws(
   const [rows] = await db.query(
     `SELECT issue, draw_date, numbers_main, numbers_special, sales_amount, pool_amount
      FROM draws WHERE ${where.join(' AND ')} ORDER BY draw_date DESC LIMIT ?`,
-    [...args, limit],
+    [...args, safeLimit],
   );
   return (rows as DrawRow[]).map((row) => ({
     ...rowToDrawSummary(row),
@@ -167,6 +173,7 @@ export async function getDraw(gameCode: string, issue: string, db: Db = pool) {
  * 只统计**现行分片** —— 历史遗留分片不参与任何统计结论。
  */
 export async function analyzeFrequency(gameCode: string, window = 100, db: Db = pool) {
+  const safeWindow = clampInt(window, 1, 2000, 100);
   const code = assertGameCode(gameCode);
   const meta = GAME_META[code];
   const current = getDataShards(code).find((s) => s.id === 'current');
@@ -178,7 +185,7 @@ export async function analyzeFrequency(gameCode: string, window = 100, db: Db = 
   }
   const [rows] = await db.query(
     `SELECT numbers_main FROM draws WHERE ${where.join(' AND ')} ORDER BY draw_date DESC LIMIT ?`,
-    [...args, window],
+    [...args, safeWindow],
   );
   const draws = (rows as Array<{ numbers_main: string }>).map((r) =>
     JSON.parse(r.numbers_main).map(Number),

@@ -239,8 +239,8 @@ export function SetupWizard({
           )}
           {dbState?.ok && dbState.warning === 'env_write_failed' && (
             <p className="setup-warning" role="status">
-              连接成功，但配置**没能写进配置文件**（文件不可写）。
-              当前进程已经用上新配置，可以继续往下走 —— 但**重启后会丢**，
+              连接成功，但配置<strong>没能写进配置文件</strong>（文件不可写）。
+              当前进程已经用上新配置，可以继续往下走 —— 但<strong>重启后会丢</strong>，
               请把配置文件改成可写，或手工把 MYSQL_* 补进去。
             </p>
           )}

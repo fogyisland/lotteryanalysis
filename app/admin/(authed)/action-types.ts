@@ -1,5 +1,6 @@
 export type CollectError =
   | 'no_session'
+  | 'forbidden'
   | 'unknown_game'
   | 'job_running'
   | 'spawn_failed'

@@ -7,6 +7,7 @@ import type { CollectError } from './action-types';
  */
 export const COLLECT_ERROR_MESSAGES: Record<CollectError, string> = {
   no_session: '会话已过期，请重新登录',
+  forbidden: '仅管理员可执行此操作',
   unknown_game: '未知彩种',
   job_running: '已有任务正在运行',
   spawn_failed: '启动采集进程失败',

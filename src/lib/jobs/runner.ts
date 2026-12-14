@@ -146,7 +146,18 @@ export async function spawnCollect(opts: SpawnOptions): Promise<SpawnResult> {  
   // Windows 上 npx 是 .cmd 包装脚本，不能直接 spawn（ENOENT/EINVAL），
   // 必须经由 shell 启动；而 detached+shell 会弹出控制台窗口
   //（windowsHide 只作用于直接 spawn 的进程，管不住 shell 派生的窗口）。
-  const child: ChildProcess = spawnNodeScript(COLLECT_TS, args, spawnOpts);
+  let child: ChildProcess;
+  try {
+    child = spawnNodeScript(COLLECT_TS, args, spawnOpts);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    await updateJobStatus(jobUuid, {
+      status: 'failed',
+      finishedAt: new Date().toISOString().slice(0, 19).replace('T', ' '),
+      error: `spawn failed: ${msg}`,
+    }).catch(() => {});
+    throw err;
+  }
 
   await updateJobStatus(jobUuid, { status: 'running', pid: child.pid ?? null });
   child.unref();
