@@ -288,6 +288,87 @@ describe('模型版本评测', () => {
     });
     expect(recorded).toBe(1);
   });
+
+  it('当前模型按 trainingMeta.version 记录，不再统一写成 current', async () => {
+    const pool = getTestPool();
+    const { recordVersionPredictions } = await import('../../src/lib/predict/version-eval');
+    const { listUsableModels } = await import('../../src/lib/predict/model-versions');
+
+    // 模拟「当前模型带真实版本号」：重训后不同 current 才不会被聚合成一行。
+    vi.mocked(listUsableModels).mockReturnValueOnce([
+      {
+        version: '20261213-185502-probe-job',
+        isCurrent: true,
+        modelPath: '/nonexistent/model.json',
+        label: '当前模型',
+      },
+    ]);
+
+    await recordVersionPredictions(pool, {
+      gameCode: 'ssq',
+      draws: [],
+      maxNum: 33,
+      pickCount: 6,
+      dlLogits: new Array(33).fill(0),
+      mainMin: 1,
+      specialPicks: [9],
+    });
+
+    const [rows] = await pool.query(
+      `SELECT version, is_current FROM model_predictions`,
+    );
+    expect((rows as Array<Record<string, unknown>>)[0]).toMatchObject({
+      version: '20261213-185502-probe-job',
+      is_current: 1,
+    });
+  });
+
+  it('选了历史版本时，记录直接复用主流程算好的 logits', async () => {
+    const pool = getTestPool();
+    const { recordVersionPredictions } = await import('../../src/lib/predict/version-eval');
+    const { listUsableModels } = await import('../../src/lib/predict/model-versions');
+
+    vi.mocked(listUsableModels).mockReturnValueOnce([
+      {
+        version: '20261213-185502-probe-job',
+        isCurrent: true,
+        modelPath: '/nonexistent/model.json',
+        label: '当前模型',
+      },
+      {
+        version: '20261201-000000-old',
+        isCurrent: false,
+        modelPath: '/nonexistent/old-model.json',
+        label: '版本 20261201-000000',
+      },
+    ]);
+
+    // 当前模型把分数压在 1..6；历史模型压在 21..26。
+    const currentLogits = Array.from({ length: 33 }, (_, i) => (i < 6 ? 10 - i : 0));
+    const oldLogits = Array.from({ length: 33 }, (_, i) => (i >= 20 && i < 26 ? 5 : 0));
+
+    const recorded = await recordVersionPredictions(pool, {
+      gameCode: 'ssq',
+      draws: [],
+      maxNum: 33,
+      pickCount: 6,
+      dlLogits: currentLogits,
+      precomputedLogits: { '20261201-000000-old': oldLogits },
+      mainMin: 1,
+      specialPicks: [9],
+    });
+    expect(recorded).toBe(2);
+
+    const [rows] = await pool.query(
+      `SELECT version, top_combos FROM model_predictions ORDER BY version ASC`,
+    );
+    const all = rows as Array<{ version: string; top_combos: string }>;
+    const current = all.find((row) => row.version === '20261213-185502-probe-job')!;
+    const old = all.find((row) => row.version === '20261201-000000-old')!;
+    expect(JSON.parse(current.top_combos)[0]).toEqual([1, 2, 3, 4, 5, 6]);
+    // 索引 20..25 → 真实号码 21..26（若重复推理失败退回均匀分布，这里就不会是这组）。
+    expect(JSON.parse(old.top_combos)[0]).toEqual([21, 22, 23, 24, 25, 26]);
+  });
 });
 
 describe('保留策略：按评分择优', () => {

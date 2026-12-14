@@ -27,7 +27,11 @@
 
 import type { Db } from '../db/client';
 import { DlProvider } from './providers/DlProvider';
-import { listUsableModels, MAX_MODEL_VERSIONS } from './model-versions';
+import {
+  currentModelVersionId,
+  listUsableModels,
+  MAX_MODEL_VERSIONS,
+} from './model-versions';
 import { listModelVersions } from './model-paths';
 import { softmaxWithTemperature } from './normalize';
 import { GAME_META } from './game-meta';
@@ -40,10 +44,11 @@ const RECORDED_COMBO_COUNT = 3;
 /**
  * 每个彩种保留最近多少期的预测记录。
  *
- * 逐期对比只看最近十期 —— 再往前的样本对「哪个模型更准」没有额外信息量
- * （几十期就能看出差异），留着只是让表无限增长。
+ * 10 期时每个版本最多 10 个样本，Brier 差 0.01 以内基本是噪声；30 期才能
+ * 让「校准更好的模型」稳定浮出来，同时表增长仍然可控（每期 × 版本数行）。
+ * 逐期对比与版本排行共用这个窗口。
  */
-export const PREDICTION_KEEP_ISSUES = 10;
+export const PREDICTION_KEEP_ISSUES = 30;
 
 /**
  * 「还没对上开奖」的预测最多留多久（天）。
@@ -62,8 +67,20 @@ export interface VersionPredictionInput {
   draws: number[][];
   maxNum: number;
   pickCount: number;
-  /** 当前模型（DL）的原始 logits —— 用来算当前模型的概率分布，避免重复推理。 */
-  dlLogits: number[];
+  /**
+   * 当前模型的原始 logits —— 用来算当前模型的概率分布，避免重复推理。
+   *
+   * 用户在预测页选了历史版本时，主流程跑的不是当前模型，调用方拿不出这份
+   * logits，就留空：记录时会自己加载当前模型补算一次。
+   */
+  dlLogits?: number[];
+  /**
+   * 调用方已经算好的各版本 logits（键 = 版本标识）。
+   *
+   * 用户在预测页选了某个历史版本时，主流程跑的就是那一份模型；记录时直接
+   * 复用这次推理结果，不必再跑一遍。
+   */
+  precomputedLogits?: Record<string, number[]>;
   /** 号码下界（数字型彩种 3D/排列3/排列5/七星彩 是 0）。 */
   mainMin: number;
   specialPicks: number[];
@@ -134,11 +151,14 @@ export async function recordVersionPredictions(
   let recorded = 0;
   for (const model of models) {
     try {
-      let logits: number[];
+      let logits: number[] | undefined;
       if (model.isCurrent) {
         // 当前模型的 logits 已经在主流程里算好了，直接用，不重复推理。
         logits = input.dlLogits;
       } else {
+        logits = input.precomputedLogits?.[model.version];
+      }
+      if (!logits) {
         const provider = new DlProvider(input.gameCode, { modelPath: model.modelPath });
         logits = await provider.score({
           gameCode: input.gameCode,
@@ -432,12 +452,16 @@ export async function getModelLeaderboard(
   );
 
   const labels = new Map(listUsableModels(gameCode).map((m) => [m.version, m.label]));
+  const currentVersion = currentModelVersionId(gameCode);
   return (rows as Array<Record<string, number | string | null>>).map((row) => {
     const version = String(row.version);
     return {
       version,
-      label: labels.get(version) ?? (version === 'current' ? '当前模型' : `版本 ${version}`),
-      isCurrent: row.is_current === 1,
+      label: labels.get(version)
+        ?? (version === 'current' ? '当前模型（旧记录）' : `版本 ${version}`),
+      // 「当前」必须按**现在的**当前模型算，不能信记录时的 is_current：
+      // 重训后老版本的 is_current 仍是 1，用它会一直挂着「当前」徽章。
+      isCurrent: version === currentVersion,
       samples: Number(row.samples ?? 0),
       avgHits: row.avg_hits === null || row.avg_hits === undefined ? null : Number(row.avg_hits),
       avgBrier: row.avg_brier === null || row.avg_brier === undefined ? null : Number(row.avg_brier),
@@ -650,7 +674,9 @@ export async function getIssueComparison(
       return {
         version: pred.version,
         label: labels.get(pred.version)
-          ?? (pred.version === 'current' ? '当前模型' : `版本 ${pred.version}`),
+          ?? (pred.version === 'current' ? '当前模型（旧记录）' : `版本 ${pred.version}`),
+        // 逐期对比看的是「当时」：这一行记录时它确实是当前模型。
+        // （排行榜才需要按现在的当前模型重算徽章，见 getModelLeaderboard。）
         isCurrent: pred.is_current === 1,
         numbers: top1,
         special: pred.special_picks ? parseNumbers(pred.special_picks) : [],

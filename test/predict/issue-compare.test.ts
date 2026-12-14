@@ -1,4 +1,4 @@
-// 最近十期的逐期对比 + 保留策略（pruneOldPredictions / getIssueComparison）。
+// 最近 N 期的逐期对比 + 保留策略（pruneOldPredictions / getIssueComparison）。
 import '../_lib/mock-client.js';
 import { describe, it, expect, beforeEach } from 'vitest';
 import { getTestPool } from '../setup.js';
@@ -68,11 +68,11 @@ beforeEach(async () => {
   await truncateAllTables(getTestPool());
 });
 
-describe('保留策略：只留最近十期', () => {
-  it('超出十期的已打分记录被清掉，最近十期留下', async () => {
+describe('保留策略：只留最近 N 期', () => {
+  it('超出窗口的已打分记录被清掉，窗口内留下', async () => {
     const pool = getTestPool();
-    // 造 12 期（2026001 ~ 2026012）
-    for (let i = 1; i <= 12; i++) {
+    // 多造 2 期：窗口外的 2 期应该被删，其余留下
+    for (let i = 1; i <= PREDICTION_KEEP_ISSUES + 2; i++) {
       await insertScored('current', `2026${String(i).padStart(3, '0')}`, 2);
     }
 
@@ -84,8 +84,8 @@ describe('保留策略：只留最近十期', () => {
     );
     const issues = (rows as Array<{ issue: string }>).map((r) => r.issue);
     expect(issues).toHaveLength(PREDICTION_KEEP_ISSUES);
-    expect(issues[0]).toBe('2026003');   // 最旧的被删
-    expect(issues[issues.length - 1]).toBe('2026012'); // 最新的留下
+    expect(issues[0]).toBe('2026003');   // 最旧的两期被删
+    expect(issues[issues.length - 1]).toBe(`2026${String(PREDICTION_KEEP_ISSUES + 2).padStart(3, '0')}`);
     expect(removed).toBe(2);
   });
 

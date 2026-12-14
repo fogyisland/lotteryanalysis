@@ -5,7 +5,12 @@ import {
   countTrainJobsByStatus, listRecentTrainJobs, listRunningTrainJobs, reapDeadTrainJobs,
 } from '../../../../src/lib/train/db';
 import { listTrainPlans } from '../../../../src/lib/train/plans';
-import { getModelLeaderboard, isLeaderboardSort, getIssueComparison } from '../../../../src/lib/predict/version-eval';
+import {
+  getModelLeaderboard,
+  getIssueComparison,
+  isLeaderboardSort,
+  PREDICTION_KEEP_ISSUES,
+} from '../../../../src/lib/predict/version-eval';
 import { pool } from '../../../../src/lib/db/client';
 import { TrainPanel, type TrainGameView, type TrainPlanView } from './TrainPanel';
 import { TrainPlanEditor, type TrainPlanEditView, type TrainPlanGameOption } from './TrainPlanEditor';
@@ -64,7 +69,7 @@ export default async function TrainPage({ searchParams }: TrainPageProps) {
   const leaderboard = await getModelLeaderboard(pool, gameCode, sort);
   const leaderboardGame = GAMES.find((game) => game.code === gameCode) ?? GAMES[0]!;
 
-  // 最近十期的逐期对比：每一期各模型分别猜了什么、命中几个。
+  // 最近 N 期（PREDICTION_KEEP_ISSUES）的逐期对比：每一期各模型分别猜了什么、命中几个。
   const issueCompare = await getIssueComparison(pool, gameCode);
 
   const plans: TrainPlanView[] = trainPlans
@@ -260,12 +265,12 @@ export default async function TrainPage({ searchParams }: TrainPageProps) {
 
       <div className="section-heading">
         <div>
-          <h2>最近十期逐期对比</h2>
+          <h2>最近 {PREDICTION_KEEP_ISSUES} 期逐期对比</h2>
           <p>
-            排行是「按版本聚合」的结论，这里是**逐期摊开**：每一期一行，
+            排行是「按版本聚合」的结论，这里是<strong>逐期摊开</strong>：每一期一行，
             每个模型版本一格 —— 该版本当时给出的 Top1 组合，以及实际命中了几个主号。
             能直观看出「哪一期谁猜对了」，而不只是平均分。
-            记录只保留最近十期（更早的样本对判断模型差异没有额外信息量）。
+            记录只保留最近 {PREDICTION_KEEP_ISSUES} 期（更早的样本对判断模型差异没有额外信息量）。
           </p>
         </div>
       </div>
@@ -278,7 +283,7 @@ export default async function TrainPage({ searchParams }: TrainPageProps) {
       ) : (
         <div className="table-wrap">
           <table className="draws draws-detail issue-compare-table">
-            <caption className="sr-only">最近十期各模型版本的逐期预测对比</caption>
+            <caption className="sr-only">最近 {PREDICTION_KEEP_ISSUES} 期各模型版本的逐期预测对比</caption>
             <thead>
               <tr>
                 <th>期号</th>

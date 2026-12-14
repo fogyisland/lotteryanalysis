@@ -1243,6 +1243,111 @@ code, pre {
 .setup-field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
 /* 训练页的「训练后端」说明 */
 /* 预测页顶部的「当前模型」说明条 */
+/* 预测工作区：左表单 + 右模型实测栏 */
+.predict-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 24px;
+  align-items: start;
+}
+.predict-main { min-width: 0; }
+.predict-main .predict-result { max-width: none; }
+.predict-sidebar { display: flex; flex-direction: column; gap: 16px; }
+.model-eval-card {
+  padding: 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.model-eval-card h3 { margin: 0 0 8px; font-size: .96rem; }
+.model-eval-note {
+  margin: 0 0 12px;
+  color: var(--muted);
+  font-size: .76rem;
+  line-height: 1.75;
+}
+.model-eval-note strong { color: var(--fg); }
+.model-eval-empty { margin: 0; color: var(--muted); font-size: .8rem; line-height: 1.7; }
+.model-eval-list { display: flex; flex-direction: column; gap: 8px; }
+.model-eval-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  padding: 10px 12px;
+  color: var(--fg);
+  text-align: left;
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  cursor: pointer;
+  transition: border-color .15s, box-shadow .15s;
+}
+.model-eval-item:hover:not(:disabled) { border-color: var(--jade); }
+.model-eval-item.selected {
+  border-color: var(--jade);
+  box-shadow: inset 0 0 0 1px var(--jade);
+}
+.model-eval-item:disabled { opacity: .55; cursor: not-allowed; }
+.model-eval-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: .86rem;
+  font-weight: 600;
+}
+.model-eval-badges { display: inline-flex; align-items: center; gap: 6px; }
+.model-eval-warn { color: var(--amber); font-size: .7rem; font-weight: 600; }
+.model-eval-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  color: var(--muted);
+  font-size: .74rem;
+}
+.model-eval-stats strong { color: var(--fg); font-variant-numeric: tabular-nums; }
+.model-eval-meta {
+  color: var(--dim);
+  font-size: .72rem;
+  line-height: 1.5;
+}
+.model-eval-numbers {
+  color: var(--fg);
+  font-family: var(--font-mono);
+  font-size: .76rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.model-eval-combos { display: flex; flex-direction: column; }
+.model-eval-combo {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 10px;
+  padding: 7px 0;
+  border-top: 1px dashed var(--border);
+}
+.model-eval-combo:first-child { border-top: 0; }
+.model-eval-combo.selected .model-eval-combo-label { color: var(--jade); }
+.model-eval-combo-label {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: .76rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.model-eval-combo .model-eval-numbers { grid-column: 1 / -1; }
+.model-eval-hits {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: .72rem;
+  white-space: nowrap;
+}
+.model-eval-hits.hit { color: var(--emerald); }
+@media (max-width: 1080px) {
+  .predict-workspace { grid-template-columns: 1fr; }
+}
+
 .predict-model-bar {
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px;
   margin: 0 0 18px; padding: 11px 15px;

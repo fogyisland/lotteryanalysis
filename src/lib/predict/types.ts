@@ -102,6 +102,14 @@ export interface WeightConfig {
   topN: number;
   /** 可选的复式加号配置；缺省或全 0 时不生成复式票。 */
   compound?: CompoundConfig;
+  /**
+   * 深度学习通道用哪个模型版本：
+   *   · 缺省 / 'current' —— 当前生效的模型；
+   *   · 历史版本标识（trainingMeta.version）—— 用那一份历史权重。
+   *
+   * 只影响 DL 分支；贝叶斯与马尔可夫分支不变。
+   */
+  modelVersion?: string;
 }
 
 // 组合规则区间的定义归彩票目录所有（src/lib/lottery/catalog.ts），

@@ -11,7 +11,11 @@ import {
   pruneModelVersions,
   versionTimestamp,
 } from '../../src/lib/predict/model-versions';
-import { MODELS_HISTORY_DIR } from '../../src/lib/predict/model-paths';
+import {
+  MODELS_HISTORY_DIR,
+  modelPath,
+  weightsPath,
+} from '../../src/lib/predict/model-paths';
 
 // 用一个不存在的彩种代码做实验，不碰真实彩种的模型目录。
 const TEST_GAME = 'zz-version-test';
@@ -19,6 +23,8 @@ const testHistoryDir = path.join(MODELS_HISTORY_DIR, TEST_GAME);
 
 afterAll(() => {
   fs.rmSync(testHistoryDir, { recursive: true, force: true });
+  fs.rmSync(modelPath(TEST_GAME), { force: true });
+  fs.rmSync(weightsPath(TEST_GAME), { force: true });
 });
 
 function writeFakeVersion(version: string): void {
@@ -77,6 +83,7 @@ describe('保留策略', () => {
 describe('可用模型列表', () => {
   it('列出历史版本（新的在前）', () => {
     fs.rmSync(testHistoryDir, { recursive: true, force: true });
+    fs.rmSync(modelPath(TEST_GAME), { force: true });
     writeFakeVersion('20261201-000000-a');
     writeFakeVersion('20261203-000000-c');
     writeFakeVersion('20261202-000000-b');
@@ -85,5 +92,32 @@ describe('可用模型列表', () => {
     expect(models).toHaveLength(3);
     expect(models[0]!.version).toBe('20261203-000000-c');
     expect(models[0]!.isCurrent).toBe(false);
+  });
+
+  it('当前模型与同名历史版本是同一份权重，只列一次', () => {
+    fs.rmSync(testHistoryDir, { recursive: true, force: true });
+    writeFakeVersion('20261201-000000-a');
+    writeFakeVersion('20261203-000000-c'); // 训练时也会复制到 history/
+
+    // 当前模型的 trainingMeta.version 就是最新那个历史版本名
+    fs.mkdirSync(path.dirname(modelPath(TEST_GAME)), { recursive: true });
+    fs.writeFileSync(
+      modelPath(TEST_GAME),
+      JSON.stringify({
+        trainingMeta: {
+          gameCode: TEST_GAME,
+          version: '20261203-000000-c',
+          trainedAt: '2026-12-03T00:00:00.000Z',
+          epochs: 1,
+          batchSize: 32,
+        },
+      }),
+      'utf8',
+    );
+    fs.writeFileSync(weightsPath(TEST_GAME), 'x', 'utf8');
+
+    const models = listUsableModels(TEST_GAME);
+    expect(models.map((m) => m.version)).toEqual(['20261203-000000-c', '20261201-000000-a']);
+    expect(models[0]!.isCurrent).toBe(true);
   });
 });

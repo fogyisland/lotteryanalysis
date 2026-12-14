@@ -23,7 +23,8 @@ export default async function PredictPage({ params }: { params: Promise<{ code: 
         <Link href="/game">数据中心</Link><span aria-hidden="true">/</span>
         <Link href={`/game/${code}`}>{meta.name}</Link><span aria-hidden="true">/</span><span>模型实验</span>
       </nav>
-      <PredictClient gameCode={code} />
+      {/* 兼容页会被 layout 重定向掉；传空数据只为满足 PredictClient 的 props。 */}
+      <PredictClient gameCode={code} models={[]} issues={[]} />
     </>
   );
 }

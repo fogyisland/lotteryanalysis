@@ -9,6 +9,7 @@ import type { Db } from '../db/client';
 import { GAME_META } from './game-meta';
 import { getTrustedHistoryFrom } from '../lottery/catalog';
 import { modelPath } from './model-paths';
+import { listUsableModels, modelFilesPresent } from './model-versions';
 import { BayesProvider } from './providers/BayesProvider';
 import { MarkovProvider } from './providers/MarkovProvider';
 import { DlProvider } from './providers/DlProvider';
@@ -39,11 +40,11 @@ export const DEFAULT_WEIGHT_CONFIG: WeightConfig = {
   topN: 10,
 };
 
-function getProviders(gameCode: string) {
+function getProviders(gameCode: string, dlModelPath: string = modelPath(gameCode)) {
   return {
     bayes: new BayesProvider(),
     markov: new MarkovProvider(),
-    dl: new DlProvider(gameCode, { modelPath: modelPath(gameCode) }),
+    dl: new DlProvider(gameCode, { modelPath: dlModelPath }),
   };
 }
 
@@ -73,6 +74,15 @@ export function validateWeightConfig(config: WeightConfig): 'invalid_params' | '
     if (!Number.isInteger(specialExtra) || specialExtra < 0 || specialExtra > 3) {
       return 'invalid_params';
     }
+  }
+
+  if (
+    config.modelVersion !== undefined
+    && (typeof config.modelVersion !== 'string'
+      || config.modelVersion.length === 0
+      || config.modelVersion.length > 64)
+  ) {
+    return 'invalid_params';
   }
 
   return null;
@@ -106,6 +116,21 @@ export async function runPredict(
     const meta = GAME_META[gameCode];
     if (!meta) return { ok: false, error: 'invalid_params' };
 
+    // 0. 选定深度学习模型版本：缺省用当前生效的模型；显式指定历史版本时
+    //    必须能在列表里找到、且 model.json + weights.bin 成对存在 —— 否则
+    //    会静默退回均匀分布，用户以为在对比历史模型，实际拿到的是噪声。
+    const usableModels = listUsableModels(gameCode);
+    const wantsSpecificModel = Boolean(config.modelVersion) && config.modelVersion !== 'current';
+    const selectedModel = wantsSpecificModel
+      ? usableModels.find((model) => model.version === config.modelVersion)
+      : usableModels.find((model) => model.isCurrent);
+    if (
+      wantsSpecificModel
+      && (!selectedModel || !modelFilesPresent(selectedModel.modelPath))
+    ) {
+      return { ok: false, error: 'invalid_params' };
+    }
+
     // 1. Load draws：最近 1000 期，外层正序（旧 → 新）
     //
     // 目录里标了「可信历史起点」的彩种（大乐透 2014-01-01）要剔除更早的期次：
@@ -138,7 +163,7 @@ export async function runPredict(
     );
 
     // 3. Provider predictions（全量历史，旧 → 新）
-    providers = getProviders(gameCode);
+    providers = getProviders(gameCode, selectedModel?.modelPath);
     const [bayesProbs, markovProbs, dlLogits] = await Promise.all([
       providers.bayes.score({ gameCode, draws: mainDraws, maxNum, pickCount: meta.mainPick }),
       providers.markov.score({ gameCode, draws: mainDraws, maxNum, pickCount: meta.mainPick }),
@@ -216,19 +241,27 @@ export async function runPredict(
         await import('./version-eval');
       // 先给之前的预测补分（那期已经开奖了），再记录这次的。
       await evaluatePendingPredictions(db, gameCode);
+      // 主流程只跑了一份模型（当前模型或用户选的历史版本）：
+      //   · 选的是当前模型 → dlLogits 就是当前模型的，直接传；
+      //   · 选的是历史版本 → 那份 logits 记到它自己名下；当前模型的 logits
+      //     缺失，由记录逻辑自己补算（不能把历史版本的结果记成当前模型）。
+      const precomputedLogits = selectedModel
+        ? { [selectedModel.version]: dlLogits }
+        : undefined;
       await recordVersionPredictions(db, {
         gameCode,
         draws: mainDraws,
         maxNum,
         pickCount: meta.mainPick,
         // 传原始 logits：评测侧统一按同一温度标定成概率分布，
-        // 这样各版本（含 current）的概率与 Brier 分数才可比。
-        dlLogits,
+        // 这样各版本（含当前模型）的概率与 Brier 分数才可比。
+        dlLogits: selectedModel?.isCurrent ? dlLogits : undefined,
+        precomputedLogits,
         mainMin: meta.mainMin,
         specialPicks: special?.topPicks ?? [],
         targetIssue: target?.issue ?? null,
       });
-      // 只保留最近十期的记录（逐期对比用不到更早的）
+      // 只保留最近 PREDICTION_KEEP_ISSUES 期的记录（更早的对比用不到）
       await pruneOldPredictions(db, gameCode);
     } catch (e) {
       console.warn('[predict] 模型版本评测失败（不影响预测结果）：', e);

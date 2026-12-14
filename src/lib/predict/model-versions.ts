@@ -16,8 +16,9 @@ import {
   historyWeightsPath,
   listModelVersions,
   modelPath,
-  weightsPath,
+  weightsPathForModel,
 } from './model-paths';
+import { readTrainingMeta } from './tf';
 
 /** 每个彩种保留的历史版本数（当前生效的模型不算在内）。 */
 export const MAX_MODEL_VERSIONS = 10;
@@ -54,18 +55,47 @@ export function versionTimestamp(version: string): string | null {
   return m ? m[1]! : null;
 }
 
+/**
+ * 当前生效模型在评测记录里的版本标识。
+ *
+ * 训练时每个模型都会写 `trainingMeta.version`，并同时把同一份产物复制到
+ * history/ 目录。因此「当前模型」和最新的历史版本**其实是同一份权重** ——
+ * 评测记录必须按 trainingMeta.version 归身份，不能再统一写成 'current'，
+ * 否则重训后新旧 current 的命中与 Brier 会被聚合到同一行，「同参数同数据
+ * 才能比」的前提就失效了。
+ *
+ * 老模型（训练时还没写元数据）读不到 version，退回 'current' —— 这种模型
+ * 无法区分身份，只能沿用旧口径。
+ */
+export function currentModelVersionId(gameCode: string): string {
+  const meta = readTrainingMeta(modelPath(gameCode));
+  return meta?.version ?? 'current';
+}
+
+/** 模型文件与权重文件是否成对存在（缺一个加载就会失败）。 */
+export function modelFilesPresent(modelFilePath: string): boolean {
+  return fs.existsSync(modelFilePath) && fs.existsSync(weightsPathForModel(modelFilePath));
+}
+
 /** 列出某彩种所有可用的模型：当前生效的 + 历史版本（新的在前）。 */
 export function listUsableModels(gameCode: string): ModelVersionRef[] {
   const refs: ModelVersionRef[] = [];
-  if (fs.existsSync(modelPath(gameCode))) {
+  const currentVersion = currentModelVersionId(gameCode);
+  const currentPath = modelPath(gameCode);
+  if (fs.existsSync(currentPath)) {
     refs.push({
-      version: 'current',
+      // 真实版本号；没有训练元数据时是 'current'（见上面的说明）。
+      version: currentVersion,
       isCurrent: true,
-      modelPath: modelPath(gameCode),
+      modelPath: currentPath,
       label: '当前模型',
     });
   }
   for (const version of listModelVersions(gameCode)) {
+    // 训练会把当前模型再复制一份到 history/，同名版本是同一份权重：
+    // 列两遍会让评测把同一次预测记录成两行。跳过它，等重训后它自然变成
+    // 「历史版本」，前后身份仍然一致。
+    if (currentVersion !== 'current' && version === currentVersion) continue;
     refs.push({
       version,
       isCurrent: false,

@@ -1,12 +1,23 @@
 import { notFound } from 'next/navigation';
 import Link from 'next/link';
-import { getGameMeta } from '@/app/lib/games';
+import { getGameMeta, type GameCode } from '@/app/lib/games';
 import Disclaimer from '@/app/game/[code]/predict/Disclaimer';
 import PredictClient from '@/app/game/[code]/predict/PredictClient';
 import AlgorithmNotes from '@/app/game/[code]/predict/AlgorithmNotes';
 import ModelTrainingCard from '@/app/components/ModelTrainingCard';
 import { getModelStatus } from '@/src/lib/predict/model-status';
 import { listTrainJobsForGame } from '@/src/lib/train/db';
+import { pool } from '@/src/lib/db/client';
+import { getIssueComparison, getModelLeaderboard } from '@/src/lib/predict/version-eval';
+import {
+  listUsableModels,
+  modelFilesPresent,
+} from '@/src/lib/predict/model-versions';
+import { readTrainingMeta } from '@/src/lib/predict/tf';
+import type { ModelIssueRow, PredictModelOption } from '@/app/game/[code]/predict/model-eval-types';
+
+// 模型版本列表、评测数据都随训练/采集变化，不能走静态缓存。
+export const dynamic = 'force-dynamic';
 
 export default async function PredictPage({ params }: { params: Promise<{ code: string }> }) {
   const { code } = await params;
@@ -16,6 +27,51 @@ export default async function PredictPage({ params }: { params: Promise<{ code: 
   // 当前生效的模型（本地文件）+ 该彩种的训练记录（数据库）
   const status = getModelStatus(code);
   const jobs = await listTrainJobsForGame(code, 10);
+
+  // 可选的模型版本（当前 + 历史）与它们的实测表现。
+  // 右侧栏的「选择模型」和「最近一期各版本预测」都来自这里 —— 客户端组件
+  // 不能读库/读文件，必须在服务端查好后以纯数据传下去。
+  // meta 已校验存在，它的 code 来自彩票目录，可以安全当作 GameCode。
+  const gameCode = meta.code as GameCode;
+  const [leaderboard, issueCompare] = await Promise.all([
+    getModelLeaderboard(pool, gameCode),
+    getIssueComparison(pool, gameCode),
+  ]);
+  const statsByVersion = new Map(leaderboard.map((row) => [row.version, row]));
+
+  const models: PredictModelOption[] = listUsableModels(code).map((ref) => {
+    const modelMeta = readTrainingMeta(ref.modelPath);
+    const stats = statsByVersion.get(ref.version);
+    return {
+      version: ref.version,
+      label: ref.label,
+      isCurrent: ref.isCurrent,
+      available: modelFilesPresent(ref.modelPath),
+      trainedAt: modelMeta?.trainedAt ?? null,
+      epochs: modelMeta?.epochs ?? null,
+      trainDraws: modelMeta?.trainDraws ?? null,
+      samples: stats?.samples ?? 0,
+      avgBrier: stats?.avgBrier ?? null,
+      avgHits: stats?.avgHits ?? null,
+      specialHits: stats?.specialHits ?? null,
+    };
+  });
+
+  const issues: ModelIssueRow[] = issueCompare.map((row) => ({
+    issue: row.issue,
+    drawDate: row.drawDate,
+    actualMain: row.actualMain,
+    actualSpecial: row.actualSpecial,
+    cells: row.cells.map((cell) => ({
+      version: cell.version,
+      label: cell.label,
+      numbers: cell.numbers,
+      special: cell.special,
+      hits: cell.hits,
+      specialHit: cell.specialHit,
+      brier: cell.brier,
+    })),
+  }));
 
   return (
     <>
@@ -57,8 +113,9 @@ export default async function PredictPage({ params }: { params: Promise<{ code: 
               · 训练于 {new Date(status.meta.trainedAt).toLocaleString('zh-CN', { hour12: false })}
             </span>
             <span className="predict-model-bar-hint">
-              点下面的「生成号码分析」时，深度学习通道会
-              <strong>自动加载</strong>这一份模型
+              深度学习通道默认加载这一份模型；可在表单或右侧栏
+              <strong>切换到历史版本</strong>
+              （各版本的实测表现也在右侧栏）
             </span>
           </>
         ) : (
@@ -69,7 +126,7 @@ export default async function PredictPage({ params }: { params: Promise<{ code: 
         )}
       </div>
 
-      <PredictClient gameCode={code} />
+      <PredictClient gameCode={code} models={models} issues={issues} />
       <AlgorithmNotes gameCode={code} />
       <ModelTrainingCard
         gameCode={code}

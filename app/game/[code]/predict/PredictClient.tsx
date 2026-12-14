@@ -5,8 +5,10 @@ import { useState } from 'react';
 import PredictForm from './PredictForm';
 import PredictOutput from './PredictOutput';
 import BaguaPanel from './BaguaPanel';
+import ModelEvalSidebar from './ModelEvalSidebar';
 import type { GameCode } from '../../../lib/games';
 import type { WeightConfig, PredictResult } from './action-types';
+import type { ModelIssueRow, PredictModelOption } from './model-eval-types';
 
 const ERROR_MESSAGES: Record<string, string> = {
   invalid_weights: '权重之和必须为 1.00',
@@ -18,12 +20,27 @@ const ERROR_MESSAGES: Record<string, string> = {
   all_providers_failed: '所有模型均失败',
 };
 
-export default function PredictClient({ gameCode }: { gameCode: string }) {
+export default function PredictClient({
+  gameCode,
+  models,
+  issues,
+}: {
+  gameCode: string;
+  models: PredictModelOption[];
+  issues: ModelIssueRow[];
+}) {
   const [tab, setTab] = useState<'ensemble' | 'bagua'>('ensemble');
   const [result, setResult] = useState<PredictResult | null>(null);
   const [historyId, setHistoryId] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // 默认用当前模型；当前模型缺失时退到第一个产物完整的版本。
+  const initialModelVersion =
+    models.find((model) => model.isCurrent && model.available)?.version
+    ?? models.find((model) => model.available)?.version
+    ?? null;
+  const [modelVersion, setModelVersion] = useState<string | null>(initialModelVersion);
 
   const handlePredict = async (config: WeightConfig) => {
     setLoading(true);
@@ -77,14 +94,31 @@ export default function PredictClient({ gameCode }: { gameCode: string }) {
 
       {tab === 'ensemble' && (
         <div id="predict-panel-ensemble" role="tabpanel" aria-labelledby="predict-tab-ensemble">
-          <PredictForm gameCode={gameCode} onSubmit={handlePredict} loading={loading} />
-          {error && <div className="predict-error" role="alert">错误: {ERROR_MESSAGES[error] ?? error}</div>}
-          {result && <PredictOutput result={result} gameCode={gameCode} />}
-          {result && historyId !== null && (
-            <p className="predict-history-note">
-              已保存到预测历史 · <Link href={`/app/predictions/${historyId}`}>查看这次结果</Link>
-            </p>
-          )}
+          <div className="predict-workspace">
+            <div className="predict-main">
+              <PredictForm
+                gameCode={gameCode}
+                onSubmit={handlePredict}
+                loading={loading}
+                models={models}
+                modelVersion={modelVersion}
+                onModelVersionChange={setModelVersion}
+              />
+              {error && <div className="predict-error" role="alert">错误: {ERROR_MESSAGES[error] ?? error}</div>}
+              {result && <PredictOutput result={result} gameCode={gameCode} />}
+              {result && historyId !== null && (
+                <p className="predict-history-note">
+                  已保存到预测历史 · <Link href={`/app/predictions/${historyId}`}>查看这次结果</Link>
+                </p>
+              )}
+            </div>
+            <ModelEvalSidebar
+              models={models}
+              issues={issues}
+              selected={modelVersion}
+              onSelect={setModelVersion}
+            />
+          </div>
         </div>
       )}
 

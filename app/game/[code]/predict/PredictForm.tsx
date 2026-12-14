@@ -5,6 +5,7 @@ import { GAME_META } from '../../../../src/lib/predict/game-meta';
 import { binomial } from '../../../../src/lib/predict/compound';
 import { getSpecialLabel, type GameCode } from '../../../lib/games';
 import type { WeightConfig } from './action-types';
+import type { PredictModelOption } from './model-eval-types';
 
 const DEFAULT_AMPLITUDE = 0.05;
 
@@ -12,10 +13,16 @@ export default function PredictForm({
   gameCode,
   onSubmit,
   loading,
+  models,
+  modelVersion,
+  onModelVersionChange,
 }: {
   gameCode: string;
   onSubmit: (config: WeightConfig) => void;
   loading: boolean;
+  models: PredictModelOption[];
+  modelVersion: string | null;
+  onModelVersionChange: (version: string) => void;
 }) {
   const meta = GAME_META[gameCode as GameCode];
   const specialLabel = getSpecialLabel(gameCode);
@@ -36,6 +43,16 @@ export default function PredictForm({
   const sum = bayes + markov + dl;
   const sumOk = Math.abs(sum - 1) < 0.001;
 
+  // 选中的版本必须仍在列表里且产物完整；否则退回「当前模型 / 第一个可用版本」。
+  // 重训后页面没刷新、旧版本被清掉时，这条兜底能避免提交一个不存在的版本。
+  const selectableModels = models.filter((model) => model.available);
+  const effectiveModelVersion =
+    modelVersion !== null && selectableModels.some((model) => model.version === modelVersion)
+      ? modelVersion
+      : selectableModels.find((model) => model.isCurrent)?.version
+        ?? selectableModels[0]?.version
+        ?? null;
+
   const mainCount = (meta?.mainPick ?? 0) + mainExtra;
   const specialCount = hasSpecial ? (meta?.specialPick ?? 0) + specialExtra : 0;
   const betCount = meta
@@ -55,6 +72,7 @@ export default function PredictForm({
       ruleWeights: { hotColdRatio: 1, oddEven: 1, sumRange: 1, span: 1 },
       topN,
       compound: { mainExtra, specialExtra: hasSpecial ? specialExtra : 0 },
+      ...(effectiveModelVersion ? { modelVersion: effectiveModelVersion } : {}),
     };
     onSubmit(config);
   };
@@ -68,6 +86,30 @@ export default function PredictForm({
           <option value="adaptive">自适应回测</option>
         </select>
         <span className="field-hint">选择不同算法权重的计算方式。</span>
+      </label>
+
+      <label>
+        深度学习模型
+        <select
+          value={effectiveModelVersion ?? ''}
+          onChange={(e) => onModelVersionChange(e.target.value)}
+          disabled={selectableModels.length === 0}
+        >
+          {selectableModels.length === 0 ? (
+            <option value="">未训练（深度学习按均匀分布参与）</option>
+          ) : (
+            selectableModels.map((model) => (
+              <option key={model.version} value={model.version}>
+                {model.label}
+                {model.isCurrent ? '（当前）' : ''}
+                {model.samples > 0 ? ` · ${model.samples} 样本` : ''}
+              </option>
+            ))
+          )}
+        </select>
+        <span className="field-hint">
+          只影响深度学习分支。历史版本的实测数据在右侧栏，Brier 越小校准越好。
+        </span>
       </label>
 
       {mode === 'manual' && (

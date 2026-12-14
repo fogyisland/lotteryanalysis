@@ -15,6 +15,7 @@ import { maskProxyUrl } from '../lib/proxy';
 import { getGameDefinition, drawMomentOfToday } from '../lib/lottery/catalog';
 import { judgeEmptyResponse } from '../lib/lottery/collect-outcome';
 import { writeAudit } from '../lib/audit';
+import type { GameCode } from '../../app/lib/games';
 
 function fmt(n: number): string {
   return n.toLocaleString('en-US');
@@ -206,6 +207,23 @@ async function main(): Promise<void> {
 
     const total = await countDraws(pool, source.code);
     const newCount = total - totalBefore;
+
+    // 新一期入库后立刻给「待打分」的模型版本预测补分。
+    //
+    // 之前补分只在用户下一次点「生成号码分析」时发生 —— 开奖后没人再预测，
+    // 那期就永远停在「待开奖」，排行榜与逐期对比都缺一格。这里把补分挂到
+    // 采集收尾（每日调度与手动采集都会走到），评测窗口才真正连续。
+    // 失败只打日志：补分是附加信息，不能拖垮采集任务。
+    if (newCount > 0) {
+      try {
+        const { evaluatePendingPredictions } = await import('../lib/predict/version-eval');
+        const scored = await evaluatePendingPredictions(pool, source.code as GameCode);
+        if (scored > 0) console.log(`· ${source.name} 已给 ${scored} 条模型版本预测补分`);
+      } catch (error) {
+        console.error(`[!] ${source.code} 模型版本补分失败（不影响采集）：`, error);
+      }
+    }
+
     let latest: GameCollectResult['latest'] = null;
     if (newCount > 0) {
       const [latestRows] = await pool.query(
