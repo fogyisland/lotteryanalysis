@@ -310,6 +310,24 @@ MYSQL_USER=lottery
 MYSQL_PASSWORD=...
 MYSQL_DATABASE=lottery
 MYSQL_POOL_SIZE=10
+
+# 以下都是可选项，默认值即生产推荐值：
+
+# 初始化口令（/setup 第 ① 页要输入的「带外口令」）。
+# 不设时首次打开 /setup 会自动生成一个十六进制口令，写进 data/setup-token
+# （权限 600）并打印在启动日志里；初始化成功后自动作废。
+# SETUP_TOKEN=...
+
+# 已初始化后确需重新配置数据库：只在「标记还在、库连不上」的死胡同里用。
+# 手工设成 1 并重启 → 向导第 ① 页允许改写 MYSQL_*，写成功后本标记自动清除。
+# 平时**不要**留着它。
+# LOTTERY_ALLOW_REINIT=1
+
+# 关闭「信任反向代理写入的客户端 IP 头」。
+# 默认信任（部署形态是 nginx → 6660，X-Real-IP 由 nginx 覆盖写入）。
+# 只有把 6660 直接暴露到公网时才需要设 0 —— 那时这两个头谁都能伪造，
+# 登录限流与审计日志的 IP 就都没意义了。
+# LOTTERY_TRUST_PROXY=0
 ```
 
 生成 `SESSION_SECRET`：
@@ -330,6 +348,13 @@ openssl rand -base64 48
 > | systemd 的 `EnvironmentFile=` | systemd 单元注入环境变量 |
 > | `src/lib/db/setup-config.ts` 的 `parseEnvFile` | 应用自己读配置（兜底） |
 > | `src/lib/mcp/load-env.ts` 的 `parseEnvContent` | 命令行脚本（已复用上面那个） |
+>
+> ⚠ 因为第一个解析器（Next 的 dotenv）**会在 `next start` 时把 `.env` 注入
+> `process.env`**，所以「本地做初始化演练」时只设 `LOTTERY_ENV_FILE` 是不够的：
+> 向导第 ① 页预填的会是你项目根 `.env` 里的那套库，一点「继续」就把生产库
+> 改写了（实测踩过：演练账号被建进了生产库）。演练必须**显式设置**
+> `MYSQL_HOST/PORT/USER/PASSWORD/DATABASE` —— dotenv 不覆盖已存在的环境变量，
+> 显式值优先，这样向导预填与写入都是隔离库。
 >
 > **写入时值一律加引号**（`formatEnvValue`），规则如下（实测得出，不是猜的）：
 >
@@ -660,6 +685,19 @@ location /admin/logs/ {
     proxy_cache off;
     proxy_set_header Connection '';
     proxy_http_version 1.1;
+
+    # ⚠ 这个 location 只要写了任意一条 proxy_set_header，就**不再继承**
+    # server/http 层的 proxy_set_header —— 上面那条 Connection '' 已经
+    # 关掉了继承。所以这里必须把通用 location 里的那几条重新写一遍，
+    # 否则 Host / X-Real-IP / X-Forwarded-For / X-Forwarded-Proto 全部丢失：
+    #   · Host 变成 $proxy_host（127.0.0.1:3000）→ Next 生成的绝对地址、日志全错；
+    #   · 没有 X-Real-IP / X-Forwarded-For → 登录限流与审计日志的 IP 全是
+    #     'unknown'，等于把「同一 IP 5 次失败就锁 5 分钟」白送；
+    #   · 没有 X-Forwarded-Proto → 应用以为请求是 http，Secure cookie / 跳转都会错。
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
 }
 ```
 

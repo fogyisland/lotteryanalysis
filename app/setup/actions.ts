@@ -255,7 +255,7 @@ export async function setupDatabaseAction(
       await ensureSchema();
     } catch (schemaError) {
       console.error('[setup] 建表失败：', schemaError);
-      progress?.fail('建表失败', schemaError instanceof Error ? schemaError.message : String(schemaError));
+      progress?.fail('建表失败', setupFailureDetail('schema'));
       return { ok: false, error: 'schema_failed' };
     }
     progress?.done('连接成功，表已建好');
@@ -270,13 +270,32 @@ export async function setupDatabaseAction(
     };
   } catch (error) {
     console.error('[setup] 数据库连接测试失败：', error);
-    progress?.fail('连接失败', error instanceof Error ? error.message : String(error));
+    progress?.fail('连接失败', setupFailureDetail('connect'));
     return { ok: false, error: 'connect_failed' };
   } finally {
     void probe.end().catch(() => {
       // 关不掉也没关系：进程退出时会回收。
     });
   }
+}
+
+/**
+ * 进度面板里的失败原因：**只写映射后的中文**，绝不把 error.message 原文塞进去。
+ *
+ * 为什么要这样：进度 JSON 会经 /api/progress 回给浏览器，而向导未完成时那个
+ * 接口是**不需要登录**的（否则第 ① 页的进度条永远不动）。把驱动/MySQL 的原始
+ * 报错写进去 = 任何人凭一个 UUID 就能读到「Access denied for user
+ * 'root'@'10.0.0.1'」「Table 'xxx.users' doesn't exist」这类东西 —— 账号、
+ * 内网主机、库名、表结构全泄露。原始错误只进服务端日志。
+ */
+function setupFailureDetail(kind: 'connect' | 'schema' | 'init'): string {
+  if (kind === 'connect') {
+    return '无法连接数据库：请核对主机、端口、账号、密码与库名，并确认该账号允许从本机连接';
+  }
+  if (kind === 'schema') {
+    return '建表失败：请确认该数据库账号具备 CREATE / ALTER / INDEX 权限';
+  }
+  return '初始化失败：详细原因见服务端日志（宝塔 Node 项目日志或 journalctl）';
 }
 
 /** 第 ② 页：创建首个管理员账号并建立会话。 */
@@ -557,7 +576,7 @@ export async function setupInitAction(
     };
   } catch (error) {
     console.error('[setup] 初始化失败：', error);
-    progress?.fail('初始化失败', error instanceof Error ? error.message : String(error));
+    progress?.fail('初始化失败', setupFailureDetail('init'));
     const message = error instanceof Error ? error.message : String(error);
     if (/ECONNREFUSED|ER_ACCESS_DENIED|Cannot find module/i.test(message)) {
       return { ok: false, error: 'db_unavailable' };

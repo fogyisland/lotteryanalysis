@@ -124,10 +124,15 @@ async function main(): Promise<void> {
   const scores: number[][] = [];
   for (const ref of [a, b]) {
     const provider = new DlProvider(gameCode, { modelPath: ref.modelPath });
-    const logits = await provider.score({ gameCode, draws, maxNum, pickCount: meta.mainPick });
-    scores.push(softmaxWithTemperature(logits, 1.0));
-    console.log(`${ref.label}  模型版本哈希 ${provider.version()}`);
-    console.log(`  Top5：${topNumbers(scores[scores.length - 1]!, meta.mainMin)}\n`);
+    try {
+      const logits = await provider.score({ gameCode, draws, maxNum, pickCount: meta.mainPick });
+      scores.push(softmaxWithTemperature(logits, 1.0));
+      console.log(`${ref.label}  模型版本哈希 ${provider.version()}`);
+      console.log(`  Top5：${topNumbers(scores[scores.length - 1]!, meta.mainMin)}\n`);
+    } finally {
+      // 共享模型缓存只断引用、不销毁模型本体（见 DlProvider 文件头）。
+      provider.dispose();
+    }
   }
 
   const [pa, pb] = scores as [number[], number[]];

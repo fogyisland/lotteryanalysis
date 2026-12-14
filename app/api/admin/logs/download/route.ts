@@ -1,5 +1,6 @@
 import type { NextRequest } from 'next/server';
 import { getAdminSession, forbiddenResponse } from '../../../../../src/lib/auth/admin-api';
+import { rejectCrossSiteDownload, attachmentHeader } from '../../../../../src/lib/auth/download-guard';
 import { readLogFile } from '../../../../../src/lib/jobs/log-files';
 
 export const runtime = 'nodejs';
@@ -7,6 +8,9 @@ export const dynamic = 'force-dynamic';
 
 /** GET /api/admin/logs/download —— 下载单个采集日志（仅管理员）。 */
 export async function GET(request: NextRequest): Promise<Response> {
+  const crossSite = rejectCrossSiteDownload(request);
+  if (crossSite) return crossSite;
+
   const session = await getAdminSession();
   if (!session) return forbiddenResponse();
 
@@ -25,7 +29,7 @@ export async function GET(request: NextRequest): Promise<Response> {
     status: 200,
     headers: {
       'Content-Type': 'text/plain; charset=utf-8',
-      'Content-Disposition': `attachment; filename="${name}"`,
+      'Content-Disposition': attachmentHeader(name, 'log.txt'),
       'Cache-Control': 'no-store',
     },
   });

@@ -1,6 +1,7 @@
 import type { NextRequest } from 'next/server';
 import { pool } from '../../../../../src/lib/db/client';
 import { getAdminSession, forbiddenResponse } from '../../../../../src/lib/auth/admin-api';
+import { rejectCrossSiteDownload, attachmentHeader } from '../../../../../src/lib/auth/download-guard';
 import { queryAdminDrawsForExport, type DrawShardFilter } from '../../../../lib/admin-data';
 
 export const runtime = 'nodejs';
@@ -38,6 +39,9 @@ function stamp(now: Date): string {
 
 /** GET /api/admin/data/export —— 按筛选条件导出开奖记录 CSV（仅管理员）。 */
 export async function GET(request: NextRequest): Promise<Response> {
+  const crossSite = rejectCrossSiteDownload(request);
+  if (crossSite) return crossSite;
+
   const session = await getAdminSession();
   if (!session) return forbiddenResponse();
 
@@ -82,7 +86,7 @@ export async function GET(request: NextRequest): Promise<Response> {
       status: 200,
       headers: {
         'Content-Type': 'text/csv; charset=utf-8',
-        'Content-Disposition': `attachment; filename="${fileName}"`,
+        'Content-Disposition': attachmentHeader(fileName, 'lottery-draws.csv'),
         'Cache-Control': 'no-store',
       },
     });

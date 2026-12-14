@@ -41,6 +41,10 @@
     切 tab 只改本地状态 + `history.replaceState` 写 `?tab=`，不重新请求；`?tab=` 可直接深链）
   - `/app/games/[code]/trend` 年度销量与奖池趋势
   - `/app/games/[code]/predict` 模型预测实验：结果顶部显示**预测目标期号**与预计开奖日
+    - 「融合模型 / 八卦选号」两个视图是 ARIA tablist（`role="tab"` + roving tabindex，
+      ←/→/Home/End 切换）；算完后用 `role="status"` 播报「共 N 组」而不是把整张表念一遍
+    - 预测按 IP 配额（60 秒 30 次，`src/lib/predict/throttle.ts`）：一次预测要读上千期
+      开奖并跑推理，超限的提示是「请求过于频繁，请稍后再试」
     - 结果区标注**本次用的深度学习模型**（版本 / 轮数 / loss / 数据快照），没加载模型时说明该分支按均匀分布参与
     - 页面底部「模型与训练记录」卡片：当前生效模型（版本 / 轮数 / loss / **载入期数** / 数据快照）+ 该彩种的训练历史
   - `/app/games/[code]/cover` 选号工具（覆盖矩阵）：心水号码池 → 最省注数的覆盖组合
@@ -52,8 +56,13 @@
 - 原 `/game/*` 旧链接由 `app/game/[[...slug]]/page.tsx` 一个 catch-all 按层级
   307 映射到 `/app/games/<code>[/<mod>]`（`mod` 白名单 `numbers|trend|predict|cover`），
   层级不认识就退回 `/app/games`；组件与 server action 保留复用。
-- 交互细节：宽表格在手机上折成卡片（`.table-cards` + `data-label`）；页面级加载态
-  用骨架屏（`app/components/LoadingSkeleton.tsx`）；主题选择器是 4 个色点（含方向键切换）。
+- 交互细节：宽表格在手机上折成卡片（`.table-cards` + `data-label`）。卡片模式下
+  **首列默认当标题**（单元格不写 `data-label`，直接把值顶在卡片上，如彩种名）；
+  而勾选框、任务编号、ID 这类「不是标题」的首列只要写了 `data-label` 就照常
+  显示标签 —— 否则卡片顶上只剩一个没有说明的复选框或一串来路不明的十六进制。
+  页面级加载态用骨架屏（`app/components/LoadingSkeleton.tsx`）；主题选择器是
+  4 个色点（含方向键切换）。
+- 触屏（`@media (pointer: coarse)`）下按钮与链接的命中区不小于 44px。
 - `/help` 顶部有本页目录（锚点胶囊，指向快速开始 / 功能地图 / 各使用指引 / FAQ）。
 - 登录页在「登录」模式下附「忘记密码」说明：站内没有自助找回，需管理员在后台重置。
 
@@ -154,6 +163,10 @@
 
 - 路由：`app/admin/`
 - 布局：`app/admin/(authed)/layout.tsx`（左侧固定导航，移动端折叠为抽屉）
+  - 手机抽屉（≤900px）：`AdminSidebar` 展开时写 `role="dialog"` + `aria-modal`、
+    给主内容加 `inert`、焦点移入抽屉，关闭后焦点回到触发按钮；未展开时
+    `visibility: hidden`（不响应 Tab 与读屏），层叠顺序是
+    遮罩 45 < 抽屉 48 < 顶栏 50（顶栏的菜单按钮始终点得到）。
 - 导航：`app/admin/AdminSidebar.tsx`，分「运营 / 系统」两组
   - 运营：总览 `/admin/overview`、采集控制 `/admin`、任务中心 `/admin/jobs`、数据管理 `/admin/data`
   - 系统：用户管理 `/admin/users`、审计日志 `/admin/audit`、备份与迁移 `/admin/backup`、通知与调度 `/admin/settings`、系统状态 `/admin/system`
@@ -165,10 +178,24 @@
   - `/admin/users` 用户管理（新建账号、角色切换、重置密码、强制下线、删除账号、最近登录记录；含当前账号与最后一个管理员保护）
   - `/admin/audit` 审计日志（按动作/操作人筛选与分页）
   - `/admin/logs` 采集日志文件浏览（`data/raw/<彩种>/.log`，在线预览 ≤2 MB 或下载）
-  - `/admin/logs/[jobUuid]` 任务日志流（SSE）
+  - `/admin/logs/[jobUuid]` 任务日志流（SSE）——首屏给三态文案
+    （正在连接 / 实时接收中 / 已结束），状态挂在 `role="status"` + `aria-live="polite"` 上，
+    `<pre>` 标 `aria-busy`，读屏不会把整段日志当新内容反复播报
   - `/admin/backup` 应用内 ZIP 备份（导出/导入，导入只补缺失期号；含服务端定时备份归档下载）
   - `/admin/settings` 通知与调度设置（调度/告警/企微/SMTP，采集范围、保留与清理策略、定时备份）
+    - SMTP / 采集代理的密码**永不下发**：服务端只给 `hasPassword: boolean`，密码框初值恒空。
+      「留空则不修改」写成可见文字（占位符不算 —— 它一输入就消失，而这句话恰恰
+      是「什么都别输入」时才需要被看见）
   - `/admin/system` 系统状态（数据库连通性、运行环境、调度配置、运行中任务）
+- 错误文案真源：`app/admin/error-labels.ts`（`SESSION_EXPIRED_LABEL` + `no_session`
+  / `forbidden` / `unknown` 三条共用文案）。语义随上下文变化的 `forbidden`
+  （"无权访问"vs"只有管理员能…"）与 `not_found` 各自留在面板里，不硬合并。
+- 下载类 GET（备份导出、数据 CSV、日志下载、模型导出）统一过
+  `src/lib/auth/download-guard.ts`：`Sec-Fetch-Site: cross-site` 直接 403
+  （防盗链式触发），附件名走白名单净化后再进 `Content-Disposition`。
+  `Origin` 不参与判断 —— 反代改写 Host 时它最容易误伤正常下载。
+- 测试：`docs` 里这些约定在 `test/admin/logs-page.test.ts`、`test/admin/smtp-panel.test.ts`、
+  `test/auth/download-guard.test.ts`、`test/predict/throttle.test.ts` 中钉住。
 - 仅 `session.role === 'admin'` 可访问；普通成员访问会被重定向到 `/app?notice=admin_only` 并看到无权限提示。
 
 ## 鉴权实现
@@ -181,8 +208,23 @@
   4. 兼容无 `role` 字段的历史会话（按 member 处理）。
 - 会话：`src/lib/auth/session.ts` 的 `SessionPayload` 含 `role: 'admin' | 'member'`。
 - 开放注册：`registerUser` 允许任何人注册个人账号；**首个用户自动成为 admin**（初始化系统），后续注册用户均为 member。重复邮箱拒绝（`EmailTakenError`）。
+  - 系统**尚未初始化**时（`/setup` 还没走完）登录页只给「去初始化向导」，
+    **不提供注册** —— 否则任何人都能抢先注册、成为那个「首个 admin」。
+  - 注册按 IP 配额（同一 IP **每小时 5 个**，**成功的注册也计数**），
+    与登录失败限流（5 次 / 5 分钟）各自一个桶；它挡的是「换邮箱连发造账号」，
+    不是分布式攻击（单进程内存计数，多 worker 各算各的 —— 见审计结论）。
 - 登录页提供「登录 / 免费注册」切换；注册与登录成功后统一跳转 `/app`。
 - 首次部署可访问 `/setup` 初始化向导（四步）：
+  > **前置：带外初始化口令。** `/setup` 的四条 action 必须在「一个账号都没有」
+  > 时工作，所以它们没有会话鉴权 —— 谁能调，谁就能改写 `MYSQL_*` 把应用指向
+  > 自己的库、再建首个 admin 接管站点。因此第 ① 页要求输入一枚**只在服务器上**
+  > 看得到的口令：优先 `.env` 的 `SETUP_TOKEN`；没设则自动生成十六进制口令，
+  > 写进 `data/setup-token`（权限 600）并**打印在启动日志里**。输对后发放一枚
+  > 2 小时有效的密封 cookie，②③④ 页只验证明，不用重复输入；初始化成功后
+  > 口令与证明一并作废。
+  > 已初始化后向导一律拒绝（`setup_locked`）。唯一的逃生门是
+  > `LOTTERY_ALLOW_REINIT=1`：只用于「标记还在、库连不上」这种死胡同 ——
+  > **「连不上库」本身不能当通行证**（数据库抖一下就把守卫降级成空，等于没有守卫）。
   1. **数据库连接** —— 主机 / 端口 / 用户名 / 密码 / 库名；写进部署的配置文件
      （生产是 `/var/lib/lottery/lottery.env`，本地是项目根的 `.env`；只改
      `MYSQL_*` 这几行，其它键原样保留），当前进程立即重连生效，
@@ -322,7 +364,7 @@
 
 1. 企业微信群机器人：`notify` settings 键（多群、按事件订阅）
 2. 通用 Webhook：`alerts` settings 键（发送原始 JSON）
-3. 邮件 SMTP：`smtp` settings 键（`src/lib/notify/email.ts`），后台「设置 → 邮件通知（SMTP）」可配置服务器/端口/账号/收件人/订阅事件并测试发送；密码在 UI 不回显，留空表示沿用旧值。
+3. 邮件 SMTP：`smtp` settings 键（`src/lib/notify/email.ts`），后台「设置 → 邮件通知（SMTP）」可配置服务器/端口/账号/收件人/订阅事件并测试发送；密码在 UI 不回显，留空表示沿用旧值。内网自建邮件服务器可勾「允许自签名证书」（`SmtpConfig.allowSelfSigned`，默认关 —— 勾上就防不住中间人）。
 
 初始化向导可在部署时一次性配置企微与邮件；之后均可在后台设置页修改。
 

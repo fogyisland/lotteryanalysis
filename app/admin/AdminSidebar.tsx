@@ -94,6 +94,18 @@ export function AdminSidebar({ email, role, siteName }: AdminSidebarProps) {
     panelRef.current?.focus();
   }, [isMobile, isOpen]);
 
+  // 抽屉是移动端的模态覆盖层：展开期间把主内容设成 inert，Tab 与读屏就不会
+  // 落到遮罩下面的页面里（否则「焦点在抽屉、Tab 却跳进后面的表格」）。
+  // 顶栏不在 main 内，所以「收起」按钮始终可用。
+  useEffect(() => {
+    if (!isMobile) return;
+    const main = document.getElementById('main-content');
+    if (!main) return;
+    if (isOpen) main.setAttribute('inert', '');
+    else main.removeAttribute('inert');
+    return () => main.removeAttribute('inert');
+  }, [isMobile, isOpen]);
+
   const closeDrawer = useCallback((restoreFocus: boolean) => {
     setIsOpen(false);
     if (restoreFocus) toggleRef.current?.focus();

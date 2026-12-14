@@ -27,12 +27,15 @@ describe('<LogStream />', () => {
     expect(out).toContain('等待日志生成');
   });
 
-  it('渲染状态占位行（"等待日志…" / "已停止"）', () => {
+  it('渲染状态行（连接中 / 接收中 / 已结束三种状态之一）并带 live region', () => {
     const out = renderToString(
       createElement(LogStream, {
         jobUuid: 'j-1', initialContent: 'x', initialOffset: 1, fileExists: true,
       }),
     );
-    expect(out).toMatch(/(等待日志|已停止|实时连接)/);
+    // SSR 首屏一定是 connecting：文案要能看出「正在连」，且状态变化要能被播报。
+    expect(out).toMatch(/(正在连接日志流|实时接收中|已结束)/);
+    expect(out).toContain('role="status"');
+    expect(out).toContain('aria-live="polite"');
   });
 });

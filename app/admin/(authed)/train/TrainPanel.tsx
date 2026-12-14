@@ -403,7 +403,7 @@ export function TrainPanel({
                 const isActive = job.status === 'running' || job.status === 'pending';
                 return (
                   <tr key={job.jobUuid}>
-                    <td><code>{job.jobUuid.slice(0, 8)}</code></td>
+                    <td data-label="任务编号"><code>{job.jobUuid.slice(0, 8)}</code></td>
                     <td data-label="彩种">{job.gameCode}</td>
                     <td data-label="状态">
                       <span className={badge.className}>{badge.label}</span>

@@ -160,12 +160,19 @@ export async function recordVersionPredictions(
       }
       if (!logits) {
         const provider = new DlProvider(input.gameCode, { modelPath: model.modelPath });
-        logits = await provider.score({
-          gameCode: input.gameCode,
-          draws: input.draws,
-          maxNum: input.maxNum,
-          pickCount: input.pickCount,
-        });
+        try {
+          logits = await provider.score({
+            gameCode: input.gameCode,
+            draws: input.draws,
+            maxNum: input.maxNum,
+            pickCount: input.pickCount,
+          });
+        } finally {
+          // 必须释放引用：DlProvider 的模型是**进程级共享**的，只断引用不销毁
+          // 模型本体。漏掉这一句，这个版本的模型就永远算「有人在用」，
+          // 缓存满 8 个之后再也淘汰不掉（RSS 只涨不落）。
+          provider.dispose();
+        }
       }
 
       const probabilities = softmaxWithTemperature(logits, EVAL_TEMPERATURE);

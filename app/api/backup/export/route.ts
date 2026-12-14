@@ -1,5 +1,6 @@
 import { pool } from '../../../../src/lib/db/client';
 import { getAdminSession, forbiddenResponse } from '../../../../src/lib/auth/admin-api';
+import { rejectCrossSiteDownload, attachmentHeader } from '../../../../src/lib/auth/download-guard';
 import { collectBackup, backupFileName } from '../../../../src/lib/backup/export';
 import { createZip } from '../../../../src/lib/backup/zip';
 import { getSiteName } from '../../../../src/lib/settings';
@@ -21,7 +22,11 @@ function readme(siteName: string): string {
 }
 
 /** GET /api/backup/export —— 下载全库 ZIP 备份（仅管理员）。 */
-export async function GET(): Promise<Response> {
+export async function GET(request: Request): Promise<Response> {
+  // 跨站链接触发的「随手一点」会真的去读全表并打 ZIP，先挡掉。
+  const crossSite = rejectCrossSiteDownload(request);
+  if (crossSite) return crossSite;
+
   const session = await getAdminSession();
   if (!session) return forbiddenResponse();
 
@@ -37,7 +42,7 @@ export async function GET(): Promise<Response> {
       status: 200,
       headers: {
         'Content-Type': 'application/zip',
-        'Content-Disposition': `attachment; filename="${backupFileName()}"`,
+        'Content-Disposition': attachmentHeader(backupFileName(), 'lottery-backup.zip'),
         'Content-Length': String(zip.length),
         'Cache-Control': 'no-store',
       },

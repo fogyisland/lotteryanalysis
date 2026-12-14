@@ -72,7 +72,7 @@ export function RecentJobs({ jobs }: { jobs: Job[] }) {
               const badge = jobStatusBadge(j.status);
               return (
                 <tr key={j.jobUuid}>
-                  <td><code>{j.jobUuid.slice(0, 8)}</code></td>
+                  <td data-label="任务编号"><code>{j.jobUuid.slice(0, 8)}</code></td>
                   <td data-label="彩种">{j.gameCode}</td>
                   <td data-label="状态"><span className={badge.className}>{badge.label}</span></td>
                   <td className="num" data-label="运行时长">{jobDuration(j.startedAt, j.finishedAt)}</td>

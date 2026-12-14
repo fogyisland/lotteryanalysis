@@ -136,6 +136,12 @@ export function SmtpConfigPanel({
             autoComplete="new-password"
             onChange={(e) => { setPass(e.target.value); setSaved(false); }}
           />
+          {/* 密码框本身永远空白（服务端不下发明文）。「留空=不改」必须写成
+              可见文字：placeholder 一输入就消失，而这里恰恰是「什么都不输入」
+              才会有意义 —— 读屏也不会把 placeholder 当说明念出来。 */}
+          {hasPassword && (
+            <span className="field-hint">已保存过密码，留空则不修改</span>
+          )}
         </label>
         <label>
           发件人地址

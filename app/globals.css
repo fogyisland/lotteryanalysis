@@ -3749,9 +3749,11 @@ fieldset.admin-filter-field legend {
     text-align: left;
   }
   .table-cards td:first-child::before { content: none; }
-  /* 首列是勾选框（批量选择）时不能当卡片标题：单独给回标签，
-     否则卡片顶上只剩一个没有说明的复选框。 */
-  .table-cards td:first-child.admin-select-cell::before {
+  /* 首列默认当卡片标题（写成 data-label 的单元格不显示标签，比如「彩种」就
+     直接顶在卡片上）。但勾选框、任务编号、ID 这类首列**不是标题**：它们
+     自己就是一行数据，裸着出现会变成「一个没有说明的复选框」「一串来路
+     不明的十六进制」。所以首列只要写了 data-label 就照常显示标签。 */
+  .table-cards td:first-child[data-label]::before {
     content: attr(data-label);
     display: block;
     margin-bottom: 1px;

@@ -110,7 +110,7 @@ export function UsersTable({
               return (
                 <Fragment key={user.id}>
                   <tr className={isSelf ? 'is-current-user' : undefined}>
-                    <td className="num">{user.id}</td>
+                    <td className="num" data-label="ID">{user.id}</td>
                     <td data-label="邮箱">
                       <strong>{user.email}</strong>
                       {isSelf && <span className="user-self-tag">当前账号</span>}

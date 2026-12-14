@@ -255,6 +255,10 @@ function FetchProxyPanel({ defaults }: { defaults: FetchProxyDefaults }) {
             onChange={(event) => setPassword(event.target.value)}
             autoComplete="new-password"
           />
+          {/* 与 SMTP 同一个道理：密码永不下发，所以「留空 = 不修改」要看得到。 */}
+          {defaults.hasPassword && (
+            <span className="field-hint">已保存过密码，留空则不修改</span>
+          )}
         </label>
         <div className="settings-proxy-buttons">
           <button type="button" className="btn" onClick={onSave} disabled={isPending}>
