@@ -87,12 +87,11 @@ export function probeNativeBackend(tf: TfModule): void {
 /**
  * 强制使用纯 JS 后端的环境变量。
  *
- * 什么时候需要：装了原生后端，但**它在这台机器上不稳**（老 glibc、CPU 不支持
- * 那些指令、或者跟别的库抢线程）→ 训练跑到一半崩。设这个变量就绕开它。
- *
- * 代价：训练慢 3 倍（推理反而快 5.6 倍 ✗ 不受影响）。
+ * 常量本体在 src/lib/predict/backend-env.ts（那边不含 node 依赖，客户端组件
+ * 也能 import ✓）—— 本文件重新导出，保持既有引用路径可用。
  */
-export const FORCE_PURE_JS_ENV = 'LOTTERY_FORCE_PURE_JS';
+import { FORCE_PURE_JS_ENV } from './backend-env';
+export { FORCE_PURE_JS_ENV };
 
 /**
  * 原生后端（@tensorflow/tfjs-node）**装没装**。

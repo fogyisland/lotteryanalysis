@@ -10,7 +10,8 @@ import { pool } from '../../../../src/lib/db/client';
 import { TrainPanel, type TrainGameView, type TrainPlanView } from './TrainPanel';
 import { TrainPlanEditor, type TrainPlanEditView, type TrainPlanGameOption } from './TrainPlanEditor';
 import { ModelImportPanel } from './ModelImportPanel';
-import { nativeBackendInstalled, FORCE_PURE_JS_ENV } from '../../../../src/lib/predict/tf';
+import { nativeBackendInstalled } from '../../../../src/lib/predict/tf';
+import { getModelStatus } from '../../../../src/lib/predict/model-status';
 
 export const dynamic = 'force-dynamic';
 
@@ -93,11 +94,25 @@ export default async function TrainPage({ searchParams }: TrainPageProps) {
   }));
 
   const runningByGame = new Map(runningJobs.map((job) => [job.gameCode, job.jobUuid]));
+  // 正在跑的任务已经跑了多久（页面每 5 秒自动刷新 → 这里是实时的）。
+  //
+  // ⚠ 必须在上面那个 games 映射**之前**声明：映射的回调里用它，
+  // 而 const 有暂时性死区 —— 声明在后面的话，运行时会直接抛
+  // 「Cannot access 'runningStartedAt' before initialization」（页面 500）。
+  // （TypeScript 抓不到这种错：它在回调里用，编译期不报错。）
+  const runningStartedAt = new Map(
+    runningJobs.map((job) => [job.gameCode, job.startedAt]),
+  );
 
   const games: TrainGameView[] = GAMES.map((game) => {
     const model = readArtifact(modelPath(game.code));
     const weights = readArtifact(weightsPath(game.code));
     const updatedAt = weights.updatedAt ?? model.updatedAt;
+    // 模型的训练元信息（轮数 / 损失 / 数据快照 / 训练时间 / 版本）——
+    // 没有它，页面上只看得见「有个 3.2 MB 的文件」，不知道它是哪次训练、
+    // 用了多少数据、效果如何。src/lib/predict/model-status.ts 读的是
+    // 模型文件自带的元数据（推理端也在用同一份，保证页面说的与实际加载的一致）。
+    const status = getModelStatus(game.code);
     return {
       code: game.code,
       name: game.name,
@@ -106,10 +121,13 @@ export default async function TrainPage({ searchParams }: TrainPageProps) {
       modelSize: model.size,
       updatedAt,
       runningJobUuid: runningByGame.get(game.code) ?? null,
+      modelReady: status.present,
+      meta: status.meta,
+      runningSince: runningStartedAt.get(game.code) ?? null,
     };
   });
 
-  const trainedCount = games.filter((game) => game.modelExists && game.weightsExists).length;
+  const trainedCount = games.filter((game) => game.modelReady).length;
   const latestDone = recentJobs.find((job) => job.status === 'done') ?? null;
   // 原生后端装没装（静态检查，不加载它 —— 加载要几百 MB 内存）。
   const nativeInstalled = nativeBackendInstalled();
@@ -134,9 +152,9 @@ export default async function TrainPage({ searchParams }: TrainPageProps) {
           <span className="metric-note">全部可训练彩种</span>
         </div>
         <div className="metric-card">
-          <span className="metric-label">已训练</span>
+          <span className="metric-label">已就绪</span>
           <strong className="metric-value">{trainedCount}</strong>
-          <span className="metric-note">模型与权重均存在</span>
+          <span className="metric-note">模型与权重成对存在</span>
         </div>
         <div className="metric-card">
           <span className="metric-label">训练中</span>
@@ -150,43 +168,12 @@ export default async function TrainPage({ searchParams }: TrainPageProps) {
         </div>
       </div>
 
-      <div className="train-backend-note">
-        <strong>训练后端</strong>
-        {nativeInstalled ? (
-          <>
-            ：<span className="train-backend-native">原生（tfjs-node）已安装</span>
-            —— 训练快约 3 倍。训练脚本会优先用它；
-            若它在这台机器上起不来（老 glibc 等），会自动退回纯 JS，
-            真实原因会写进训练日志。
-            <br />
-            想强制只用纯 JS：在配置文件里加
-            <code> {FORCE_PURE_JS_ENV}=1 </code>
-            后重启。
-          </>
-        ) : (
-          <>
-            ：<strong>纯 JS（NodeJS 版）</strong> —— 功能完全一致，
-            训练慢约 3 倍（100 轮约 95 分钟/彩种），单次推理反而快 5.6 倍。
-            <br />
-            想要原生后端（训练快 3 倍），在应用目录执行一次：
-            <code> sudo -u lottery npm i @tensorflow/tfjs-node@^4.22.0 --no-save </code>
-            （需要服务器能连 storage.googleapis.com；重新 <code>npm ci</code> 后要再装一次）
-          </>
-        )}
-      </div>
-
-      <div className="admin-action-panel train-hint">
-        <div>
-          <h3>训练产物</h3>
-          <p>
-            模型写入 <code>data/models/&lt;彩种&gt;-model.json</code> 与
-            <code>data/models/&lt;彩种&gt;-weights.bin</code>。命令行训练同样可用：
-            <code>npm run train:lstm -- ssq</code>。
-          </p>
-        </div>
-      </div>
-
-      <TrainPanel games={games} jobs={recentJobs} plans={plans} />
+      <TrainPanel
+        games={games}
+        jobs={recentJobs}
+        plans={plans}
+        nativeInstalled={nativeInstalled}
+      />
 
       <div className="section-heading">
         <div>

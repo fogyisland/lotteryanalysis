@@ -4,6 +4,13 @@ import { getGameMeta } from '../../../lib/games';
 import Disclaimer from './Disclaimer';
 import PredictClient from './PredictClient';
 
+/**
+ * ⚠ **这是旧链接的兼容页** —— 页面本体已迁到 /app/games/[code]/predict
+ * （见 app/game/layout.tsx：/game/* 一律重定向过去）。
+ *
+ * 所以这里**不需要**再渲染任何东西：布局里的 redirect 会先执行，
+ * 本页面的内容永远不会被显示。
+ */
 export default async function PredictPage({ params }: { params: Promise<{ code: string }> }) {
   const { code } = await params;
   const meta = getGameMeta(code);
@@ -16,13 +23,6 @@ export default async function PredictPage({ params }: { params: Promise<{ code: 
         <Link href="/game">数据中心</Link><span aria-hidden="true">/</span>
         <Link href={`/game/${code}`}>{meta.name}</Link><span aria-hidden="true">/</span><span>模型实验</span>
       </nav>
-      <header className="page-intro">
-        <div>
-          <span className="eyebrow">模型实验 / {meta.code.toUpperCase()}</span>
-          <h1 className="page-title">号码分析实验</h1>
-          <p className="page-lede">查看统计模型对历史号码的评分与组合排序。模型输出不代表中奖概率或收益保证。</p>
-        </div>
-      </header>
       <PredictClient gameCode={code} />
     </>
   );

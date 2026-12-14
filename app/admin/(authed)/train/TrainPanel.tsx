@@ -8,6 +8,8 @@ import type { TrainJob } from '../../../../src/lib/train/db';
 import { MAX_EPOCHS, MIN_EPOCHS } from '../../../../src/lib/train/args';
 import { jobDuration } from '../../../../src/lib/jobs/status';
 import { trainStatusBadge } from './status';
+import { FORCE_PURE_JS_ENV } from '../../../../src/lib/predict/backend-env';
+import type { ModelTrainingMeta } from '../../../../src/lib/predict/types';
 
 export interface TrainGameView {
   code: string;
@@ -17,6 +19,12 @@ export interface TrainGameView {
   modelSize: number | null;
   updatedAt: string | null;
   runningJobUuid: string | null;
+  /** 模型文件与权重文件是否成对存在（推理端加载的也是这两个 ✓）。 */
+  modelReady: boolean;
+  /** 模型自带的训练元信息（轮数 / 损失 / 数据快照 / 训练时间 / 版本）。 */
+  meta: ModelTrainingMeta | null;
+  /** 本次训练的开始时间（训练中显示「已跑 X 分钟」）。 */
+  runningSince: string | null;
 }
 
 /** 训练预设（计划）视图：把轮数/批大小固化成可复用的配置。 */
@@ -70,10 +78,13 @@ export function TrainPanel({
   games,
   jobs,
   plans,
+  nativeInstalled,
 }: {
   games: TrainGameView[];
   jobs: TrainJob[];
   plans: TrainPlanView[];
+  /** 原生后端（tfjs-node）装没装。 */
+  nativeInstalled: boolean;
 }) {
   const router = useRouter();
   const [epochs, setEpochs] = useState(100);
@@ -161,65 +172,103 @@ export function TrainPanel({
 
   return (
     <>
-      <div className="section-heading">
-        <div>
+      {/* 训练参数工具条：预设 / 轮数 / 常用轮数 + 预计耗时提示 */}
+      <div className="train-toolbar">
+        <div className="train-toolbar-head">
           <h2>模型训练</h2>
           <p>每个彩种独立训练；训练进程在后台运行，本页每 5 秒自动刷新。</p>
         </div>
-        <label className="train-epochs">
-          <span>训练预设</span>
-          <select
-            value={planCode}
-            onChange={(event) => {
-              const code = event.target.value;
-              setPlanCode(code);
-              const plan = plans.find((p) => p.code === code);
-              if (plan) setEpochs(plan.epochs);
-            }}
-            disabled={pendingGame !== null}
-          >
-            <option value="">自定义轮数</option>
-            {plans.map((plan) => (
-              <option key={plan.code} value={plan.code}>
-                {plan.name}（{plan.epochs} 轮 / batch {plan.batchSize}）
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="train-epochs">
-          <span>训练轮数</span>
-          {/* 自由输入：后端允许 1–500 任意整数，下拉只给几个常用值是不够的
-              （想跑 7 轮看收敛、500 轮极限重训都做不到）。预设下拉仍然保留，
-              选中预设会把轮数填进来。 */}
-          <input
-            type="number"
-            min={MIN_EPOCHS}
-            max={MAX_EPOCHS}
-            value={epochs}
-            onChange={(event) => {
-              setEpochs(Number(event.target.value));
-              setPlanCode('');
-            }}
-            disabled={pendingGame !== null}
-          />
-        </label>
-        <label className="train-epochs">
-          <span>常用轮数</span>
-          <select
-            value=""
-            onChange={(event) => {
-              if (!event.target.value) return;
-              setEpochs(Number(event.target.value));
-              setPlanCode('');
-            }}
-            disabled={pendingGame !== null}
-          >
-            <option value="">选择…</option>
-            {EPOCH_OPTIONS.map((option) => (
-              <option key={option} value={option}>{option} 轮</option>
-            ))}
-          </select>
-        </label>
+        <div className="train-toolbar-fields">
+          <label className="train-epochs">
+            <span>训练预设</span>
+            <select
+              value={planCode}
+              onChange={(event) => {
+                const code = event.target.value;
+                setPlanCode(code);
+                const plan = plans.find((p) => p.code === code);
+                if (plan) setEpochs(plan.epochs);
+              }}
+              disabled={pendingGame !== null}
+            >
+              <option value="">自定义轮数</option>
+              {plans.map((plan) => (
+                <option key={plan.code} value={plan.code}>
+                  {plan.name}（{plan.epochs} 轮 / batch {plan.batchSize}）
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="train-epochs">
+            <span>训练轮数</span>
+            {/* 自由输入：后端允许 1–500 任意整数，下拉只给几个常用值是不够的
+                （想跑 7 轮看收敛、500 轮极限重训都做不到）。预设下拉仍然保留，
+                选中预设会把轮数填进来。 */}
+            <input
+              type="number"
+              min={MIN_EPOCHS}
+              max={MAX_EPOCHS}
+              value={epochs}
+              onChange={(event) => {
+                setEpochs(Number(event.target.value));
+                setPlanCode('');
+              }}
+              disabled={pendingGame !== null}
+            />
+          </label>
+          <label className="train-epochs">
+            <span>常用轮数</span>
+            <select
+              value=""
+              onChange={(event) => {
+                if (!event.target.value) return;
+                setEpochs(Number(event.target.value));
+                setPlanCode('');
+              }}
+              disabled={pendingGame !== null}
+            >
+              <option value="">选择…</option>
+              {EPOCH_OPTIONS.map((option) => (
+                <option key={option} value={option}>{option} 轮</option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <p className="train-toolbar-hint">
+          {epochs > 0 && (
+            <>
+              当前 <strong>{epochs} 轮</strong>
+              {epochs >= 50 && (
+                ' —— 纯 JS 后端下大约要 ' + Math.round(epochs * 0.95) + ' 分钟/彩种'
+                + '（装了原生后端约为三分之一）。'
+              )}
+            </>
+          )}
+        </p>
+        <div className="train-toolbar-notes">
+          <p>
+            <strong>训练好的模型怎么用</strong>：不需要任何额外配置 ——
+            打开该彩种的「号码分析实验」页点「生成号码分析」时，深度学习通道会
+            <strong>自动加载</strong>当前这份模型（与贝叶斯、马尔可夫两个通道一起算分融合）。
+            卡片上的「去生成号码分析」就是直达链接。
+          </p>
+          <p>
+            <strong>训练后端</strong>：
+            {nativeInstalled ? (
+              <>
+                <span className="train-backend-native">原生（tfjs-node）已安装</span>
+                —— 训练快约 3 倍。起不来时自动退回纯 JS，真实原因写进训练日志。
+                想强制只用纯 JS：配置文件里加 <code>{FORCE_PURE_JS_ENV}=1</code> 后重启。
+              </>
+            ) : (
+              <>
+                <strong>纯 JS（NodeJS 版）</strong> —— 功能一致，训练慢约 3 倍，单次推理快 5.6 倍。
+                想要原生后端（训练快 3 倍）：<code>sudo -u lottery npm i @tensorflow/tfjs-node@^4.22.0 --no-save</code>
+                （需能连 storage.googleapis.com；重新 npm ci 后要再装一次）
+              </>
+            )}
+          </p>
+        </div>
       </div>
 
       {error && <p className="collect-error train-message" role="alert">{error}</p>}
@@ -227,9 +276,10 @@ export function TrainPanel({
 
       <div className="train-grid">
         {games.map((game) => {
-          const trained = game.modelExists && game.weightsExists;
+          const trained = game.modelReady;
           const isRunning = game.runningJobUuid !== null;
           const isStarting = pendingGame === game.code;
+          const meta = game.meta;
           return (
             <article className="train-card" key={game.code}>
               <div className="train-card-head">
@@ -237,15 +287,51 @@ export function TrainPanel({
                   <h3 className="train-card-name">{game.name}</h3>
                   <span className="train-card-code">{game.code}</span>
                 </div>
-                <span className={`train-badge ${isRunning ? 'running' : trained ? 'trained' : 'missing'}`}>
-                  {isRunning ? '训练中' : trained ? '已训练' : '未训练'}
+                <span className={`train-badge ${isRunning ? 'running' : trained ? 'trained' : (game.modelExists || game.weightsExists) ? 'broken' : 'missing'}`}>
+                  {isRunning
+                    ? '训练中'
+                    : trained
+                      ? '已就绪'
+                      : (game.modelExists || game.weightsExists) ? '不完整' : '未训练'}
                 </span>
               </div>
-              <dl className="train-card-meta">
-                <div><dt>模型</dt><dd>{formatBytes(game.modelSize)}</dd></div>
-                <div><dt>权重</dt><dd>{game.weightsExists ? '已生成' : '缺失'}</dd></div>
-                <div><dt>更新时间</dt><dd>{formatDateTime(game.updatedAt)}</dd></div>
-              </dl>
+              {isRunning && game.runningSince && (
+                <p className="train-card-running">
+                  已跑 {Math.max(0, Math.floor((Date.now() - Date.parse(game.runningSince)) / 60000))} 分钟
+                  {' · '}
+                  <a href={`/admin/train/${encodeURIComponent(game.runningJobUuid ?? '')}`}>看日志</a>
+                </p>
+              )}
+              {meta ? (
+                <dl className="train-card-meta">
+                  <div><dt>轮数</dt><dd>{meta.epochs}（batch {meta.batchSize}）</dd></div>
+                  <div>
+                    <dt>最终损失</dt>
+                    <dd>{meta.finalLoss !== null ? meta.finalLoss.toFixed(4) : '—'}</dd>
+                  </div>
+                  <div>
+                    <dt>训练数据</dt>
+                    <dd>
+                      {meta.trainDraws !== null ? `${meta.trainDraws.toLocaleString('zh-CN')} 期` : '—'}
+                      {meta.dataSnapshot ? ` · 至 ${meta.dataSnapshot}` : ''}
+                    </dd>
+                  </div>
+                  <div><dt>训练时间</dt><dd>{formatDateTime(meta.trainedAt)}</dd></div>
+                  <div><dt>版本</dt><dd><code>{meta.version}</code></dd></div>
+                </dl>
+              ) : (
+                <dl className="train-card-meta">
+                  <div><dt>模型</dt><dd>{formatBytes(game.modelSize)}</dd></div>
+                  <div><dt>权重</dt><dd>{game.weightsExists ? '已生成' : '缺失'}</dd></div>
+                  <div><dt>更新时间</dt><dd>{formatDateTime(game.updatedAt)}</dd></div>
+                </dl>
+              )}
+              {game.modelExists !== game.weightsExists && (
+                <p className="train-card-warn">
+                  模型文件与权重必须**成对**存在（缺一个推理端就加载不了，会退回均匀分布）。
+                  重新训练一次即可修复。
+                </p>
+              )}
               <div className="train-card-actions">
                 <button
                   type="button"
@@ -256,13 +342,21 @@ export function TrainPanel({
                   {isStarting ? '启动中…' : isRunning ? '训练中…' : trained ? '重新训练' : '开始训练'}
                 </button>
                 {trained && (
-                  <a
-                    className="btn btn-collect"
-                    href={`/admin/train/export?game=${encodeURIComponent(game.code)}`}
-                    download
-                  >
-                    下载模型
-                  </a>
+                  <>
+                    <a
+                      className="btn btn-collect"
+                      href={`/game/${encodeURIComponent(game.code)}/predict`}
+                    >
+                      去生成号码分析
+                    </a>
+                    <a
+                      className="btn btn-collect"
+                      href={`/admin/train/export?game=${encodeURIComponent(game.code)}`}
+                      download
+                    >
+                      下载模型
+                    </a>
+                  </>
                 )}
                 {isRunning && game.runningJobUuid && (
                   <a className="btn btn-collect" href={`/admin/train/${encodeURIComponent(game.runningJobUuid)}`}>
