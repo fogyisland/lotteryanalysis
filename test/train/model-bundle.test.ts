@@ -78,6 +78,25 @@ describe('模型包导出', () => {
       expect((error as ModelBundleError).code).toBe('missing_weights');
     }
   });
+
+  it('特别号区打包使用 -special 产物名，并在 info 里标注分区', () => {
+    const zip = buildModelBundle({
+      gameCode: 'ssq',
+      zone: 'special',
+      modelJsonText: makeModelJson(),
+      weights: WEIGHTS,
+      exportedAt: new Date('2026-12-09T10:00:00Z'),
+    });
+
+    const entries = readZip(zip);
+    expect(entries.map((entry) => entry.name).sort()).toEqual([
+      'model-info.json',
+      'ssq-special-model.json',
+      'ssq-special-weights.bin',
+    ]);
+    const info = JSON.parse(entries.find((entry) => entry.name === 'model-info.json')!.data.toString('utf8'));
+    expect(info.zone).toBe('special');
+  });
 });
 
 describe('模型包解析', () => {
@@ -89,11 +108,25 @@ describe('模型包解析', () => {
 
     const bundle = parseModelBundle(zip);
     expect(bundle.gameCode).toBe('ssq');
+    expect(bundle.zone).toBe('main');
     expect(bundle.weights.length).toBe(WEIGHTS.length);
     expect(bundle.modelJsonText.length).toBeGreaterThan(0);
 
     const manifest = (bundle.modelJson.weightsManifest as Array<{ paths: string[] }>)[0]!;
     expect(manifest.paths).toEqual(['ssq-weights.bin']);
+  });
+
+  it('特别号区的包按 -special 文件名识别分区', () => {
+    const zip = makeZip([
+      { name: 'ssq-special-model.json', data: makeModelJson() },
+      { name: 'ssq-special-weights.bin', data: WEIGHTS },
+    ]);
+
+    const bundle = parseModelBundle(zip);
+    expect(bundle.zone).toBe('special');
+    expect(bundle.gameCode).toBe('ssq');
+    const manifest = (bundle.modelJson.weightsManifest as Array<{ paths: string[] }>)[0]!;
+    expect(manifest.paths).toEqual(['ssq-special-weights.bin']);
   });
 
   it('允许单层文件夹包裹，忽略更深的嵌套', () => {

@@ -2,10 +2,11 @@ import { describe, expect, it } from 'vitest';
 import {
   computeSpecialCorrelation,
   getSpecialZone,
+  pickSpecialForMain,
   predictSpecial,
 } from '../../src/lib/predict/special';
 import type { SpecialZone } from '../../src/lib/predict/special';
-import type { WeightConfig } from '../../src/lib/predict/types';
+import type { SpecialResult, WeightConfig } from '../../src/lib/predict/types';
 
 const SSQ_ZONE: SpecialZone = { min: 1, max: 16, pickCount: 1, label: '蓝球' };
 
@@ -117,5 +118,39 @@ describe('predictSpecial', () => {
     expect(result.label).toBe('特别号');
     expect(result.perNumberScores).toHaveLength(15);
     expect(result.topPicks).toEqual([0]);
+  });
+});
+
+describe('pickSpecialForMain', () => {
+  function makeResult(): SpecialResult {
+    const perNumberScores = [
+      { num: 1, score: 0.4 },
+      { num: 2, score: 0.3 },
+      { num: 3, score: 0.1 },
+      { num: 4, score: 0.2 },
+    ];
+    return {
+      label: '特别号',
+      min: 1,
+      max: 4,
+      pickCount: 1,
+      perNumberScores,
+      topPicks: [1],
+      weightsUsed: { bayes: 0.5, markov: 0.5 },
+      providerVersions: { bayes: 'v1', markov: 'v1' },
+      correlation: computeSpecialCorrelation([[1], [2]], [[1, 2], [3, 4]], SSQ_ZONE),
+    };
+  }
+
+  it('不互斥的彩种直接沿用 topPicks', () => {
+    expect(pickSpecialForMain([1, 2, 3], makeResult(), false)).toEqual([1]);
+  });
+
+  it('互斥的彩种（七乐彩）撞号时顺延到下一个最高分', () => {
+    const result = makeResult();
+    // 主号已经用了 1（topPicks[0]），应顺延到评分次高的 2。
+    expect(pickSpecialForMain([1, 5, 6], result, true)).toEqual([2]);
+    // 主号用了 1 和 2 → 顺延到 4（评分 0.2 > 0.1）。
+    expect(pickSpecialForMain([1, 2], result, true)).toEqual([4]);
   });
 });

@@ -83,4 +83,27 @@ describe('MarkovProvider', () => {
     const out = await provider.score({ gameCode: '3d', draws: [[1, 2, 3]], maxNum: 10 });
     expect(out).toHaveLength(10);
   });
+
+  it('按位建模：positions > 1 时每位独立状态机，返回分位分布', async () => {
+    const draws = [
+      [1, 9, 1],
+      [2, 9, 1],
+      [1, 9, 2],
+      [2, 9, 2],
+    ];
+    const out = await provider.score({ gameCode: '3d', draws, maxNum: 10, positions: 3 });
+    expect(out).toHaveLength(30);
+    for (let position = 0; position < 3; position++) {
+      const slice = out.slice(position * 10, position * 10 + 10);
+      const sum = slice.reduce((a, b) => a + b, 0);
+      expect(sum).toBeCloseTo(1, 8);
+    }
+
+    // 最近一期第 1 位是 2，历史上 2 后面只接过 1 → 第 1 位最高分是 1（idx 0）。
+    const first = out.slice(0, 10);
+    expect(first.indexOf(Math.max(...first))).toBe(0);
+    // 第 2 位永远是 9 → 最高分是 9（idx 8）。
+    const second = out.slice(10, 20);
+    expect(second.indexOf(Math.max(...second))).toBe(8);
+  });
 });

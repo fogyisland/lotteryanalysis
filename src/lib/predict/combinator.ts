@@ -1,5 +1,6 @@
 import type { RuleRanges, RuleWeights, TopCombination } from './types';
 import { computePenalties } from './rule-filter';
+import type { ScoreShape } from './shape';
 
 interface BeamState {
   combo: number[];
@@ -113,3 +114,71 @@ function factorial(n: number): number {
   for (let i = 2; i <= n; i += 1) result *= i;
   return result;
 }
+
+/**
+ * 按位（直选）组合生成：每个位置独立取一个数字，按顺序拼成一注。
+ *
+ * 与袋模型的关键区别：
+ *   · 候选池按**位置**取分，不同位置可以选同一个数字（3D 的 1 1 2 合法）；
+ *   · 组合顺序就是位数顺序，不做排序去重（[1,2,3] 与 [3,2,1] 是不同注）；
+ *   · 没有组选的「排列数形态系数」—— 直选命中要求排列一致，概率就是各位置概率之积。
+ */
+export function generatePositionalCombinations(
+  scores: number[],
+  shape: ScoreShape,
+  pickPerPosition: number,
+  ruleRanges: RuleRanges | null,
+  ruleWeights: RuleWeights,
+  topN: number,
+  draws: number[][] = [],
+  beamWidth: number = 100,
+  numberOffset: number = 1,
+): TopCombination[] {
+  const { positions, poolSize } = shape;
+  if (positions < 2 || poolSize === 0 || topN <= 0) return [];
+
+  const candidatesByPosition: number[][] = [];
+  for (let position = 0; position < positions; position++) {
+    const start = position * poolSize;
+    const slice = scores.slice(start, start + poolSize);
+    const poolSizeN = Math.min(poolSize, pickPerPosition + 4);
+    const ranked = slice
+      .map((score, index) => ({ score, index }))
+      .sort((a, b) => b.score - a.score)
+      .slice(0, poolSizeN)
+      .map((entry) => entry.index + numberOffset);
+    candidatesByPosition.push(ranked);
+  }
+
+  let beam: BeamState[] = [{ combo: [], partialScore: 0 }];
+  for (let position = 0; position < positions; position++) {
+    const next: BeamState[] = [];
+    for (const state of beam) {
+      for (const num of candidatesByPosition[position]!) {
+        const scoreVal = scores[position * poolSize + (num - numberOffset)]!;
+        next.push({
+          combo: [...state.combo, num],
+          partialScore: state.partialScore + Math.log(Math.max(scoreVal, 1e-10)),
+        });
+      }
+    }
+    next.sort((a, b) => b.partialScore - a.partialScore);
+    beam = next.slice(0, beamWidth);
+  }
+
+  const full: TopCombination[] = beam.map((state) => {
+    const penalties = computePenalties(state.combo, draws, ruleRanges, ruleWeights);
+    const totalPenalty = penalties.reduce((a, p) => a + p.weighted, 0);
+    return {
+      combo: state.combo,
+      ordered: true,
+      partialScore: state.partialScore,
+      penalties,
+      finalScore: state.partialScore - totalPenalty,
+    };
+  });
+
+  full.sort((a, b) => b.finalScore - a.finalScore);
+  return full.slice(0, topN);
+}
+

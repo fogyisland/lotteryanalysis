@@ -27,6 +27,8 @@ export default function PredictForm({
   const meta = GAME_META[gameCode as GameCode];
   const specialLabel = getSpecialLabel(gameCode);
   const hasSpecial = Boolean(meta?.specialPick && meta.specialMax !== null);
+  const positional = meta?.positional === true;
+  const supportsGroup = meta?.groupPlay === true;
 
   const [mode, setMode] = useState<'manual' | 'adaptive'>('manual');
   const [bayes, setBayes] = useState(0.4);
@@ -39,6 +41,9 @@ export default function PredictForm({
   const [topN, setTopN] = useState(10);
   const [mainExtra, setMainExtra] = useState(0);
   const [specialExtra, setSpecialExtra] = useState(0);
+  // 数字型彩种默认直选（位位有含义）；组选只是 3D / 排列3 的可选玩法。
+  const [playMode, setPlayMode] = useState<'straight' | 'group'>('straight');
+  const isStraight = !positional || playMode === 'straight';
 
   const sum = bayes + markov + dl;
   const sumOk = Math.abs(sum - 1) < 0.001;
@@ -55,10 +60,18 @@ export default function PredictForm({
 
   const mainCount = (meta?.mainPick ?? 0) + mainExtra;
   const specialCount = hasSpecial ? (meta?.specialPick ?? 0) + specialExtra : 0;
-  const betCount = meta
-    ? binomial(mainCount, meta.mainPick) * (hasSpecial ? binomial(specialCount, meta.specialPick ?? 0) : 1)
-    : 0;
-  const shape = hasSpecial ? `${mainCount}+${specialCount}` : `${mainCount}`;
+  // 直选复式是「每位多选」的笛卡尔积：(1+加号数)^位数；
+  // 组选/袋模型才是 C(主号数, 取号数)。
+  const mainBetCount = !meta
+    ? 0
+    : positional && isStraight
+      ? Math.pow(1 + mainExtra, meta.mainPick)
+      : binomial(mainCount, meta.mainPick);
+  const specialBetCount = hasSpecial ? binomial(specialCount, meta.specialPick ?? 0) : 1;
+  const betCount = mainBetCount * specialBetCount;
+  const shape = positional && isStraight
+    ? `${meta?.mainPick ?? 0} 位直选`
+    : hasSpecial ? `${mainCount}+${specialCount}` : `${mainCount}`;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -72,6 +85,7 @@ export default function PredictForm({
       ruleWeights: { hotColdRatio: 1, oddEven: 1, sumRange: 1, span: 1 },
       topN,
       compound: { mainExtra, specialExtra: hasSpecial ? specialExtra : 0 },
+      ...(positional ? { playMode } : {}),
       ...(effectiveModelVersion ? { modelVersion: effectiveModelVersion } : {}),
     };
     onSubmit(config);
@@ -167,13 +181,33 @@ export default function PredictForm({
         </fieldset>
       )}
 
+      {positional && supportsGroup && (
+        <label>
+          玩法
+          <select
+            value={playMode}
+            onChange={(e) => setPlayMode(e.target.value as 'straight' | 'group')}
+          >
+            <option value="straight">直选（按位，排列一致才算中）</option>
+            <option value="group">组选（不分位，按号码组合命中）</option>
+          </select>
+          <span className="field-hint">
+            直选是一等奖口径（默认）。组选只影响组合生成与复式展开，模型仍按位训练。
+          </span>
+        </label>
+      )}
+
       <fieldset className="predict-fieldset">
         <legend>复式设置</legend>
         <label>
-          主号加号 <output>+{mainExtra}</output>
+          {positional && isStraight ? '每位加号' : '主号加号'} <output>+{mainExtra}</output>
           <select value={mainExtra} onChange={(e) => setMainExtra(Number(e.target.value))}>
             {[0, 1, 2, 3, 4].map((n) => (
-              <option key={n} value={n}>+{n}（{(meta?.mainPick ?? 0) + n} 个主号）</option>
+              <option key={n} value={n}>
+                +{n}（{positional && isStraight
+                  ? `每位 ${1 + n} 个数字`
+                  : `${(meta?.mainPick ?? 0) + n} 个主号`}）
+              </option>
             ))}
           </select>
         </label>
@@ -192,7 +226,13 @@ export default function PredictForm({
           {mainExtra + specialExtra === 0 ? ' · 当前为单式' : ''}
         </p>
         <p className="field-hint">
-          复式按组合数展开：主号 C({mainCount},{meta?.mainPick ?? 0}){hasSpecial ? ` × ${specialLabel} C(${specialCount},${meta?.specialPick ?? 0})` : ''} = {betCount} 注。
+          {positional && isStraight
+            ? `直选复式按位展开：每位 ${1 + mainExtra} 个数字 → (${1 + mainExtra})^${meta?.mainPick ?? 0} = ${mainBetCount} 注`
+              + (hasSpecial ? ` × ${specialLabel} C(${specialCount},${meta?.specialPick ?? 0})` : '')
+              + ` = ${betCount} 注。`
+            : `复式按组合数展开：主号 C(${mainCount},${meta?.mainPick ?? 0})`
+              + (hasSpecial ? ` × ${specialLabel} C(${specialCount},${meta?.specialPick ?? 0})` : '')
+              + ` = ${betCount} 注。`}
         </p>
       </fieldset>
 

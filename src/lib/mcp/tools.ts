@@ -219,10 +219,23 @@ export async function predict(gameCode: string, topN = 5, db: Db = pool) {
   }
   return {
     gameCode: code,
+    // 特别号必须一起返回：少一段，agent 侧看到的就是「只有红球」。
+    // 网页、MCP、采集后推送三处共用同一个 runPredict，漏字段属于展示层 bug。
     topCombinations: resp.topCombinations.slice(0, topN).map((c) => ({
       combo: c.combo,
+      special: c.special ?? [],
       finalScore: Number(c.finalScore.toFixed(6)),
     })),
+    special: resp.special
+      ? {
+          label: resp.special.label,
+          min: resp.special.min,
+          max: resp.special.max,
+          pickCount: resp.special.pickCount,
+          topPicks: resp.special.topPicks,
+          weightsUsed: resp.special.weightsUsed,
+        }
+      : null,
     topNumbers: resp.perNumberScores
       .slice()
       .sort((a, b) => b.score - a.score)

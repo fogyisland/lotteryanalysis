@@ -39,4 +39,13 @@ describe('DlProvider', () => {
     const sum = out.reduce((a, b) => a + b, 0);
     expect(sum).toBeCloseTo(1, 5);
   });
+
+  it('按位请求（positions > 1）在无模型时返回分位均匀分布', async () => {
+    const p = new DlProvider('3d', { modelPath: '/nonexistent/model.json' });
+    const out = await p.score({ gameCode: '3d', draws: [[1, 2, 3]], maxNum: 10, positions: 3 });
+    expect(out).toHaveLength(30);
+    out.forEach((v) => expect(v).toBeCloseTo(1 / 30, 10));
+    const again = await p.score({ gameCode: '3d', draws: [[1, 2, 3]], maxNum: 10, positions: 3 });
+    expect(again).toEqual(out);
+  });
 });

@@ -6,6 +6,7 @@
 //   npx tsx scripts/train-lstm.ts --all
 //   npx tsx scripts/train-lstm.ts --game=ssq --epochs=50 --batch-size=32
 //   npx tsx scripts/train-lstm.ts --game=ssq --job-id=<uuid> --log-file=<path>
+//   npx tsx scripts/train-lstm.ts --game=ssq --zone=special   （训练特别号区模型）
 //   npx tsx scripts/train-lstm.ts --game=ssq --allow-slow-backend   （本机冒烟用，见下）
 //
 // 注意：--job-id 由后台任务 runner 传入，用于把训练进度写回 model_train_jobs；
@@ -26,6 +27,14 @@ export const MAX_EPOCHS = 500;
 export const MIN_BATCH_SIZE = 1;
 export const MAX_BATCH_SIZE = 512;
 
+/**
+ * 训练分区。
+ *
+ * 定义在 args.ts（而不是 model-paths）是因为本文件会被后台页面**客户端**
+ * 打包，而 model-paths 依赖 node:fs。结构与 `ModelZone` 完全一致。
+ */
+export type TrainZone = 'main' | 'special';
+
 export interface TrainArgs {
   /** 单彩种训练；与 all 互斥，缺失时由调用方报错。 */
   gameCode: GameCode | null;
@@ -34,6 +43,8 @@ export interface TrainArgs {
   batchSize: number | null;
   jobId: string | null;
   logFile: string | null;
+  /** 训练分区：主号区（缺省）或特别号区。 */
+  zone: TrainZone;
   /**
    * 允许在没有原生后端（纯 JS）的环境里训练。
    *
@@ -62,6 +73,7 @@ export function parseTrainArgs(argv: string[]): TrainArgs {
     jobId: null,
     logFile: null,
     allowSlowBackend: false,
+    zone: 'main',
   };
 
   for (const arg of argv) {
@@ -88,6 +100,14 @@ export function parseTrainArgs(argv: string[]): TrainArgs {
         MIN_BATCH_SIZE,
         MAX_BATCH_SIZE,
       );
+      continue;
+    }
+    if (arg.startsWith('--zone=')) {
+      const value = arg.slice('--zone='.length).trim();
+      if (value !== 'main' && value !== 'special') {
+        throw new TrainArgsError(`--zone 只支持 main / special，收到：${value}`);
+      }
+      parsed.zone = value;
       continue;
     }
     if (arg.startsWith('--job-id=')) {

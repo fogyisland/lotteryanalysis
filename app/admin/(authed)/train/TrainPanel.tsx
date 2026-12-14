@@ -26,6 +26,10 @@ export interface TrainGameView {
   meta: ModelTrainingMeta | null;
   /** 本次训练的开始时间（训练中显示「已跑 X 分钟」）。 */
   runningSince: string | null;
+  /** 该彩种是否有特别号分区（双色球蓝球 / 大乐透后区 / 七乐彩特别号）。 */
+  hasSpecial: boolean;
+  /** 特别号区的独立模型是否已就绪（模型与权重成对存在）。 */
+  specialModelReady: boolean;
 }
 
 /** 训练预设（计划）视图：把轮数/批大小固化成可复用的配置。 */
@@ -92,7 +96,7 @@ export function TrainPanel({
   const [planCode, setPlanCode] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [pendingGame, setPendingGame] = useState<string | null>(null);
+  const [pendingKey, setPendingKey] = useState<string | null>(null);
   const [pendingCancel, setPendingCancel] = useState<string | null>(null);
 
   const hasRunning = games.some((game) => game.runningJobUuid !== null)
@@ -104,8 +108,9 @@ export function TrainPanel({
     return () => clearInterval(timer);
   }, [hasRunning, router]);
 
-  const onStart = async (game: TrainGameView): Promise<void> => {
-    if (pendingGame !== null || game.runningJobUuid !== null) return;
+  const onStart = async (game: TrainGameView, zone: 'main' | 'special' = 'main'): Promise<void> => {
+    if (pendingKey !== null || game.runningJobUuid !== null) return;
+    const key = `${game.code}|${zone}`;
 
     // 高轮数会长时间占用 CPU（虽然有配额兜底），先确认一次。
     const effectiveEpochs = planCode
@@ -121,9 +126,11 @@ export function TrainPanel({
       if (!confirmed) return;
     }
 
-    if (game.modelExists) {
+    const modelExists = zone === 'special' ? game.specialModelReady : game.modelExists;
+    if (modelExists) {
+      const target = zone === 'special' ? `${game.name} 的特别号模型` : `${game.name} 的模型`;
       const confirmed = confirm(
-        `重新训练 ${game.name} 会覆盖现有模型文件。\n\n`
+        `重新训练${target}会覆盖现有模型文件。\n\n`
         + '训练在后台独立进程执行，期间预测继续使用旧模型，完成后自动生效。是否继续？',
       );
       if (!confirmed) return;
@@ -131,14 +138,16 @@ export function TrainPanel({
 
     setError(null);
     setNotice(null);
-    setPendingGame(game.code);
+    setPendingKey(key);
     try {
       // 选了训练预设就按预设的轮数/批大小跑；否则用手动填的轮数。
       const result = planCode
-        ? await startTrainByPlanAction(planCode, game.code)
-        : await startTrainAction(game.code, epochs);
+        ? await startTrainByPlanAction(planCode, game.code, zone)
+        : await startTrainAction(game.code, epochs, zone);
       if (result.ok) {
-        setNotice(`${game.name} 训练已启动，完成后下次预测会自动加载新模型。`);
+        setNotice(
+          `${game.name}${zone === 'special' ? '（特别号区）' : ''}训练已启动，完成后下次预测会自动加载新模型。`,
+        );
         router.refresh();
       } else {
         setError(errorText(result.error, result.existingJobUuid));
@@ -146,7 +155,7 @@ export function TrainPanel({
     } catch (requestError) {
       setError(`请求失败：${requestError instanceof Error ? requestError.message : String(requestError)}`);
     } finally {
-      setPendingGame(null);
+      setPendingKey(null);
     }
   };
   const onCancel = async (job: TrainJob): Promise<void> => {
@@ -190,7 +199,7 @@ export function TrainPanel({
                 const plan = plans.find((p) => p.code === code);
                 if (plan) setEpochs(plan.epochs);
               }}
-              disabled={pendingGame !== null}
+              disabled={pendingKey !== null}
             >
               <option value="">自定义轮数</option>
               {plans.map((plan) => (
@@ -214,7 +223,7 @@ export function TrainPanel({
                 setEpochs(Number(event.target.value));
                 setPlanCode('');
               }}
-              disabled={pendingGame !== null}
+              disabled={pendingKey !== null}
             />
           </label>
           <label className="train-epochs">
@@ -226,7 +235,7 @@ export function TrainPanel({
                 setEpochs(Number(event.target.value));
                 setPlanCode('');
               }}
-              disabled={pendingGame !== null}
+              disabled={pendingKey !== null}
             >
               <option value="">选择…</option>
               {EPOCH_OPTIONS.map((option) => (
@@ -279,7 +288,7 @@ export function TrainPanel({
         {games.map((game) => {
           const trained = game.modelReady;
           const isRunning = game.runningJobUuid !== null;
-          const isStarting = pendingGame === game.code;
+          const isStarting = pendingKey === `${game.code}|main`;
           const meta = game.meta;
           return (
             <article className="train-card" key={game.code}>
@@ -333,15 +342,35 @@ export function TrainPanel({
                   重新训练一次即可修复。
                 </p>
               )}
+              {game.hasSpecial && (
+                <p className="train-card-running">
+                  特别号区模型：
+                  {game.specialModelReady
+                    ? '已就绪（独立训练，已接入三路融合）'
+                    : '未训练 —— 特别号目前只用贝叶斯 + 马尔可夫两路'}
+                </p>
+              )}
               <div className="train-card-actions">
                 <button
                   type="button"
                   className="btn btn-collect"
-                  onClick={() => void onStart(game)}
-                  disabled={isRunning || pendingGame !== null}
+                  onClick={() => void onStart(game, 'main')}
+                  disabled={isRunning || pendingKey !== null}
                 >
                   {isStarting ? '启动中…' : isRunning ? '训练中…' : trained ? '重新训练' : '开始训练'}
                 </button>
+                {game.hasSpecial && (
+                  <button
+                    type="button"
+                    className="btn btn-collect"
+                    onClick={() => void onStart(game, 'special')}
+                    disabled={isRunning || pendingKey !== null}
+                  >
+                    {pendingKey === `${game.code}|special`
+                      ? '启动中…'
+                      : game.specialModelReady ? '重训特别号模型' : '训练特别号模型'}
+                  </button>
+                )}
                 {trained && (
                   <>
                     <a
@@ -357,6 +386,15 @@ export function TrainPanel({
                     >
                       下载模型
                     </a>
+                    {game.specialModelReady && (
+                      <a
+                        className="btn btn-collect"
+                        href={`/admin/train/export?game=${encodeURIComponent(game.code)}&zone=special`}
+                        download
+                      >
+                        下载特别号模型
+                      </a>
+                    )}
                   </>
                 )}
                 {isRunning && game.runningJobUuid && (

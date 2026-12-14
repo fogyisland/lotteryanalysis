@@ -1716,6 +1716,8 @@ code, pre {
 .predict-chip small { color: var(--muted); font-size: .7rem; }
 .chip-ball { width: 22px; height: 22px; margin: 0; font-size: .68rem; }
 .predict-heatmap-special { grid-template-columns: repeat(auto-fill, minmax(46px, 1fr)); }
+.predict-positions { display: flex; flex-direction: column; gap: 18px; margin-top: 8px; }
+.predict-position h3 { margin: 0 0 6px; font-size: .9rem; color: var(--muted); }
 .predict-special-tables {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);

@@ -18,7 +18,10 @@ export class MarkovProvider implements ScoringProvider {
     const meta = GAME_META[gameCode];
     // 特别号分区与主号分区的位宽不同（ssq 主号 6 位、蓝球 1 位），
     // 调用方可以显式覆盖；缺省沿用主号位宽。
-    const pickCount = input.pickCount ?? meta.mainPick;
+    const positions = input.positions ?? 1;
+    const pickCount = input.positions && input.positions > 1
+      ? input.positions
+      : input.pickCount ?? meta.mainPick;
 
     // kl8: no fixed positions — use 1-step co-occurrence
     if (gameCode === 'kl8') {
@@ -55,6 +58,18 @@ export class MarkovProvider implements ScoringProvider {
       for (let j = 0; j < N; j++) {
         positionScores[k]![j] = (stateRow[j]! + ALPHA) / (rowCount + ALPHA * N);
       }
+    }
+
+    // 按位模型：每个位置是独立的状态机，直接返回分位分布。
+    // 袋模型（红球区）才需要把各位置平均成一份整体热度。
+    if (positions > 1) {
+      const flat = new Array(positions * N);
+      for (let k = 0; k < positions; k++) {
+        for (let i = 0; i < N; i++) {
+          flat[k * N + i] = positionScores[k]![i]!;
+        }
+      }
+      return flat;
     }
 
     // Average across positions

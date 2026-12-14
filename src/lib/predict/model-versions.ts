@@ -15,8 +15,9 @@ import {
   historyModelPath,
   historyWeightsPath,
   listModelVersions,
-  modelPath,
   weightsPathForModel,
+  zoneModelPath,
+  type ModelZone,
 } from './model-paths';
 import { readTrainingMeta } from './tf';
 
@@ -67,8 +68,8 @@ export function versionTimestamp(version: string): string | null {
  * 老模型（训练时还没写元数据）读不到 version，退回 'current' —— 这种模型
  * 无法区分身份，只能沿用旧口径。
  */
-export function currentModelVersionId(gameCode: string): string {
-  const meta = readTrainingMeta(modelPath(gameCode));
+export function currentModelVersionId(gameCode: string, zone: ModelZone = 'main'): string {
+  const meta = readTrainingMeta(zoneModelPath(gameCode, zone));
   return meta?.version ?? 'current';
 }
 
@@ -98,8 +99,8 @@ function isSafeVersionName(version: string): boolean {
  *
  * 幂等：同名历史版本已存在时不动它（训练导入同一份模型不该反复改写归档）。
  */
-export function archiveCurrentModel(gameCode: string): string | null {
-  const version = currentModelVersionId(gameCode);
+export function archiveCurrentModel(gameCode: string, zone: ModelZone = 'main'): string | null {
+  const version = currentModelVersionId(gameCode, zone);
   // 老模型没有 trainingMeta.version —— 没有名字就没法归档，只能沿用旧口径。
   if (version === 'current') return null;
   if (!isSafeVersionName(version)) {
@@ -107,12 +108,12 @@ export function archiveCurrentModel(gameCode: string): string | null {
     return null;
   }
 
-  const sourceModel = modelPath(gameCode);
+  const sourceModel = zoneModelPath(gameCode, zone);
   const sourceWeights = weightsPathForModel(sourceModel);
   if (!modelFilesPresent(sourceModel)) return null;
 
-  const targetModel = historyModelPath(gameCode, version);
-  const targetWeights = historyWeightsPath(gameCode, version);
+  const targetModel = historyModelPath(gameCode, version, zone);
+  const targetWeights = historyWeightsPath(gameCode, version, zone);
   if (fs.existsSync(targetModel) && fs.existsSync(targetWeights)) return version;
 
   try {
@@ -137,20 +138,20 @@ export function archiveCurrentModel(gameCode: string): string | null {
 }
 
 /** 列出某彩种所有可用的模型：当前生效的 + 历史版本（新的在前）。 */
-export function listUsableModels(gameCode: string): ModelVersionRef[] {
+export function listUsableModels(gameCode: string, zone: ModelZone = 'main'): ModelVersionRef[] {
   const refs: ModelVersionRef[] = [];
-  const currentVersion = currentModelVersionId(gameCode);
-  const currentPath = modelPath(gameCode);
+  const currentVersion = currentModelVersionId(gameCode, zone);
+  const currentPath = zoneModelPath(gameCode, zone);
   if (fs.existsSync(currentPath)) {
     refs.push({
       // 真实版本号；没有训练元数据时是 'current'（见上面的说明）。
       version: currentVersion,
       isCurrent: true,
       modelPath: currentPath,
-      label: '当前模型',
+      label: zone === 'special' ? '当前特别号模型' : '当前模型',
     });
   }
-  for (const version of listModelVersions(gameCode)) {
+  for (const version of listModelVersions(gameCode, zone)) {
     // 训练会把当前模型再复制一份到 history/，同名版本是同一份权重：
     // 列两遍会让评测把同一次预测记录成两行。跳过它，等重训后它自然变成
     // 「历史版本」，前后身份仍然一致。
@@ -158,7 +159,7 @@ export function listUsableModels(gameCode: string): ModelVersionRef[] {
     refs.push({
       version,
       isCurrent: false,
-      modelPath: historyModelPath(gameCode, version),
+      modelPath: historyModelPath(gameCode, version, zone),
       label: `版本 ${versionTimestamp(version) ?? version}`,
     });
   }
@@ -168,10 +169,10 @@ export function listUsableModels(gameCode: string): ModelVersionRef[] {
 /**
  * 删除指定的历史版本（文件 + 可能的空目录）。
  */
-export function deleteModelVersion(gameCode: string, version: string): void {
+export function deleteModelVersion(gameCode: string, version: string, zone: ModelZone = 'main'): void {
   for (const file of [
-    historyModelPath(gameCode, version),
-    historyWeightsPath(gameCode, version),
+    historyModelPath(gameCode, version, zone),
+    historyWeightsPath(gameCode, version, zone),
   ]) {
     try {
       fs.rmSync(file, { force: true });
@@ -180,7 +181,8 @@ export function deleteModelVersion(gameCode: string, version: string): void {
     }
   }
   try {
-    const dir = path.join(MODELS_HISTORY_DIR, gameCode);
+    const zoneDir = zone === 'special' ? ['special'] : [];
+    const dir = path.join(MODELS_HISTORY_DIR, gameCode, ...zoneDir);
     if (fs.existsSync(dir) && fs.readdirSync(dir).length === 0) fs.rmdirSync(dir);
   } catch {
     // 目录清理失败不影响主流程
@@ -196,13 +198,17 @@ export function deleteModelVersion(gameCode: string, version: string): void {
  * 注意：按时间保留只是兜底，真正的保留策略见 version-eval.ts 的
  * selectVersionsToKeep —— 那里按**评分**择优保留。
  */
-export function pruneModelVersions(gameCode: string, keep: number = MAX_MODEL_VERSIONS): string[] {
-  const versions = listModelVersions(gameCode);
+export function pruneModelVersions(
+  gameCode: string,
+  keep: number = MAX_MODEL_VERSIONS,
+  zone: ModelZone = 'main',
+): string[] {
+  const versions = listModelVersions(gameCode, zone);
   if (versions.length <= keep) return [];
 
   const removed = versions.slice(keep).sort(); // 按时间从旧到新返回
   for (const version of removed) {
-    deleteModelVersion(gameCode, version);
+    deleteModelVersion(gameCode, version, zone);
   }
   return removed;
 }

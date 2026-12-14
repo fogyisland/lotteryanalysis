@@ -58,6 +58,7 @@ function isValidHhmm(value: string): boolean {
 export async function startTrainAction(
   gameCode: string,
   epochs: number = DEFAULT_EPOCHS,
+  zone: 'main' | 'special' = 'main',
 ): Promise<StartTrainResult> {
   const guard = await requireAdminAction();
   if (!guard.ok) return { ok: false, error: guard.error };
@@ -66,6 +67,7 @@ export async function startTrainAction(
   if (!Number.isInteger(epochs) || epochs < MIN_EPOCHS || epochs > MAX_EPOCHS) {
     return { ok: false, error: 'invalid_epochs' };
   }
+  if (zone !== 'main' && zone !== 'special') return { ok: false, error: 'invalid_params' };
 
   try {
     const result = await spawnTrain({
@@ -73,6 +75,7 @@ export async function startTrainAction(
       triggerUserId: guard.session.userId,
       epochs,
       trigger: 'manual',
+      zone,
     });
     await writeAudit(pool, {
       actorId: guard.session.userId,
@@ -80,7 +83,7 @@ export async function startTrainAction(
       action: 'model.train',
       targetType: 'game',
       targetId: gameCode,
-      detail: `epochs=${epochs}`,
+      detail: `epochs=${epochs}, zone=${zone}`,
       ip: guard.ip,
     });
     revalidatePath('/admin/train');
@@ -103,6 +106,7 @@ export async function startTrainAction(
 export async function startTrainByPlanAction(
   planCode: string,
   gameCode: string,
+  zone: 'main' | 'special' = 'main',
 ): Promise<StartTrainResult> {
   const guard = await requireAdminAction();
   if (!guard.ok) return { ok: false, error: guard.error };
@@ -110,6 +114,7 @@ export async function startTrainByPlanAction(
   const plan = await getTrainPlan(pool, planCode);
   if (!plan) return { ok: false, error: 'unknown_plan' };
   if (!isKnownGame(gameCode)) return { ok: false, error: 'unknown_game' };
+  if (zone !== 'main' && zone !== 'special') return { ok: false, error: 'invalid_params' };
   if (!isValidTrainParams(plan.epochs, plan.batchSize)) {
     return { ok: false, error: 'invalid_epochs' };
   }
@@ -122,6 +127,7 @@ export async function startTrainByPlanAction(
       batchSize: plan.batchSize,
       trigger: 'manual',
       planCode: plan.code,
+      zone,
     });
     await writeAudit(pool, {
       actorId: guard.session.userId,
@@ -129,7 +135,7 @@ export async function startTrainByPlanAction(
       action: 'model.train',
       targetType: 'train_plan',
       targetId: plan.code,
-      detail: `plan=${plan.code} epochs=${plan.epochs} batch=${plan.batchSize} game=${gameCode}`,
+      detail: `plan=${plan.code} epochs=${plan.epochs} batch=${plan.batchSize} game=${gameCode} zone=${zone}`,
       ip: guard.ip,
     });
     revalidatePath('/admin/train');

@@ -15,7 +15,16 @@ export interface ScoringInput {
   gameCode: GameCode;
   draws: number[][];
   maxNum: number;
+  /** 特别号 / 自定义分区覆盖默认取号个数（马尔可夫用它决定状态转移的阶数）。 */
   pickCount?: number;
+  /**
+   * 按位建模的位数。缺省 / 1 = 无序号码袋（红球区、后区）。
+   *
+   * 大于 1 时 provider 返回的分数数组是**扁平的分位分布**，
+   * 长度 = positions × maxNum，索引 = 位置序号 × maxNum + (号码索引 - 1)。
+   * 组合、命中、复式与评测都按位处理。
+   */
+  positions?: number;
 }
 
 export interface ScoringProvider {
@@ -60,7 +69,38 @@ export interface ModelTrainingMeta {
    * 看到模型的人无法判断它见过多少数据。
    */
   trainDraws: number | null;
+  /**
+   * 模型的编码方式。
+   *
+   *   · 'bag'（缺省）—— 一期一行 multi-hot，输出一个「每个号码出现概率」的袋模型。
+   *     适用于红球区这类「无序、每期固定 k 个」的玩法。
+   *   · 'positional' —— 每位一个 one-hot，输出「位数 × 10」的按位分布。
+   *     数字型彩种（3D / 排列3 / 排列5 / 七星彩）必须用这个：直选比的是位数。
+   *
+   * 老模型没有这个字段，按 'bag' 处理。
+   */
+  arch?: 'bag' | 'positional';
+  /** arch='positional' 时的位数（3D/排列3=3、排列5=5、七星彩=6）。 */
+  positions?: number;
+  /**
+   * 验证集损失（训练时留出的最后一段数据）；没记到时为 null。
+   *
+   * 只有训练集损失无法判断过拟合 —— 这个值明显高于 finalLoss 就说明模型在背数据。
+   */
+  valLoss?: number | null;
+  /** 模型覆盖的分区：主号区（缺省）还是特别号区（蓝球 / 后区 / 特别号）。 */
+  zone?: 'main' | 'special';
 }
+
+/**
+ * 数字型彩种的玩法口径。
+ *
+ *   · 'straight'（直选）—— 按位，排列一致才算中。3D / 排列3 / 排列5 / 七星彩
+ *     的一等奖都是这个口径，也是本平台的默认值。
+ *   · 'group'（组选）—— 不分位，按多重集命中（3D、排列3 有组选玩法）。
+ *     排列5 与七星彩没有组选玩法，这两种彩种会退回直选。
+ */
+export type PlayMode = 'straight' | 'group';
 
 export type WeightMode = 'manual' | 'adaptive';
 
@@ -110,6 +150,12 @@ export interface WeightConfig {
    * 只影响 DL 分支；贝叶斯与马尔可夫分支不变。
    */
   modelVersion?: string;
+  /**
+   * 数字型彩种的玩法口径：
+   *   · 'straight'（缺省）—— 按位直选；
+   *   · 'group' —— 组选（不分位）。只有 3D / 排列3 支持，其它彩种会被忽略。
+   */
+  playMode?: PlayMode;
 }
 
 // 组合规则区间的定义归彩票目录所有（src/lib/lottery/catalog.ts），
@@ -124,6 +170,8 @@ export interface RulePenalty {
 
 export interface TopCombination {
   combo: number[];
+  /** 按位直选时 combo 是有序的（位置即位数）；组选/袋模型时按号码升序。 */
+  ordered?: boolean;
   partialScore: number;
   penalties: RulePenalty[];
   finalScore: number;
@@ -135,6 +183,20 @@ export interface PerNumberScore {
   num: number;
   score: number;
 }
+
+/** 按位模型的分位评分（数字型彩种）。 */
+export interface PerPositionScore {
+  /** 位置序号（1 起）。 */
+  position: number;
+  /** 号码下界（3D 为 0）。 */
+  min: number;
+  /** 号码上界（3D 为 9）。 */
+  max: number;
+  perNumberScores: PerNumberScore[];
+}
+
+// 分区：主号区 / 特别号区（蓝球、后区、特别号、七星彩末位）。
+export type ZoneName = 'main' | 'special';
 
 export interface SpecialTransition {
   from: number;
@@ -177,9 +239,11 @@ export interface SpecialResult {
   pickCount: number;
   perNumberScores: PerNumberScore[];
   topPicks: number[];
-  weightsUsed: { bayes: number; markov: number };
-  providerVersions: { bayes: 'v1'; markov: 'v1' };
+  weightsUsed: { bayes: number; markov: number; dl?: number };
+  providerVersions: { bayes: 'v1'; markov: 'v1'; dl?: string };
   correlation: SpecialCorrelation;
+  /** 特别号区独立训练出来的深度学习模型元数据；没有独立模型时为 null。 */
+  dlModel?: ModelTrainingMeta | null;
 }
 
 export interface CompoundBet {
@@ -192,6 +256,12 @@ export interface CompoundTicket {
   /** 来源组合在 topCombinations 中的名次（1 起）。 */
   rank: number;
   main: number[];
+  /**
+   * 按位直选时的每位候选集合（长度 = 位数）。
+   * 例如 [[1,4],[2,5],[3,6]] 表示每位各选 2 个数字，展开 8 注。
+   * 袋模型（双色球等）没有这个字段。
+   */
+  positionSets?: number[][];
   special: number[];
   mainPick: number;
   specialPick: number;
@@ -224,7 +294,16 @@ export interface PredictTarget {
 export interface PredictResult {
   ok: true;
   perNumberScores: PerNumberScore[];
+  /**
+   * 数字型彩种的分位评分；非按位彩种缺省。
+   * 与 perNumberScores（折叠后的整体热度）并存：前端按位展示，旧页面仍可用整体分布。
+   */
+  perPositionScores?: PerPositionScore[];
   topCombinations: TopCombination[];
+  /** 本彩种是否按位（直选）建模。 */
+  positional?: boolean;
+  /** 本次实际使用的玩法口径（数字型彩种）。 */
+  playMode?: PlayMode;
   /** 特别号预测与关联分析；无特别号彩种或历史不足时为 null。 */
   special: SpecialResult | null;
   /** 复式推荐票；未配置加号时为空数组。 */

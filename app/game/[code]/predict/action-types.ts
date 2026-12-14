@@ -10,4 +10,6 @@ export type {
   TopCombination,
   RulePenalty,
   PerNumberScore,
+  PerPositionScore,
+  PlayMode,
 } from '../../../../src/lib/predict/types';

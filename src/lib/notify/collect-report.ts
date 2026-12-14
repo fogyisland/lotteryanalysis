@@ -163,8 +163,12 @@ export async function reportCollectResults(
             gameName: r.gameName,
             combos: resp.topCombinations.slice(0, 3).map((c) => ({
               combo: c.combo,
+              special: c.special ?? [],
               finalScore: c.finalScore,
             })),
+            special: resp.special
+              ? { label: resp.special.label, topPicks: resp.special.topPicks }
+              : null,
           },
         });
       } catch (e) {

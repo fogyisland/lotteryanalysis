@@ -95,6 +95,31 @@ export interface LotteryGameDefinition {
    */
   allowRepeats?: boolean;
   /**
+   * 主号是否**按位**（直选）玩法：号码按位置排列，位置有独立含义。
+   *
+   * 3D / 排列3 / 排列5 是三位或五位数字，七星彩主号是六位数字 —— 一等奖都要求
+   * 「排列一致」。把主号当成一个无序号码袋会丢掉位置信息：模型只能学到
+   * 「某个数字整体偏热」，学不到「第一位偏大、第四位偏小」。
+   *
+   * 开启后预测引擎按「每位一个概率分布」建模、组合按位拼接、命中按位比较；
+   * 组选（不分位）只作为可选玩法保留（见 `groupPlay`）。
+   */
+  positional?: boolean;
+  /**
+   * 是否支持组选玩法（3D / 排列3 的组选3、组选6）。
+   *
+   * 排列5 与七星彩的一等奖只有直选，没有组选，因此不设此字段；引擎对这两种
+   * 彩种会强制按位。
+   */
+  groupPlay?: boolean;
+  /**
+   * 特别号与主号是否互斥（七乐彩）。
+   *
+   * 七乐彩的特别号是从剩余 23 个号码里摇出来的，绝不会与 7 个主号重复。
+   * 模型若允许重号，会推荐一张规则上不存在的票，关联统计也会被污染。
+   */
+  specialExcludesMain?: boolean;
+  /**
    * 已知可信的历史数据起点（YYYY-MM-DD）。缺省表示全历史都可信。
    *
    * 存在的唯一理由是**大乐透**：2014-01-01 之前的公开历史数据（上游来源，
@@ -152,6 +177,8 @@ export const CATALOG: LotteryGameDefinition[] = [
     ruleRanges: { sumRange: [0, 27], span: [0, 9] },
     baguaApplicable: true,
     allowRepeats: true,
+    positional: true,
+    groupPlay: true,
     drawSchedule: { drawTime: '21:15', drawDays: null },
   },
   {
@@ -165,6 +192,7 @@ export const CATALOG: LotteryGameDefinition[] = [
     sources: ['zhcw', 'cwl'],
     ruleRanges: { sumRange: [50, 130], span: [15, 28] },
     baguaApplicable: false,
+    specialExcludesMain: true,
     drawSchedule: { drawTime: '21:15', drawDays: [1, 3, 5] },
   },
   {
@@ -212,6 +240,8 @@ export const CATALOG: LotteryGameDefinition[] = [
     ruleRanges: { sumRange: [0, 27], span: [0, 9] },
     baguaApplicable: true,
     allowRepeats: true,
+    positional: true,
+    groupPlay: true,
     drawSchedule: { drawTime: '21:25', drawDays: null },
   },
   {
@@ -226,6 +256,7 @@ export const CATALOG: LotteryGameDefinition[] = [
     ruleRanges: { sumRange: [0, 45], span: [0, 9] },
     baguaApplicable: true,
     allowRepeats: true,
+    positional: true,
     drawSchedule: { drawTime: '21:25', drawDays: null },
   },
   {
@@ -240,6 +271,7 @@ export const CATALOG: LotteryGameDefinition[] = [
     ruleRanges: { sumRange: [0, 54], span: [0, 9] },
     baguaApplicable: true,
     allowRepeats: true,
+    positional: true,
     drawSchedule: { drawTime: '21:25', drawDays: [2, 5, 0] },
   },
 ];

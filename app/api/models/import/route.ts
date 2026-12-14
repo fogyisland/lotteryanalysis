@@ -59,7 +59,7 @@ export async function POST(request: NextRequest): Promise<Response> {
     // 覆盖前先把旧的当前模型存进 history/：它可能已经产生了评测记录，
     // 不归档的话「选择历史版本预测」里那些记录就永远加载不出对应权重了。
     // 归档失败不阻断导入（新模型本身是完好的），只记日志。
-    archivedVersion = archiveCurrentModel(bundle.gameCode);
+    archivedVersion = archiveCurrentModel(bundle.gameCode, bundle.zone);
     installed = installModelBundle(bundle);
   } catch (error) {
     if (error instanceof ModelBundleError) {
@@ -78,7 +78,7 @@ export async function POST(request: NextRequest): Promise<Response> {
       action: 'model.import',
       targetType: 'game',
       targetId: installed.gameCode,
-      detail: `model=${formatBytes(installed.modelBytes)} weights=${formatBytes(installed.weightsBytes)} file=${file.name.slice(0, 128)}`
+      detail: `zone=${installed.zone} model=${formatBytes(installed.modelBytes)} weights=${formatBytes(installed.weightsBytes)} file=${file.name.slice(0, 128)}`
         + (archivedVersion ? ` archived=${archivedVersion}` : ''),
       ip: await clientIp(),
     });
@@ -92,6 +92,7 @@ export async function POST(request: NextRequest): Promise<Response> {
     ok: true,
     model: {
       gameCode: installed.gameCode,
+      zone: installed.zone,
       modelBytes: installed.modelBytes,
       weightsBytes: installed.weightsBytes,
       archivedVersion,

@@ -16,7 +16,11 @@ import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { createZip, readZip } from '../backup/zip';
 import { GAME_META } from '../predict/game-meta';
-import { modelPath, weightsPath } from '../predict/model-paths';
+import {
+  zoneModelPath,
+  zoneWeightsPath,
+  type ModelZone,
+} from '../predict/model-paths';
 import type { GameCode } from '../../../app/lib/games';
 
 export type ModelBundleErrorCode =
@@ -56,7 +60,9 @@ const DTYPE_BYTES: Record<string, number> = {
 
 export interface ParsedModelBundle {
   gameCode: GameCode;
-  /** 已把 weightsManifest 路径改写为 <code>-weights.bin 的 model.json 对象。 */
+  /** 分区：主号区（缺省）或特别号区；由包内文件名推导。 */
+  zone: ModelZone;
+  /** 已把 weightsManifest 路径改写为 <code>[-special]-weights.bin 的 model.json 对象。 */
   modelJson: Record<string, unknown>;
   /** 改写后的 model.json 文本，可直接写盘。 */
   modelJsonText: string;
@@ -67,6 +73,7 @@ export interface ParsedModelBundle {
 
 export interface InstalledModel {
   gameCode: GameCode;
+  zone: ModelZone;
   modelPath: string;
   weightsPath: string;
   modelBytes: number;
@@ -75,6 +82,8 @@ export interface InstalledModel {
 
 export interface BuildModelBundleInput {
   gameCode: GameCode;
+  /** 分区：主号区（缺省）或特别号区。影响包内文件名。 */
+  zone?: ModelZone;
   modelJsonText: string;
   weights: Buffer;
   exportedAt?: Date;
@@ -117,10 +126,16 @@ function replaceFile(tempPath: string, targetPath: string): void {
   }
 }
 
-/** 导出：把一个彩种的当前产物打包成 ZIP。 */
+/** 分区后缀：特别号区的产物带 -special，主号区保持历史命名不变。 */
+function zoneSuffix(zone: ModelZone): string {
+  return zone === 'special' ? '-special' : '';
+}
+
+/** 导出：把一个彩种（某个分区）的当前产物打包成 ZIP。 */
 export function buildModelBundle(input: BuildModelBundleInput): Buffer {
   const exportedAt = input.exportedAt ?? new Date();
   const code = input.gameCode;
+  const zone: ModelZone = input.zone === 'special' ? 'special' : 'main';
   if (!isKnownGame(code)) {
     throw new ModelBundleError('unknown_game', `未知彩种：${code}`);
   }
@@ -136,8 +151,10 @@ export function buildModelBundle(input: BuildModelBundleInput): Buffer {
     throw new ModelBundleError('invalid_model_json', 'model.json 过大');
   }
 
+  const suffix = zoneSuffix(zone);
   const info = {
     gameCode: code,
+    zone,
     exportedAt: exportedAt.toISOString(),
     modelBytes: input.modelJsonText.length,
     weightsBytes: weights.length,
@@ -145,8 +162,8 @@ export function buildModelBundle(input: BuildModelBundleInput): Buffer {
 
   return createZip(
     [
-      { name: `${code}-model.json`, data: input.modelJsonText },
-      { name: `${code}-weights.bin`, data: weights },
+      { name: `${code}${suffix}-model.json`, data: input.modelJsonText },
+      { name: `${code}${suffix}-weights.bin`, data: weights },
       { name: 'model-info.json', data: `${JSON.stringify(info, null, 2)}\n` },
     ],
     exportedAt,
@@ -154,9 +171,13 @@ export function buildModelBundle(input: BuildModelBundleInput): Buffer {
 }
 
 /** 从当前模型目录读取产物并打包；产物缺失时抛出 not_trained 以外的缺件错误。 */
-export function exportModelBundle(gameCode: GameCode, now: Date = new Date()): Buffer {
-  const modelFilePath = modelPath(gameCode);
-  const weightsFilePath = weightsPath(gameCode);
+export function exportModelBundle(
+  gameCode: GameCode,
+  now: Date = new Date(),
+  zone: ModelZone = 'main',
+): Buffer {
+  const modelFilePath = zoneModelPath(gameCode, zone);
+  const weightsFilePath = zoneWeightsPath(gameCode, zone);
   if (!fs.existsSync(modelFilePath)) {
     throw new ModelBundleError('missing_model', `模型文件不存在：${modelFilePath}`);
   }
@@ -165,6 +186,7 @@ export function exportModelBundle(gameCode: GameCode, now: Date = new Date()): B
   }
   return buildModelBundle({
     gameCode,
+    zone,
     modelJsonText: fs.readFileSync(modelFilePath, 'utf8'),
     weights: fs.readFileSync(weightsFilePath),
     exportedAt: now,
@@ -236,9 +258,14 @@ export function parseModelBundle(buffer: Buffer): ParsedModelBundle {
   }
 
   const modelFileName = modelMatches[0]!;
-  const gameCode = modelFileName.slice(0, -'-model.json'.length);
+  const modelBaseName = modelFileName.slice(0, -'-model.json'.length);
+  // 特别号区的产物是 <code>-special-model.json；文件名带 -special 时按特别号区处理。
+  const zone: ModelZone = modelBaseName.endsWith('-special') ? 'special' : 'main';
+  const gameCode = zone === 'special'
+    ? modelBaseName.slice(0, -'-special'.length)
+    : modelBaseName;
   if (!isKnownGame(gameCode)) {
-    throw new ModelBundleError('unknown_game', `模型包彩种不受支持：${gameCode}`);
+    throw new ModelBundleError('unknown_game', `模型包彩种不受支持：${modelBaseName}`);
   }
 
   const modelData = files.get(modelFileName)!;
@@ -277,7 +304,7 @@ export function parseModelBundle(buffer: Buffer): ParsedModelBundle {
     specs.push(...validateWeightSpecs(group.weights));
   }
 
-  const canonicalWeightsName = `${gameCode}-weights.bin`;
+  const canonicalWeightsName = `${gameCode}${zoneSuffix(zone)}-weights.bin`;
   const weightsCandidates = [
     canonicalWeightsName,
     ...Array.from(files.keys()).filter((name) => name.endsWith('.bin')),
@@ -308,6 +335,7 @@ export function parseModelBundle(buffer: Buffer): ParsedModelBundle {
 
   return {
     gameCode,
+    zone,
     modelJson,
     modelJsonText: JSON.stringify(modelJson),
     weights,
@@ -321,8 +349,11 @@ export interface InstallTarget {
   weightsPath: string;
 }
 
-export function defaultTarget(gameCode: GameCode): InstallTarget {
-  return { modelPath: modelPath(gameCode), weightsPath: weightsPath(gameCode) };
+export function defaultTarget(gameCode: GameCode, zone: ModelZone = 'main'): InstallTarget {
+  return {
+    modelPath: zoneModelPath(gameCode, zone),
+    weightsPath: zoneWeightsPath(gameCode, zone),
+  };
 }
 
 function readIfExists(filePath: string): Buffer | null {
@@ -346,7 +377,7 @@ function restoreFile(targetPath: string, previous: Buffer | null): void {
 /** 写入正式模型目录；先权重、后 model.json，最后一步才切换推理端读到的拓扑。 */
 export function installModelBundle(
   bundle: ParsedModelBundle,
-  target: InstallTarget = defaultTarget(bundle.gameCode),
+  target: InstallTarget = defaultTarget(bundle.gameCode, bundle.zone),
 ): InstalledModel {
   const weightsDir = path.dirname(target.weightsPath);
   const modelDir = path.dirname(target.modelPath);
@@ -378,6 +409,7 @@ export function installModelBundle(
 
   return {
     gameCode: bundle.gameCode,
+    zone: bundle.zone,
     modelPath: target.modelPath,
     weightsPath: target.weightsPath,
     modelBytes: bundle.modelJsonText.length,

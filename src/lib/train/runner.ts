@@ -23,6 +23,8 @@ export interface SpawnTrainOptions {
   trigger?: string;
   /** 训练计划代码；写入 jobs.options，便于把一次训练和它的计划对应起来。 */
   planCode?: string;
+  /** 训练分区：缺省主号区；'special' = 特别号区。 */
+  zone?: 'main' | 'special';
 }
 
 export interface SpawnTrainResult {
@@ -59,7 +61,7 @@ export function trainLogPath(jobUuid: string): string {
  * 一直没暴露，直到训练也用上严格解析才炸出来。）
  */
 export function buildTrainArgs(
-  opts: { gameCode: string; epochs?: number; batchSize?: number },
+  opts: { gameCode: string; epochs?: number; batchSize?: number; zone?: 'main' | 'special' },
   jobUuid: string,
   logPath: string,
 ): string[] {
@@ -70,6 +72,7 @@ export function buildTrainArgs(
   ];
   if (opts.epochs !== undefined) args.push(`--epochs=${opts.epochs}`);
   if (opts.batchSize !== undefined) args.push(`--batch-size=${opts.batchSize}`);
+  if (opts.zone === 'special') args.push('--zone=special');
   return args;
 }
 
@@ -107,6 +110,7 @@ export async function spawnTrain(opts: SpawnTrainOptions): Promise<SpawnTrainRes
       batchSize: opts.batchSize,
       trigger: opts.trigger ?? 'manual',
       ...(opts.planCode ? { planCode: opts.planCode } : {}),
+      ...(opts.zone === 'special' ? { zone: opts.zone } : {}),
     },
   });
 

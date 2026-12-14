@@ -1,6 +1,6 @@
 import * as fs from 'node:fs';
 import { GAMES, type GameCode } from '../../../lib/games';
-import { modelPath, weightsPath } from '../../../../src/lib/predict/model-paths';
+import { modelPath, weightsPath, zoneModelPath, zoneWeightsPath } from '../../../../src/lib/predict/model-paths';
 import {
   countTrainJobsByStatus, listRecentTrainJobs, listRunningTrainJobs, reapDeadTrainJobs,
 } from '../../../../src/lib/train/db';
@@ -118,6 +118,10 @@ export default async function TrainPage({ searchParams }: TrainPageProps) {
     // 用了多少数据、效果如何。src/lib/predict/model-status.ts 读的是
     // 模型文件自带的元数据（推理端也在用同一份，保证页面说的与实际加载的一致）。
     const status = getModelStatus(game.code);
+    const hasSpecial = game.hasSpecial;
+    const specialModelReady = hasSpecial
+      && fs.existsSync(zoneModelPath(game.code, 'special'))
+      && fs.existsSync(zoneWeightsPath(game.code, 'special'));
     return {
       code: game.code,
       name: game.name,
@@ -129,6 +133,8 @@ export default async function TrainPage({ searchParams }: TrainPageProps) {
       modelReady: status.present,
       meta: status.meta,
       runningSince: runningStartedAt.get(game.code) ?? null,
+      hasSpecial,
+      specialModelReady,
     };
   });
 

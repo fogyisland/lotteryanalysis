@@ -1,5 +1,6 @@
 import { describe, expect, it, beforeEach, vi } from 'vitest';
 import { predictAction } from '../../app/game/[code]/predict/actions';
+import type { WeightConfig } from '../../src/lib/predict/types';
 import { truncateAllTables } from '../_lib/truncate';
 import { getTestPool } from '../setup';
 
@@ -151,5 +152,122 @@ describe('predictAction', () => {
     });
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error).toBe('invalid_params');
+  });
+});
+
+describe('数字型彩种按位预测（3D）', () => {
+  beforeEach(async () => {
+    const pool = getTestPool();
+    await truncateAllTables(pool);
+    await pool.query(
+      `INSERT INTO games (code, name, source) VALUES (?, ?, ?)`,
+      ['3d', '福彩3D', 'zhcw'],
+    );
+    for (let i = 0; i < 30; i++) {
+      const digits = [i % 10, (i * 3) % 10, (i * 7) % 10];
+      const issue = `2026${String(i + 1).padStart(3, '0')}`;
+      const drawDate = new Date(2026, 0, i + 1).toISOString().slice(0, 10);
+      await pool.query(
+        `INSERT INTO draws (game_code, issue, draw_date, numbers_main, numbers_special, fetched_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        ['3d', issue, drawDate, JSON.stringify(digits), '[]', new Date().toISOString()],
+      );
+    }
+  });
+
+  const CONFIG: WeightConfig = {
+    mode: 'manual',
+    manual: { bayes: 0.4, markov: 0.3, dl: 0.3 },
+    temperature: 1.0,
+    lambdaSmooth: 0.05,
+    ruleWeights: { hotColdRatio: 1, oddEven: 1, sumRange: 1, span: 1 },
+    topN: 5,
+  };
+
+  it('默认直选：按位分布 + 有序组合（位位有含义）', async () => {
+    const result = await predictAction('3d', CONFIG);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    expect(result.positional).toBe(true);
+    expect(result.playMode).toBe('straight');
+    expect(result.perPositionScores).toHaveLength(3);
+    result.perPositionScores!.forEach((position) => {
+      expect(position.perNumberScores).toHaveLength(10);
+      expect(position.perNumberScores[0]!.num).toBe(0);
+      expect(position.perNumberScores[9]!.num).toBe(9);
+    });
+    // 每位的分布各自归一（分位建模，不是整池热度）。
+    result.perPositionScores!.forEach((position) => {
+      const sum = position.perNumberScores.reduce((acc, row) => acc + row.score, 0);
+      expect(sum).toBeCloseTo(1, 6);
+    });
+
+    expect(result.topCombinations).toHaveLength(5);
+    result.topCombinations.forEach((combo) => {
+      expect(combo.combo).toHaveLength(3);
+      expect(combo.ordered).toBe(true);
+      combo.combo.forEach((num) => {
+        expect(num).toBeGreaterThanOrEqual(0);
+        expect(num).toBeLessThanOrEqual(9);
+      });
+      expect(combo.special).toBeUndefined();
+    });
+  });
+
+  it('组选是可选玩法：折叠成整体热度、组合按号码组合生成', async () => {
+    const result = await predictAction('3d', { ...CONFIG, playMode: 'group' });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    expect(result.playMode).toBe('group');
+    expect(result.perNumberScores).toHaveLength(10);
+    expect(result.topCombinations).toHaveLength(5);
+    result.topCombinations.forEach((combo) => {
+      expect(combo.combo).toHaveLength(3);
+      expect(combo.ordered).toBeFalsy();
+    });
+  });
+});
+
+describe('七乐彩特别号与主号互斥', () => {
+  beforeEach(async () => {
+    const pool = getTestPool();
+    await truncateAllTables(pool);
+    await pool.query(
+      `INSERT INTO games (code, name, source) VALUES (?, ?, ?)`,
+      ['qlc', '七乐彩', 'zhcw'],
+    );
+    for (let i = 0; i < 30; i++) {
+      // 特别号故意与主号首个号码相同，验证输出端会把撞号的特别号顺延。
+      const main = [((i % 20) + 1), ((i % 20) + 3), ((i % 20) + 5), ((i % 20) + 7), ((i % 20) + 9), ((i % 20) + 11), ((i % 20) + 13)];
+      const issue = `2026${String(i + 1).padStart(3, '0')}`;
+      const drawDate = new Date(2026, 0, i + 1).toISOString().slice(0, 10);
+      await pool.query(
+        `INSERT INTO draws (game_code, issue, draw_date, numbers_main, numbers_special, fetched_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        ['qlc', issue, drawDate, JSON.stringify(main), JSON.stringify([main[0]]), new Date().toISOString()],
+      );
+    }
+  });
+
+  it('组合里的特别号不会与主号重复', async () => {
+    const result = await predictAction('qlc', {
+      mode: 'manual',
+      manual: { bayes: 0.4, markov: 0.3, dl: 0.3 },
+      temperature: 1.0,
+      lambdaSmooth: 0.05,
+      ruleWeights: { hotColdRatio: 1, oddEven: 1, sumRange: 1, span: 1 },
+      topN: 5,
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok || !result.special) return;
+
+    result.topCombinations.forEach((combo) => {
+      const main = new Set(combo.combo);
+      combo.special!.forEach((num) => {
+        expect(main.has(num)).toBe(false);
+      });
+    });
   });
 });

@@ -25,27 +25,44 @@ export const MODELS_DIR = path.join(process.cwd(), 'data', 'models');
  */
 export const MODELS_HISTORY_DIR = path.join(MODELS_DIR, 'history');
 
+/** 分区：主号区（缺省）与特别号区（蓝球 / 后区 / 特别号 / 七星彩末位）。 */
+export type ModelZone = 'main' | 'special';
+
+export function zoneModelPath(gameCode: string, zone: ModelZone = 'main'): string {
+  const suffix = zone === 'special' ? '-special' : '';
+  return path.join(MODELS_DIR, `${gameCode}${suffix}-model.json`);
+}
+
+export function zoneWeightsPath(gameCode: string, zone: ModelZone = 'main'): string {
+  const suffix = zone === 'special' ? '-special' : '';
+  return path.join(MODELS_DIR, `${gameCode}${suffix}-weights.bin`);
+}
+
 export function modelPath(gameCode: string): string {
-  return path.join(MODELS_DIR, `${gameCode}-model.json`);
+  return zoneModelPath(gameCode, 'main');
 }
 
 export function weightsPath(gameCode: string): string {
-  return path.join(MODELS_DIR, `${gameCode}-weights.bin`);
+  return zoneWeightsPath(gameCode, 'main');
 }
 
-/** 历史版本的 model.json 路径。 */
-export function historyModelPath(gameCode: string, version: string): string {
-  return path.join(MODELS_HISTORY_DIR, gameCode, `${version}-model.json`);
+/** 历史版本的 model.json 路径。特别号区放在 history/<彩种>/special/ 子目录。 */
+export function historyModelPath(gameCode: string, version: string, zone: ModelZone = 'main'): string {
+  const zoneDir = zone === 'special' ? ['special'] : [];
+  return path.join(MODELS_HISTORY_DIR, gameCode, ...zoneDir, `${version}-model.json`);
 }
 
 /** 历史版本的权重路径。 */
-export function historyWeightsPath(gameCode: string, version: string): string {
-  return path.join(MODELS_HISTORY_DIR, gameCode, `${version}-weights.bin`);
+export function historyWeightsPath(gameCode: string, version: string, zone: ModelZone = 'main'): string {
+  const zoneDir = zone === 'special' ? ['special'] : [];
+  return path.join(MODELS_HISTORY_DIR, gameCode, ...zoneDir, `${version}-weights.bin`);
 }
 
-/** 列出某彩种的历史版本（按版本名倒序，新的在前）。 */
-export function listModelVersions(gameCode: string): string[] {
-  const dir = path.join(MODELS_HISTORY_DIR, gameCode);
+/** 列出某彩种（某个分区）的历史版本（按版本名倒序，新的在前）。 */
+export function listModelVersions(gameCode: string, zone: ModelZone = 'main'): string[] {
+  const dir = zone === 'special'
+    ? path.join(MODELS_HISTORY_DIR, gameCode, 'special')
+    : path.join(MODELS_HISTORY_DIR, gameCode);
   try {
     return fs
       // turbopackIgnore：模型产物由「模型迁移 ZIP」在服务器上单独导入，

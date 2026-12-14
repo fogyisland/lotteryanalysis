@@ -108,6 +108,14 @@ export default function PredictOutput({
         {special && (
           <span>
             {special.label}权重：贝叶斯 {special.weightsUsed.bayes.toFixed(2)} · 马尔可夫 {special.weightsUsed.markov.toFixed(2)}
+            {special.weightsUsed.dl !== undefined
+              ? ` · 深度学习 ${special.weightsUsed.dl.toFixed(2)}`
+              : '（该区尚无独立模型，两路融合）'}
+          </span>
+        )}
+        {result.playMode && (
+          <span>
+            玩法：{result.playMode === 'straight' ? '直选（按位，排列一致才算中）' : '组选（不分位）'}
           </span>
         )}
         {result.dlModel ? (
@@ -192,6 +200,15 @@ export default function PredictOutput({
                     </>
                   )}
                 </div>
+                {t.positionSets && t.positionSets.length > 0 && (
+                  <p className="muted compound-position-sets">
+                    每位选号：{t.positionSets.map((set, index) => (
+                      <span key={index} className="compound-position-set">
+                        [{set.map((n) => pad(n)).join(' ')}]
+                      </span>
+                    ))}
+                  </p>
+                )}
                 {t.expanded.length > 0 && (
                   <details className="compound-expand">
                     <summary>
@@ -234,6 +251,17 @@ export default function PredictOutput({
               </p>
             </div>
           </div>
+
+          {special.dlModel && (
+            <p className="muted">
+              {special.label}区已启用独立模型 {special.dlModel.version}
+              （{special.dlModel.epochs} 轮
+              {special.dlModel.trainDraws !== null ? ` · 训练 ${special.dlModel.trainDraws.toLocaleString('zh-CN')} 期` : ''}
+              {special.dlModel.valLoss !== undefined && special.dlModel.valLoss !== null
+                ? ` · 留出集 loss ${special.dlModel.valLoss.toFixed(4)}`
+                : ''}）
+            </p>
+          )}
 
           <div className="predict-special-summary">
             <span className="predict-chip">
@@ -335,8 +363,62 @@ export default function PredictOutput({
         </div>
       )}
 
+      {result.perPositionScores && result.perPositionScores.length > 0 && (
+        <section className="predict-section">
+          <div className="section-heading">
+            <div>
+              <h2>按位评分分布</h2>
+              <p>数字型彩种的每一位各自一个分布；直选要求位位一致。</p>
+            </div>
+          </div>
+          <div className="predict-positions">
+            {result.perPositionScores.map((position) => {
+              const scores = position.perNumberScores.map((s) => s.score);
+              const minScore = Math.min(...scores);
+              const maxScore = Math.max(...scores);
+              const span = maxScore - minScore;
+              return (
+                <div className="predict-position" key={position.position}>
+                  <h3>第 {position.position} 位</h3>
+                  <div
+                    className="predict-heatmap"
+                    role="list"
+                    aria-label={`第 ${position.position} 位评分`}
+                  >
+                    {position.perNumberScores.map((s) => {
+                      const intensity = span > 1e-9 ? (s.score - minScore) / span : 0.5;
+                      const bg = `color-mix(in srgb, var(--crimson) ${Math.round(10 + intensity * 62)}%, var(--surface-raised))`;
+                      return (
+                        <div
+                          key={s.num}
+                          className="predict-heatmap-cell"
+                          style={{ background: bg }}
+                          role="listitem"
+                          aria-label={`第 ${position.position} 位 号码 ${s.num}，评分 ${s.score.toFixed(3)}`}
+                          title={`第 ${position.position} 位 ${s.num} · 评分 ${s.score.toFixed(3)}`}
+                        >
+                          <span className="heat-num">{pad(s.num)}</span>
+                          <span className="heat-score">{s.score.toFixed(2)}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       <div className="section-heading">
-        <div><h2>主号评分分布</h2><p>颜色深浅表示模型评分相对强弱。</p></div>
+        <div>
+          <h2>主号评分分布</h2>
+          <p>
+            {result.perPositionScores && result.perPositionScores.length > 0
+              ? '各位置折叠后的整体号码热度（供参考）。'
+              : '颜色深浅表示模型评分相对强弱。'}
+          </p>
+        </div>
       </div>
       <div
         className="predict-heatmap"

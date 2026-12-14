@@ -3,25 +3,27 @@
 // 用法：
 //   npm run model:bundle -- ssq
 //   npm run model:bundle -- ssq --out D:/backup/ssq-model.zip
+//   npm run model:bundle -- ssq --zone special      （打包特别号区模型）
 //
-// 产物默认写到 data/models/lottery-model-<彩种>-<时间>.zip，
+// 产物默认写到 data/models/lottery-model-<彩种>[-special]-<时间>.zip，
 // 上传到服务器的 /admin/train 页面即可导入。
 
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { loadEnvFiles } from '../src/lib/mcp/load-env';
 import { GAME_META } from '../src/lib/predict/game-meta';
-import { MODELS_DIR } from '../src/lib/predict/model-paths';
+import { MODELS_DIR, type ModelZone } from '../src/lib/predict/model-paths';
 import { exportModelBundle, ModelBundleError } from '../src/lib/train/model-bundle';
 import type { GameCode } from '../app/lib/games';
 
 function usage(): string {
   return [
-    '用法：npm run model:bundle -- <彩种> [--out <zip 路径>]',
+    '用法：npm run model:bundle -- <彩种> [--out <zip 路径>] [--zone main|special]',
     `可用彩种：${Object.keys(GAME_META).join(' / ')}`,
     '',
     '示例：',
     '  npm run model:bundle -- ssq',
+    '  npm run model:bundle -- ssq --zone special',
     '  npm run model:bundle -- ssq --out D:/backup/ssq-model.zip',
   ].join('\n');
 }
@@ -39,12 +41,14 @@ function stamp(now: Date): string {
 
 interface ParsedArgs {
   gameCode: GameCode;
+  zone: ModelZone;
   outputPath: string;
 }
 
 function parseArgs(argv: string[]): ParsedArgs {
   let code: string | null = null;
   let output: string | null = null;
+  let zone: ModelZone = 'main';
 
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index]!;
@@ -60,6 +64,23 @@ function parseArgs(argv: string[]): ParsedArgs {
       if (output.length === 0) throw new Error('--out 需要提供一个输出路径');
       continue;
     }
+    if (arg === '--zone') {
+      const value = argv[index + 1];
+      if (value !== 'main' && value !== 'special') {
+        throw new Error('--zone 只支持 main / special');
+      }
+      zone = value;
+      index += 1;
+      continue;
+    }
+    if (arg.startsWith('--zone=')) {
+      const value = arg.slice('--zone='.length).trim();
+      if (value !== 'main' && value !== 'special') {
+        throw new Error('--zone 只支持 main / special');
+      }
+      zone = value;
+      continue;
+    }
     if (arg.startsWith('--')) throw new Error(`未知参数：${arg}`);
     if (code !== null) throw new Error('只能指定一个彩种');
     code = arg;
@@ -69,9 +90,11 @@ function parseArgs(argv: string[]): ParsedArgs {
   if (!isKnownGame(code)) throw new Error(`未知彩种：${code}`);
 
   const now = new Date();
+  const suffix = zone === 'special' ? '-special' : '';
   return {
     gameCode: code,
-    outputPath: output ?? path.join(MODELS_DIR, `lottery-model-${code}-${stamp(now)}.zip`),
+    zone,
+    outputPath: output ?? path.join(MODELS_DIR, `lottery-model-${code}${suffix}-${stamp(now)}.zip`),
   };
 }
 
@@ -93,11 +116,14 @@ function main(argv: string[]): number {
   }
 
   try {
-    const zip = exportModelBundle(parsed.gameCode);
+    const zip = exportModelBundle(parsed.gameCode, new Date(), parsed.zone);
     const outputDir = path.dirname(parsed.outputPath);
     fs.mkdirSync(outputDir, { recursive: true });
     fs.writeFileSync(parsed.outputPath, zip);
-    console.log(`[model:bundle] ${parsed.gameCode} 模型已打包：${parsed.outputPath}（${zip.length} 字节）`);
+    console.log(
+      `[model:bundle] ${parsed.gameCode}（${parsed.zone === 'special' ? '特别号区' : '主号区'}）`
+      + `模型已打包：${parsed.outputPath}（${zip.length} 字节）`,
+    );
     console.log('[model:bundle] 把该 ZIP 上传到服务器 /admin/train 页面即可导入。');
     return 0;
   } catch (error) {

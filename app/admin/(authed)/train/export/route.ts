@@ -5,6 +5,7 @@ import { clientIp } from '../../../../../src/lib/auth/client-ip';
 import { writeAudit } from '../../../../../src/lib/audit';
 import { GAME_META } from '../../../../../src/lib/predict/game-meta';
 import { exportModelBundle, ModelBundleError } from '../../../../../src/lib/train/model-bundle';
+import type { ModelZone } from '../../../../../src/lib/predict/model-paths';
 import type { GameCode } from '../../../../lib/games';
 
 export const runtime = 'nodejs';
@@ -24,7 +25,7 @@ function stamp(now: Date): string {
     + `-${pad(now.getHours())}${pad(now.getMinutes())}`;
 }
 
-/** GET /admin/train/export?game=ssq —— 下载单彩种模型 ZIP（仅管理员）。 */
+/** GET /admin/train/export?game=ssq[&zone=special] —— 下载单彩种模型 ZIP（仅管理员）。 */
 export async function GET(request: NextRequest): Promise<Response> {
   const session = await getAdminSession();
   if (!session) return forbiddenResponse();
@@ -33,17 +34,22 @@ export async function GET(request: NextRequest): Promise<Response> {
   if (!Object.prototype.hasOwnProperty.call(GAME_META, game)) {
     return json({ ok: false, error: 'unknown_game' }, 400);
   }
+  const zoneParam = request.nextUrl.searchParams.get('zone') ?? 'main';
+  if (zoneParam !== 'main' && zoneParam !== 'special') {
+    return json({ ok: false, error: 'invalid_params', message: 'zone 只支持 main / special' }, 400);
+  }
+  const zone: ModelZone = zoneParam;
 
   try {
-    const zip = exportModelBundle(game as GameCode);
-    const fileName = `lottery-model-${game}-${stamp(new Date())}.zip`;
+    const zip = exportModelBundle(game as GameCode, new Date(), zone);
+    const fileName = `lottery-model-${game}${zone === 'special' ? '-special' : ''}-${stamp(new Date())}.zip`;
     await writeAudit(pool, {
       actorId: session.userId,
       actorEmail: session.email,
       action: 'model.export',
       targetType: 'game',
       targetId: game,
-      detail: `file=${fileName} bytes=${zip.length}`,
+      detail: `zone=${zone} file=${fileName} bytes=${zip.length}`,
       ip: await clientIp(),
     });
     return new Response(new Uint8Array(zip), {

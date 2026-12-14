@@ -85,6 +85,8 @@ export class DlProvider implements ScoringProvider {
   async score(input: ScoringInput): Promise<number[]> {
     const { draws, maxNum } = input;
     const N = maxNum;
+    const positions = input.positions && input.positions > 1 ? input.positions : 1;
+    const flatSize = positions * N;
 
     // Try lazy-load model
     if (!this.model && this.loadAttempts < MAX_LOAD_ATTEMPTS) {
@@ -97,24 +99,47 @@ export class DlProvider implements ScoringProvider {
     }
 
     if (this.model) {
+      // 拓扑与调用方要求的形状必须一致：数字型彩种切换成按位建模后，
+      // 旧的袋模型（多层 multi-hot）不能继续拿去当分位模型用 —— 输出宽度
+      // 都不一样，硬喂只会得到形状错误，不如明确说明「没有可用模型」。
+      const modelArch = this.meta?.arch ?? 'bag';
+      const expectedArch = positions > 1 ? 'positional' : 'bag';
+      if (modelArch !== expectedArch) {
+        console.warn(
+          `[DlProvider ${this.gameCode}] 模型编码方式不匹配（模型 ${modelArch}，需要 ${expectedArch}），按均匀分布参与融合`,
+        );
+        return this.uniformFallback(flatSize);
+      }
+
       try {
-        // Build sequence: most recent L=20 draws, multi-hot
         const L = 20;
         const seq = draws.slice(-L);
+        const width = positions > 1 ? positions * N : N + 1;
         const matrix: number[][] = [];
         for (const draw of seq) {
-          const row = new Array(N + 1).fill(0);
-          for (const num of draw) {
-            if (num >= 1 && num <= N) row[num]! = 1;
+          const row = new Array(width).fill(0);
+          if (positions > 1) {
+            for (let position = 0; position < positions; position++) {
+              const num = draw[position];
+              if (num === undefined || num < 1 || num > N) continue;
+              row[position * N + (num - 1)] = 1;
+            }
+          } else {
+            for (const num of draw) {
+              if (num >= 1 && num <= N) row[num] = 1;
+            }
           }
           matrix.push(row);
         }
         // Pad if fewer than L draws
-        while (matrix.length < L) matrix.unshift(new Array(N + 1).fill(0));
+        while (matrix.length < L) matrix.unshift(new Array(width).fill(0));
 
         const logits = await this.model.predict(matrix);
-        // logits is [1, N+1]; return [N] (1-indexed)
-        // Apply softmax downstream - here we return raw logits
+        if (positions > 1) {
+          const out = logits[0]!.slice(0, flatSize);
+          return out;
+        }
+        // Bag: output is [1, N+1]，0 号位是占位，返回 1..N。
         const out = logits[0]!.slice(1, N + 1);
         return out;
       } catch (e) {
@@ -126,7 +151,7 @@ export class DlProvider implements ScoringProvider {
     // 之前用随机 Dirichlet 采样，会让每次点击「生成号码分析」得到不同结果，
     // 在 30% 权重下相当于给推荐组合注入随机噪声。均匀分布代表「无信息」，
     // 至少保证同一份数据、同一套参数得到可复现的输出。
-    return this.uniformFallback(N);
+    return this.uniformFallback(flatSize);
   }
 
   version(): string {

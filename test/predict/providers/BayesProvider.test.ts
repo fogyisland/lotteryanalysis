@@ -55,4 +55,32 @@ describe('BayesProvider', () => {
     const out = await provider.score({ gameCode: 'ssq', draws: [[1, 2, 3]], maxNum: 33 });
     expect(out).toHaveLength(33);
   });
+
+  it('按位建模：positions > 1 时返回分位分布，每一片各自归一', async () => {
+    const draws = [
+      [1, 2, 3],
+      [1, 2, 3],
+      [4, 5, 6],
+    ];
+    const out = await provider.score({ gameCode: '3d', draws, maxNum: 10, positions: 3 });
+    expect(out).toHaveLength(30);
+    for (let position = 0; position < 3; position++) {
+      const slice = out.slice(position * 10, position * 10 + 10);
+      const sum = slice.reduce((a, b) => a + b, 0);
+      expect(sum).toBeCloseTo(1, 8);
+    }
+
+    // 第 1 位：1 出现两次、4 只出现一次 → 1 更高（频次 + 时间衰减都占优）。
+    expect(out[0]!).toBeGreaterThan(out[3]!);
+    // 第 2 位历史上只出现过 2：最高分必须是 2（idx 1），不能被第 1 位的 1 串味。
+    const second = out.slice(10, 20);
+    expect(second.indexOf(Math.max(...second))).toBe(1);
+  });
+
+  it('positions 缺省时仍是袋模型（整体分布）', async () => {
+    const draws = [[1, 2, 3], [1, 2, 3], [4, 5, 6]];
+    const bag = await provider.score({ gameCode: '3d', draws, maxNum: 10 });
+    expect(bag).toHaveLength(10);
+    expect(bag.reduce((a, b) => a + b, 0)).toBeCloseTo(1, 8);
+  });
 });

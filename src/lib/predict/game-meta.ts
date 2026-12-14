@@ -25,6 +25,12 @@ export interface GameMeta {
    * 所以数字型彩种不能套用「一注内号码互异」的约束。
    */
   allowRepeats: boolean;
+  /** 主号是否按位（直选）：3D / 排列3 / 排列5 / 七星彩。 */
+  positional: boolean;
+  /** 是否支持组选玩法；false 时数字型彩种强制按位（排列5 / 七星彩）。 */
+  groupPlay: boolean;
+  /** 特别号与主号互斥（七乐彩特别号从剩余号码里摇出）。 */
+  specialExcludesMain: boolean;
 }
 
 function toGameMeta(def: (typeof CATALOG)[number]): GameMeta {
@@ -38,6 +44,9 @@ function toGameMeta(def: (typeof CATALOG)[number]): GameMeta {
     ruleRanges: def.ruleRanges,
     baguaApplicable: def.baguaApplicable,
     allowRepeats: def.allowRepeats ?? false,
+    positional: def.positional ?? false,
+    groupPlay: def.groupPlay ?? false,
+    specialExcludesMain: def.specialExcludesMain ?? false,
   };
 }
 

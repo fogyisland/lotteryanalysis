@@ -32,11 +32,12 @@ import {
   listUsableModels,
   MAX_MODEL_VERSIONS,
 } from './model-versions';
-import { listModelVersions } from './model-paths';
-import { softmaxWithTemperature } from './normalize';
+import { listModelVersions, type ModelZone } from './model-paths';
+import { normalizeLogits, scoreShape, straightHitCount, brierScoreShaped } from './shape';
 import { GAME_META } from './game-meta';
 import { multisetHitCount } from './match';
 import type { GameCode } from '../../../app/lib/games';
+import type { PlayMode } from './types';
 
 /** 一次预测里记录每个版本的前几组推荐。 */
 const RECORDED_COMBO_COUNT = 3;
@@ -83,6 +84,10 @@ export interface VersionPredictionInput {
   precomputedLogits?: Record<string, number[]>;
   /** 号码下界（数字型彩种 3D/排列3/排列5/七星彩 是 0）。 */
   mainMin: number;
+  /** 按位建模的位数；缺省 1 = 袋模型。 */
+  positions?: number;
+  /** 记录组合时使用的玩法口径（直选按位拼接，组选折叠成多重集）。 */
+  playMode?: PlayMode;
   specialPicks: number[];
   /**
    * 这次预测针对的期号（还没开奖时先记下来）。
@@ -119,8 +124,14 @@ export function brierScore(
   probabilities: number[],
   actualNumbers: number[],
   mainMin: number,
+  positions: number = 1,
 ): number | null {
   if (probabilities.length === 0) return null;
+  if (positions > 1) {
+    const shape = scoreShape(probabilities.length / positions, positions);
+    const indexed = actualNumbers.map((value) => value - mainMin + 1);
+    return brierScoreShaped(probabilities, indexed, shape);
+  }
   const actual = new Set(actualNumbers);
   let sum = 0;
   for (let index = 0; index < probabilities.length; index++) {
@@ -166,6 +177,7 @@ export async function recordVersionPredictions(
             draws: input.draws,
             maxNum: input.maxNum,
             pickCount: input.pickCount,
+            positions: input.positions,
           });
         } finally {
           // 必须释放引用：DlProvider 的模型是**进程级共享**的，只断引用不销毁
@@ -175,8 +187,15 @@ export async function recordVersionPredictions(
         }
       }
 
-      const probabilities = softmaxWithTemperature(logits, EVAL_TEMPERATURE);
-      const combos = topCombosFromScores(logits, input.mainMin, input.pickCount);
+      const shape = scoreShape(input.maxNum, input.positions);
+      const probabilities = normalizeLogits(logits, shape, EVAL_TEMPERATURE);
+      const combos = topCombosFromScores(
+        probabilities,
+        input.mainMin,
+        input.pickCount,
+        input.positions ?? 1,
+        input.playMode ?? 'straight',
+      );
 
       await db.query(
         `INSERT INTO model_predictions
@@ -211,8 +230,35 @@ function topCombosFromScores(
   scores: number[],
   mainMin: number,
   pickCount: number,
+  positions: number,
+  playMode: PlayMode,
 ): number[][] {
-  const ranked = scores
+  if (positions > 1 && playMode === 'straight') {
+    const poolSize = scores.length / positions;
+    const combo: number[] = [];
+    for (let position = 0; position < positions; position++) {
+      const start = position * poolSize;
+      let bestIndex = 0;
+      for (let i = 1; i < poolSize; i++) {
+        if (scores[start + i]! > scores[start + bestIndex]!) bestIndex = i;
+      }
+      combo.push(mainMin + bestIndex);
+    }
+    return [combo];
+  }
+
+  const poolSize = positions > 1 ? scores.length / positions : scores.length;
+  const bag = positions > 1
+    ? new Array(poolSize).fill(0).map((_, index) => {
+      let sum = 0;
+      for (let position = 0; position < positions; position++) {
+        sum += scores[position * poolSize + index]!;
+      }
+      return sum;
+    })
+    : scores;
+
+  const ranked = bag
     .map((score, index) => ({ num: mainMin + index, score }))
     .sort((a, b) => b.score - a.score)
     .slice(0, pickCount)
@@ -248,7 +294,10 @@ interface DrawRow {
  * 返回本次打分的条数。
  */
 export async function evaluatePendingPredictions(db: Db, gameCode: GameCode): Promise<number> {
-  const mainMin = GAME_META[gameCode]?.mainMin ?? 1;
+  const meta = GAME_META[gameCode];
+  const mainMin = meta?.mainMin ?? 1;
+  const positional = meta?.positional ?? false;
+  const positions = positional ? meta.mainPick : 1;
 
   const [pendingRows] = await db.query(
     `SELECT id, version, is_current, predicted_at, top_combos, special_picks, probabilities
@@ -290,15 +339,16 @@ export async function evaluatePendingPredictions(db: Db, gameCode: GameCode): Pr
     try {
       const combos = JSON.parse(prediction.top_combos) as number[][];
       const top1 = combos[0] ?? [];
-      // 多重集比对：数字型彩种走组选，命中数要算重复位。
-      hits = multisetHitCount(top1, actualMain);
+      // 数字型彩种按位直选：位置与数字同时相同才算命中。
+      // 非数字型彩种仍按多重集（一注内互异，等价于集合）。
+      hits = positional ? straightHitCount(top1, actualMain) : multisetHitCount(top1, actualMain);
       if (prediction.special_picks) {
         const picks = JSON.parse(prediction.special_picks) as number[];
         specialHit = picks.some((num) => actualSpecial.includes(num));
       }
       if (prediction.probabilities) {
         const probs = JSON.parse(prediction.probabilities) as number[];
-        if (Array.isArray(probs)) brier = brierScore(probs, actualMain, mainMin);
+        if (Array.isArray(probs)) brier = brierScore(probs, actualMain, mainMin, positions);
       }
     } catch (error) {
       console.error('[model-eval] 解析预测记录失败：', error);
@@ -369,9 +419,21 @@ export async function selectVersionsToKeep(
   gameCode: GameCode,
   keep: number = MAX_MODEL_VERSIONS,
   recentToKeep: number = 3,
+  zone: ModelZone = 'main',
 ): Promise<{ keep: string[]; remove: string[] }> {
-  const versions = listModelVersions(gameCode); // 新的在前
+  const versions = listModelVersions(gameCode, zone); // 新的在前
   if (versions.length <= keep) return { keep: versions, remove: [] };
+
+  const protectedCount = Math.min(recentToKeep, keep);
+  const protectedVersions = versions.slice(0, protectedCount);
+
+  // 特别号区的版本没有单独的预测记录（model_predictions 只记主号区），
+  // 没有评分可参考，只能按「最近的几个」保留。
+  if (zone === 'special') {
+    const kept = protectedVersions;
+    const keptSet = new Set(kept);
+    return { keep: kept, remove: versions.filter((v) => !keptSet.has(v)) };
+  }
 
   const [rows] = await db.query(
     `SELECT version,
@@ -392,10 +454,7 @@ export async function selectVersionsToKeep(
     });
   }
 
-  const protectedCount = Math.min(recentToKeep, keep);
-  const protectedVersions = versions.slice(0, protectedCount);
   const rest = versions.slice(protectedCount);
-
   const ranked = [...rest].sort((a, b) => {
     const sa = scores.get(a);
     const sb = scores.get(b);

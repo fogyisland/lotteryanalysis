@@ -22,6 +22,11 @@ export interface TrainJobOptions {
   trigger?: string;
   /** 触发它的训练计划代码（quick/daily/full…）。同时冗余写进 plan_code 列。 */
   planCode?: string;
+  /**
+   * 训练分区：缺省主号区；'special' = 特别号区（蓝球 / 后区 / 特别号）。
+   * 两个分区是两份独立模型、两套版本历史。
+   */
+  zone?: 'main' | 'special';
 }
 
 export interface TrainJob {

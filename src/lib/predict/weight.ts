@@ -3,6 +3,7 @@
 // Adaptive: walks back K draws, computes Brier Score per provider, then softmax inverse mapping.
 
 import type { ManualWeights, ScoringProvider } from './types';
+import { brierScoreShaped, normalizeLogits } from './shape';
 
 export function manualWeights(cfg: ManualWeights): ManualWeights {
   const EPS = 1e-6;
@@ -19,7 +20,21 @@ export function manualWeights(cfg: ManualWeights): ManualWeights {
 
 // Brier Score: BS_m = (1/K) Σ_t Σ_i (P_m,t(i) - y_t,i)²
 // y_t,i ∈ {0,1}: did number i appear in draw at time t?
-export function brierScore(predictions: number[], actualDraw: number[]): number {
+// positions > 1 时按位判定（每位只有一个数字命中）。
+export function brierScore(
+  predictions: number[],
+  actualDraw: number[],
+  positions: number = 1,
+): number {
+  if (positions > 1) {
+    const poolSize = predictions.length / positions;
+    return brierScoreShaped(predictions, actualDraw, {
+      positions,
+      poolSize,
+      flatSize: positions * poolSize,
+    });
+  }
+
   const actualSet = new Set(actualDraw);
   let sum = 0;
   for (let i = 0; i < predictions.length; i++) {
@@ -37,12 +52,14 @@ export async function adaptiveWeights(
   draws: number[][],
   maxNum: number,
   gamma: number,
-  K: number
+  K: number,
+  positions: number = 1,
 ): Promise<ManualWeights> {
   if (gamma <= 0) throw new Error('adaptiveWeights: gamma must be > 0');
   if (K < 50) throw new Error('adaptiveWeights: K must be >= 50');
 
   const N = Math.min(K, draws.length - 1);
+  const shape = { positions: positions > 1 ? positions : 1, poolSize: maxNum, flatSize: (positions > 1 ? positions : 1) * maxNum };
 
   // For each provider, compute predictions for t = 1..N
   // Bayesian and Markov are cheap; compute individually.
@@ -50,24 +67,26 @@ export async function adaptiveWeights(
   const providerNames = ['bayes', 'markov', 'dl'] as const;
   const brierSums: Record<typeof providerNames[number], number> = { bayes: 0, markov: 0, dl: 0 };
 
-  // DL: single inference on full history
-  const dlFullPred = await providers.dl.score({ gameCode: gameCode as any, draws, maxNum });
+  // DL: single inference on full history，先按统一温度标定成概率分布再算 Brier。
+  // 模型输出是 logits，直接拿 logits 算 Brier 会得到无意义的负数误差。
+  const dlFullRaw = await providers.dl.score({ gameCode: gameCode as any, draws, maxNum, positions });
+  const dlFullPred = normalizeLogits(dlFullRaw, shape, 1.0);
 
   for (let t = 1; t <= N; t++) {
     const history = draws.slice(0, draws.length - t);
     const actualDraw = draws[draws.length - t]!;
 
-    const bayesPred = await providers.bayes.score({ gameCode: gameCode as any, draws: history, maxNum });
-    const markovPred = await providers.markov.score({ gameCode: gameCode as any, draws: history, maxNum });
+    const bayesPred = await providers.bayes.score({ gameCode: gameCode as any, draws: history, maxNum, positions });
+    const markovPred = await providers.markov.score({ gameCode: gameCode as any, draws: history, maxNum, positions });
 
     // DL: apply time decay to full-history prediction
     const tau = 100;
     const decay = Math.exp(-t / tau);
     const dlPred = dlFullPred.map((s) => s * decay);
 
-    brierSums.bayes += brierScore(bayesPred, actualDraw);
-    brierSums.markov += brierScore(markovPred, actualDraw);
-    brierSums.dl += brierScore(dlPred, actualDraw);
+    brierSums.bayes += brierScore(bayesPred, actualDraw, shape.positions);
+    brierSums.markov += brierScore(markovPred, actualDraw, shape.positions);
+    brierSums.dl += brierScore(dlPred, actualDraw, shape.positions);
   }
 
   const bsAvg = {
@@ -107,4 +126,21 @@ export function twoWayWeightsFromBrier(
     return { bayes: 0.5, markov: 0.5 };
   }
   return { bayes: eb / total, markov: em / total };
+}
+
+/**
+ * 三路模型的 Brier 自适应权重（特别号区接入独立 DL 模型后用）。
+ */
+export function threeWayWeightsFromBrier(
+  bs: { bayes: number; markov: number; dl: number },
+  gamma: number,
+): { bayes: number; markov: number; dl: number } {
+  const eb = Math.exp(-gamma * bs.bayes);
+  const em = Math.exp(-gamma * bs.markov);
+  const ed = Math.exp(-gamma * bs.dl);
+  const total = eb + em + ed;
+  if (!(total > 0) || !Number.isFinite(total)) {
+    return { bayes: 1 / 3, markov: 1 / 3, dl: 1 / 3 };
+  }
+  return { bayes: eb / total, markov: em / total, dl: ed / total };
 }

@@ -304,6 +304,10 @@ export function parseTrainingMeta(modelJsonRaw: string): ModelTrainingMeta | nul
   // 必填字段缺一不可：宁可返回 null，也不要拼出一个半残的「出处」。
   if (!gameCode || !version || !trainedAt || epochs === null || batchSize === null) return null;
 
+  const arch = record.arch === 'positional' ? 'positional' : record.arch === 'bag' ? 'bag' : undefined;
+  const zone = record.zone === 'special' ? 'special' : record.zone === 'main' ? 'main' : undefined;
+  const positions = num('positions');
+
   return {
     gameCode,
     version,
@@ -313,6 +317,10 @@ export function parseTrainingMeta(modelJsonRaw: string): ModelTrainingMeta | nul
     finalLoss: num('finalLoss'),
     dataSnapshot: str('dataSnapshot'),
     trainDraws: num('trainDraws'),
+    ...(arch ? { arch } : {}),
+    ...(positions !== null && positions > 0 ? { positions } : {}),
+    ...(num('valLoss') !== null ? { valLoss: num('valLoss')! } : {}),
+    ...(zone ? { zone } : {}),
   };
 }
 

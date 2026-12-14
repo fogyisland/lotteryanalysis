@@ -25,14 +25,33 @@ import { setPriority } from 'node:os';
 import { loadEnvFiles, PLATFORM_ENV_FILE } from '../src/lib/mcp/load-env';
 import { GAME_META } from '../src/lib/predict/game-meta';
 import { getTrustedHistoryFrom } from '../src/lib/lottery/catalog';
-import { MODELS_DIR, MODELS_HISTORY_DIR, modelPath, weightsPath } from '../src/lib/predict/model-paths';
+import {
+  MODELS_DIR,
+  MODELS_HISTORY_DIR,
+  modelPath,
+  weightsPath,
+  zoneModelPath,
+  zoneWeightsPath,
+  historyModelPath,
+  historyWeightsPath,
+  type ModelZone,
+} from '../src/lib/predict/model-paths';
 import { makeVersion, deleteModelVersion, MAX_MODEL_VERSIONS } from '../src/lib/predict/model-versions';
-import { loadTf, saveModelToDir, withTrainingMeta } from '../src/lib/predict/tf';
+import {
+  loadTf,
+  saveModelToDir,
+  withTrainingMeta,
+  loadLayersModelFromFile,
+  readTrainingMeta,
+} from '../src/lib/predict/tf';
+import { normalizeLogits, scoreShape, brierScoreShaped } from '../src/lib/predict/shape';
+import { getSpecialZone } from '../src/lib/predict/special';
 import { deriveSeed, withSeededRandom } from '../src/lib/train/reproducible';
 import { CpuGuard, maxCpuRatioFromEnv } from '../src/lib/train/cpu-guard';
 import { checkTrainingBackend, slowBackendAllowed, SLOW_BACKEND_NOTICE } from '../src/lib/train/backend';
 import type { Db } from '../src/lib/db/client';
 import type { ModelTrainingMeta } from '../src/lib/predict/types';
+import type { LayersModel, Tensor } from '@tensorflow/tfjs';
 import {
   DEFAULT_BATCH_SIZE, DEFAULT_EPOCHS, TrainArgsError, parseTrainArgs, type TrainArgs,
 } from '../src/lib/train/args';
@@ -133,6 +152,265 @@ interface TrainOneOptions {
   allowSlowBackend?: boolean;
   /** 训练日志镜像文件的路径（命令行 --log-file）；记进训练记录用。 */
   logFile?: string | null;
+  /**
+   * 训练分区。
+   *
+   *   · 'main'（缺省）—— 主号区。数字型彩种（3D / 排列3 / 排列5 / 七星彩）
+   *     按位训练（arch='positional'），其余彩种是袋模型。
+   *   · 'special' —— 特别号区（双色球蓝球 / 大乐透后区 / 七乐彩特别号），
+   *     与主号区完全独立的一份模型、一套版本历史。
+   */
+  zone?: ModelZone;
+}
+
+/** 一次训练的目标分区：号码范围、取号个数、编码方式与数据列。 */
+interface TrainZoneSpec {
+  zone: ModelZone;
+  min: number;
+  max: number;
+  /** 每期取号个数（袋模型的 multi-hot 与特别号的 pickCount）。 */
+  pick: number;
+  /** 按位位数；1 = 袋模型。 */
+  positions: number;
+  label: string;
+  column: 'numbers_main' | 'numbers_special';
+}
+
+/**
+ * 解析训练目标分区。
+ *
+ * 特别号区**始终是袋模型**：蓝球 1 个、大乐透后区 2 个，号码之间没有顺序，
+ * 按位建模只会把「两个号各自独立」这个假设推得更极端，没有意义。
+ */
+function resolveTrainZone(gameCode: GameCode, zone: ModelZone): TrainZoneSpec {
+  const meta = GAME_META[gameCode];
+  if (!meta) throw new Error(`未知彩种：${gameCode}`);
+
+  if (zone === 'special') {
+    const special = getSpecialZone(gameCode);
+    if (!special) throw new Error(`${gameCode} 没有特别号分区，无法训练特别号模型`);
+    return {
+      zone,
+      min: special.min,
+      max: special.max,
+      pick: special.pickCount,
+      positions: 1,
+      label: special.label,
+      column: 'numbers_special',
+    };
+  }
+
+  return {
+    zone,
+    min: meta.mainMin,
+    max: meta.mainMax,
+    pick: meta.mainPick,
+    positions: meta.positional ? meta.mainPick : 1,
+    label: '主号',
+    column: 'numbers_main',
+  };
+}
+
+/** 训练用的滑动窗口数据集（扁平存放，见 trainOne 里的内存说明）。 */
+interface WindowDataset {
+  xData: Float32Array;
+  yData: Float32Array;
+  windowSize: number;
+  featureWidth: number;
+}
+
+function encodeBag(numbers: readonly number[], maxNum: number, target: Float32Array, base: number): void {
+  for (const num of numbers) {
+    if (num >= 1 && num <= maxNum) target[base + num] = 1;
+  }
+}
+
+function encodePositional(
+  numbers: readonly number[],
+  maxNum: number,
+  positions: number,
+  target: Float32Array,
+  base: number,
+): void {
+  for (let position = 0; position < positions; position++) {
+    const num = numbers[position];
+    if (num === undefined || num < 1 || num > maxNum) continue;
+    target[base + position * maxNum + (num - 1)] = 1;
+  }
+}
+
+/**
+ * 构造滑动窗口特征与标签。
+ *
+ * 袋模型：宽度 = maxNum+1（0 号位占位，与推理端保持同一编码）；
+ * 按位模型：宽度 = 位数 × maxNum（每位一个 one-hot，没有占位位）。
+ */
+function buildWindows(draws: number[][], maxNum: number, positions: number): WindowDataset {
+  const windowSize = draws.length - SEQUENCE_LENGTH;
+  if (windowSize <= 0) {
+    throw new Error(`历史不足：${draws.length} 期 < 序列长度 ${SEQUENCE_LENGTH + 1}`);
+  }
+  const featureWidth = positions > 1 ? positions * maxNum : maxNum + 1;
+  const xData = new Float32Array(windowSize * SEQUENCE_LENGTH * featureWidth);
+  const yData = new Float32Array(windowSize * featureWidth);
+
+  for (let i = 0; i < windowSize; i++) {
+    const xBase = i * SEQUENCE_LENGTH * featureWidth;
+    for (let s = 0; s < SEQUENCE_LENGTH; s++) {
+      const rowBase = xBase + s * featureWidth;
+      const numbers = draws[i + s]!;
+      if (positions > 1) {
+        encodePositional(numbers, maxNum, positions, xData, rowBase);
+      } else {
+        encodeBag(numbers, maxNum, xData, rowBase);
+      }
+    }
+    const yBase = i * featureWidth;
+    const label = draws[i + SEQUENCE_LENGTH]!;
+    if (positions > 1) {
+      encodePositional(label, maxNum, positions, yData, yBase);
+    } else {
+      encodeBag(label, maxNum, yData, yBase);
+    }
+  }
+
+  return { xData, yData, windowSize, featureWidth };
+}
+
+/**
+ * 用模型在留出集上算 Brier 校准分（越小越好）。
+ *
+ * 与线上推理同一套口径：模型输出是 logits，先按形状归一化（按位模型逐位
+ * softmax）再与真实号码比对，这样「训练时的取舍」和「用户看到的融合」
+ * 衡量的是同一件事。
+ */
+async function modelHoldoutBrier(
+  model: LayersModel,
+  xVal: Tensor,
+  draws: number[][],
+  firstLabelIndex: number,
+  maxNum: number,
+  positions: number,
+): Promise<number | null> {
+  const shape = scoreShape(maxNum, positions);
+  const raw = model.predict(xVal);
+  const tensor = Array.isArray(raw) ? raw[0] : raw;
+  if (!tensor) return null;
+
+  try {
+    const rows = (await tensor.array()) as number[][];
+    if (!Array.isArray(rows) || rows.length === 0) return null;
+    let sum = 0;
+    let counted = 0;
+    for (let i = 0; i < rows.length; i++) {
+      const actual = draws[firstLabelIndex + i];
+      if (!actual) break;
+      const slice = positions > 1
+        ? rows[i]!.slice(0, shape.flatSize)
+        : rows[i]!.slice(1, maxNum + 1);
+      const probs = normalizeLogits(slice, shape, 1.0);
+      sum += brierScoreShaped(probs, actual, shape);
+      counted += 1;
+    }
+    return counted > 0 ? sum / counted : null;
+  } finally {
+    tensor.dispose();
+  }
+}
+
+/**
+ * 改写 model.json 的 weightsManifest 指向指定权重文件名，并写入训练元数据。
+ *
+ * 返回新的 JSON 字符串（不落盘）：同一份拓扑要分别存成「历史版本」与
+ * 「当前模型」两份，两者的权重文件名不同（历史用 <version>-weights.bin，
+ * 当前用 <彩种>[-special]-weights.bin）。
+ */
+function writeNamedModel(
+  modelJsonPath: string,
+  weightFileName: string,
+  trainingMeta: ModelTrainingMeta,
+): string {
+  const raw: unknown = JSON.parse(fs.readFileSync(modelJsonPath, 'utf8'));
+  const manifest = (raw as { weightsManifest?: Array<{ paths?: string[] }> }).weightsManifest;
+  if (Array.isArray(manifest)) {
+    for (const group of manifest) {
+      if (Array.isArray(group.paths) && group.paths.length > 0) {
+        group.paths = [weightFileName];
+      }
+    }
+  }
+  return withTrainingMeta(JSON.stringify(raw), trainingMeta);
+}
+
+interface PromoteParams {
+  currentModelPath: string;
+  candidateArch: 'bag' | 'positional';
+  candidateBrier: number | null;
+  xValTensor: Tensor;
+  draws: number[][];
+  firstValLabelIndex: number;
+  maxNum: number;
+  positions: number;
+}
+
+/**
+ * 是否把候选模型晋升为 current。
+ *
+ * 判据是**留出集 Brier**（与线上融合同一套口径），不是训练损失：
+ * 训练损失会奖励过拟合，留出集才能真正回答「这个模型在新数据上准不准」。
+ * 三种情况直接晋升：没有当前模型、当前模型编码方式不匹配（旧袋模型不能给
+ * 按位流水线用）、当前模型评估失败。
+ */
+async function shouldPromote(params: PromoteParams): Promise<boolean> {
+  if (!fs.existsSync(params.currentModelPath)) {
+    console.log('[train-lstm] 没有当前模型，候选模型直接晋升');
+    return true;
+  }
+
+  const currentArch = readTrainingMeta(params.currentModelPath)?.arch ?? 'bag';
+  if (currentArch !== params.candidateArch) {
+    console.log(
+      `[train-lstm] 当前模型编码方式（${currentArch}）与新模型（${params.candidateArch}）不一致，晋升候选模型`,
+    );
+    return true;
+  }
+
+  let currentBrier: number | null = null;
+  try {
+    const currentModel = await loadLayersModelFromFile(params.currentModelPath);
+    try {
+      currentBrier = await modelHoldoutBrier(
+        currentModel,
+        params.xValTensor,
+        params.draws,
+        params.firstValLabelIndex,
+        params.maxNum,
+        params.positions,
+      );
+    } finally {
+      currentModel.dispose();
+    }
+  } catch (error) {
+    console.warn('[train-lstm] 当前模型留出集评估失败，晋升候选模型：', error);
+    return true;
+  }
+
+  const candidateBrier = params.candidateBrier;
+  if (candidateBrier === null) {
+    console.log('[train-lstm] 候选模型留出集评估失败，保留当前模型');
+    return false;
+  }
+  if (currentBrier === null) {
+    console.log('[train-lstm] 当前模型留出集评估无结果，晋升候选模型');
+    return true;
+  }
+
+  const diff = candidateBrier - currentBrier;
+  console.log(
+    `[train-lstm] 留出集 Brier：候选 ${candidateBrier.toFixed(6)}`
+    + ` / 当前 ${currentBrier.toFixed(6)}（差 ${diff.toFixed(6)}）`,
+  );
+  return diff <= 0;
 }
 
 /**
@@ -175,12 +453,12 @@ export async function trainOne(
 
   const epochs = options.epochs ?? DEFAULT_EPOCHS;
   const batchSize = options.batchSize ?? DEFAULT_BATCH_SIZE;
-  const meta = GAME_META[gameCode];
-  if (!meta) throw new Error(`未知彩种：${gameCode}`);
+  const spec = resolveTrainZone(gameCode, options.zone ?? 'main');
 
   // 与推理端保持同一套索引空间：真实号码先映射到 1..N；
   // 数字型彩种（3D/排列3/排列5/七星彩）的 0 也必须保留。
-  const maxNum = meta.mainMax - meta.mainMin + 1;
+  const maxNum = spec.max - spec.min + 1;
+  const positions = spec.positions;
 
   // 优先 tfjs-node 原生后端；平台没有可用 binding 时自动退回纯 JS。
   const { tf, native } = await loadTf();
@@ -204,12 +482,14 @@ export async function trainOne(
   //
   // 目录里标了「可信历史起点」的彩种（大乐透 2014-01-01）要**剔除**更早的期次：
   // 那段上游历史数据已知有系统性号码偏差，拿它训练等于让模型去拟合一段脏数据。
+  //
+  // 训练分区决定读哪一列：主号区读 numbers_main，特别号区读 numbers_special。
   const trustedFrom = getTrustedHistoryFrom(gameCode);
   let rows: unknown;
   try {
     const [queryRows] = await pool.query(
-      `SELECT numbers_main FROM (
-         SELECT numbers_main, draw_date
+      `SELECT ${spec.column} AS numbers FROM (
+         SELECT ${spec.column}, draw_date
          FROM draws
          WHERE game_code = ?${trustedFrom ? ' AND draw_date >= ?' : ''}
          ORDER BY draw_date DESC
@@ -235,17 +515,27 @@ export async function trainOne(
     }
     throw error;
   }
-  const draws = (rows as Array<{ numbers_main: string }>).map((row) => {
+  const draws = (rows as Array<{ numbers: string | null }>).map((row) => {
     try {
-      const parsed: unknown = JSON.parse(row.numbers_main);
+      if (row.numbers === null || row.numbers === undefined) return [];
+      const parsed: unknown = JSON.parse(row.numbers);
       if (!Array.isArray(parsed)) return [];
-      return parsed
+      const indexed = parsed
         .map((item) => Number(item))
         .filter((num) => Number.isFinite(num))
-        .map((num) => num - meta.mainMin + 1)
+        .map((num) => num - spec.min + 1)
         .filter((num) => num >= 1 && num <= maxNum);
+      // 按位模型要求每期位数齐全：缺位的脏数据整期跳过，不然位置会错位。
+      // 特别号区是袋模型、但每期固定取 pick 个（大乐透后区 2 个）：缺号同样跳过，
+      // 否则 multi-hot 少一位会把「这期只摇了一个后区号」当成事实训练进去。
+      if (positions > 1) {
+        if (indexed.length !== positions) return [];
+      } else if (spec.zone === 'special' && indexed.length !== spec.pick) {
+        return [];
+      }
+      return indexed;
     } catch {
-      console.warn(`[train-lstm] ${gameCode} 存在无法解析的 numbers_main，已跳过该期`);
+      console.warn(`[train-lstm] ${gameCode} 存在无法解析的 ${spec.column}，已跳过该期`);
       return [];
     }
   });
@@ -257,8 +547,9 @@ export async function trainOne(
   }
 
   console.log(
-    `[train-lstm] ${gameCode}: ${draws.length} 期，序列长度 ${SEQUENCE_LENGTH}，`
-    + `maxNum=${maxNum}，epochs=${epochs}，batch=${batchSize}`,
+    `[train-lstm] ${gameCode}（${spec.label}${spec.zone === 'special' ? '，特别号区' : ''}）: `
+    + `${draws.length} 期，序列长度 ${SEQUENCE_LENGTH}，`
+    + `maxNum=${maxNum}，位置数=${positions}，epochs=${epochs}，batch=${batchSize}`,
   );
 
   // 输入是 (SEQUENCE_LENGTH, maxNum+1) 多热向量，标签是下一期。
@@ -269,27 +560,34 @@ export async function trainOne(
   // 直接杀掉**（症状：训练跑了约一分钟就没了，日志里什么都看不到，
   // 任务记录只有「pid dead」）。
   // 扁平数组 + 显式 shape：20 MB，且快得多。
-  const windowSize = draws.length - SEQUENCE_LENGTH;
-  const featureWidth = maxNum + 1;
-  const xData = new Float32Array(windowSize * SEQUENCE_LENGTH * featureWidth);
-  const yData = new Float32Array(windowSize * featureWidth);
-  for (let i = 0; i < windowSize; i++) {
-    const sequence = draws.slice(i, i + SEQUENCE_LENGTH);
-    const xBase = i * SEQUENCE_LENGTH * featureWidth;
-    for (let s = 0; s < SEQUENCE_LENGTH; s++) {
-      const rowBase = xBase + s * featureWidth;
-      for (const num of sequence[s]!) {
-        if (num >= 1 && num <= maxNum) xData[rowBase + num] = 1;
-      }
-    }
-    const yBase = i * featureWidth;
-    for (const num of draws[i + SEQUENCE_LENGTH]!) {
-      if (num >= 1 && num <= maxNum) yData[yBase + num] = 1;
-    }
+  const dataset = buildWindows(draws, maxNum, positions);
+
+  // 留出集：最后 10% 的窗口（不超过 500 个）不参与训练，只用来算 Brier。
+  // 没有留出集就无法比较「新模型是否真的比当前模型更准」—— 只看训练损失
+  // 会奖励过拟合，最后推上去的是一个记住历史的模型。
+  const holdoutWindows = Math.min(
+    500,
+    Math.max(20, Math.floor(dataset.windowSize * 0.1)),
+  );
+  const trainWindows = dataset.windowSize - holdoutWindows;
+  if (trainWindows < 50) {
+    throw new Error(
+      `可用训练窗口太少：${trainWindows}（总窗口 ${dataset.windowSize}）—— 历史数据不足`,
+    );
   }
 
-  const xTensor = tf.tensor3d(xData, [windowSize, SEQUENCE_LENGTH, featureWidth]);
-  const yTensor = tf.tensor2d(yData, [windowSize, featureWidth]);
+  const featureWidth = dataset.featureWidth;
+  const trainXData = dataset.xData.subarray(0, trainWindows * SEQUENCE_LENGTH * featureWidth);
+  const trainYData = dataset.yData.subarray(0, trainWindows * featureWidth);
+  const valXData = dataset.xData.subarray(trainWindows * SEQUENCE_LENGTH * featureWidth);
+  const valYData = dataset.yData.subarray(trainWindows * featureWidth);
+
+  const xTensor = tf.tensor3d(trainXData, [trainWindows, SEQUENCE_LENGTH, featureWidth]);
+  const yTensor = tf.tensor2d(trainYData, [trainWindows, featureWidth]);
+  const xValTensor = tf.tensor3d(valXData, [holdoutWindows, SEQUENCE_LENGTH, featureWidth]);
+  // 留出集的标签张量不参与训练，只在需要 tf.evaluate 时用；Brier 由真实号码算。
+  const yValTensor = tf.tensor2d(valYData, [holdoutWindows, featureWidth]);
+  const firstValLabelIndex = trainWindows + SEQUENCE_LENGTH;
 
   // 固定随机源，让训练**可复现**。
   //
@@ -297,11 +595,17 @@ export async function trainOne(
   // 不固定的话，同一份数据、同样参数重训两次，模型权重不同、预测自然不同——
   // 「历史模型跑出来的差异到底是数据变了还是随机性」就永远分不清。
   // 种子由彩种 + 参数 + 数据快照派生：数据或参数变了，种子就变。
+  // 分区与编码方式也进种子：主号区与特别号区是两份独立模型。
   const snapshot = await readDataSnapshot(pool, gameCode);
-  const seed = deriveSeed(`${gameCode}|${epochs}|${batchSize}|${snapshot}`);
+  const seed = deriveSeed(
+    `${gameCode}|${spec.zone}|${positions}|${epochs}|${batchSize}|${snapshot}`,
+  );
 
   // 用对象装最终损失：TS 的控制流分析看不到回调里的赋值，裸变量会被收窄成 null。
-  const metrics: { finalLoss: number | null } = { finalLoss: null };
+  const metrics: { finalLoss: number | null; valLoss: number | null } = {
+    finalLoss: null,
+    valLoss: null,
+  };
   const jobId = options.jobId ?? null;
 
   // CPU 配额：训练是唯一能吃满 CPU 的进程，占空比压到上限之下（默认 90%），
@@ -320,14 +624,16 @@ export async function trainOne(
   }
 
   const model = await withSeededRandom(seed, () => {
-    // 模型：LSTM(64) → Dense(maxNum+1, sigmoid)。
+    // 模型：LSTM(64) → Dense(featureWidth, sigmoid)。
+    // 按位模型的输出是「位数 × maxNum」的扁平分布，每位各自 sigmoid；
+    // 袋模型的输出是 maxNum+1（0 号位占位），与推理端保持一致。
     const m = tf.sequential();
     m.add(tf.layers.lstm({
       units: 64,
-      inputShape: [SEQUENCE_LENGTH, maxNum + 1],
+      inputShape: [SEQUENCE_LENGTH, featureWidth],
       returnSequences: false,
     }));
-    m.add(tf.layers.dense({ units: maxNum + 1, activation: 'sigmoid' }));
+    m.add(tf.layers.dense({ units: featureWidth, activation: 'sigmoid' }));
     m.compile({
       optimizer: tf.train.adam(1e-3),
       loss: 'binaryCrossentropy',
@@ -340,10 +646,13 @@ export async function trainOne(
       model.fit(xTensor, yTensor, {
         epochs,
         batchSize,
+        validationData: [xValTensor, yValTensor],
         callbacks: {
-          onEpochEnd: (epoch: number, logs?: { loss?: number }) => {
+          onEpochEnd: (epoch: number, logs?: { loss?: number; val_loss?: number }) => {
             const loss = logs?.loss;
+            const valLoss = logs?.val_loss;
             if (typeof loss === 'number' && Number.isFinite(loss)) metrics.finalLoss = loss;
+            if (typeof valLoss === 'number' && Number.isFinite(valLoss)) metrics.valLoss = valLoss;
             const step = epoch + 1;
 
             // ⚠ **每轮都写一行日志**（不是每 10 轮）。
@@ -387,84 +696,81 @@ export async function trainOne(
       // 版本号带时间戳前缀（按名字即可排序）+ jobUuid。
       // 提前算：它要写进 model.json 的 trainingMeta，模型才自带出处。
       const version = makeVersion(jobId, new Date());
+      const currentModelPath = zoneModelPath(gameCode, spec.zone);
+      const currentWeightsPath = zoneWeightsPath(gameCode, spec.zone);
 
-      // 把 weightsManifest 的相对路径改成推理端约定的 <gameCode>-weights.bin，
-      // 同时把训练元数据写进 model.json —— 模型自带出处，前端才能说清
-      // 「这次预测用的是哪个模型、那模型训得怎么样、用的数据到哪一期」。
-      const weightFileName = `${gameCode}-weights.bin`;
-      const raw: unknown = JSON.parse(fs.readFileSync(tmpModelJsonPath, 'utf8'));
-      const manifest = (raw as { weightsManifest?: Array<{ paths?: string[] }> }).weightsManifest;
-      if (Array.isArray(manifest)) {
-        for (const group of manifest) {
-          if (Array.isArray(group.paths) && group.paths.length > 0) {
-            group.paths = [weightFileName];
-          }
-        }
-      }
-      const meta: ModelTrainingMeta = {
+      // 训练元数据跟着模型文件走：哪次训练、什么数据、什么编码方式、留出集损失。
+      const trainingMeta: ModelTrainingMeta = {
         gameCode,
         version,
         trainedAt: new Date().toISOString(),
         epochs,
         batchSize,
         finalLoss: metrics.finalLoss,
+        valLoss: metrics.valLoss,
         dataSnapshot: snapshot,
         trainDraws: draws.length,
+        arch: positions > 1 ? 'positional' : 'bag',
+        positions,
+        zone: spec.zone,
       };
-      fs.writeFileSync(
-        tmpModelJsonPath,
-        withTrainingMeta(JSON.stringify(raw), meta),
-        'utf8',
+
+      // 先落到历史版本（无论是否晋升都要留档）：
+      // 权重名用 `<version>-weights.bin`，与 history/ 下的文件名一致。
+      const historyPath = historyModelPath(gameCode, version, spec.zone);
+      fs.mkdirSync(path.dirname(historyPath), { recursive: true });
+      fs.writeFileSync(historyPath, writeNamedModel(tmpModelJsonPath, `${version}-weights.bin`, trainingMeta), 'utf8');
+      fs.copyFileSync(tmpWeightsPath, historyWeightsPath(gameCode, version, spec.zone));
+
+      // 候选模型的留出集校准分：与线上推理同一套口径（归一化后逐号 Brier）。
+      const candidateBrier = await modelHoldoutBrier(
+        model, xValTensor, draws, firstValLabelIndex, maxNum, positions,
       );
 
-      // Windows 下目标文件可能被正在推理的进程短暂占用；先删后改名。
-      fs.rmSync(modelPath(gameCode), { force: true });
-      fs.rmSync(weightsPath(gameCode), { force: true });
-      fs.renameSync(tmpWeightsPath, weightsPath(gameCode));
-      fs.renameSync(tmpModelJsonPath, modelPath(gameCode));
+      // 晋升判定：留出集上不比当前模型差才替换 current。
+      const promote = await shouldPromote({
+        currentModelPath,
+        candidateArch: positions > 1 ? 'positional' : 'bag',
+        candidateBrier,
+        xValTensor,
+        draws,
+        firstValLabelIndex,
+        maxNum,
+        positions,
+      });
 
-      // 存历史版本：每次训练的产物都留一份，历史模型才能对比。
-      const historyDir = path.join(MODELS_HISTORY_DIR, gameCode);
-      fs.mkdirSync(historyDir, { recursive: true });
-      const historyRaw: unknown = JSON.parse(fs.readFileSync(modelPath(gameCode), 'utf8'));
-      const historyManifest = (historyRaw as { weightsManifest?: Array<{ paths?: string[] }> })
-        .weightsManifest;
-      if (Array.isArray(historyManifest)) {
-        for (const group of historyManifest) {
-          if (Array.isArray(group.paths) && group.paths.length > 0) {
-            group.paths = [`${version}-weights.bin`];
-          }
-        }
+      if (promote) {
+        // 当前模型的权重名跟着分区走：主号区 <code>-weights.bin，
+        // 特别号区 <code>-special-weights.bin（与 weightsPathForModel 的推导一致）。
+        const currentModel = writeNamedModel(
+          tmpModelJsonPath,
+          path.basename(currentWeightsPath),
+          trainingMeta,
+        );
+        // Windows 下目标文件可能被正在推理的进程短暂占用；先删后写。
+        fs.rmSync(currentModelPath, { force: true });
+        fs.rmSync(currentWeightsPath, { force: true });
+        fs.copyFileSync(tmpWeightsPath, currentWeightsPath);
+        fs.writeFileSync(currentModelPath, currentModel, 'utf8');
       }
-      fs.writeFileSync(
-        path.join(historyDir, `${version}-model.json`),
-        JSON.stringify(historyRaw),
-        'utf8',
-      );
-      fs.copyFileSync(weightsPath(gameCode), path.join(historyDir, `${version}-weights.bin`));
 
-      // 保留策略：最近的几个 + **评分最好**的几个（评分 = 历史平均命中个数）。
-      // 刚训出来的版本还没被评测过，所以不能只按评分删。
+      // 清理旧版本：主号区按「评分最好」保留，特别号区只按最近保留（无预测记录）。
       try {
         const { selectVersionsToKeep } = await import('../src/lib/predict/version-eval');
-        const { remove } = await selectVersionsToKeep(pool, gameCode, MAX_MODEL_VERSIONS);
+        const { remove } = await selectVersionsToKeep(
+          pool, gameCode, MAX_MODEL_VERSIONS, 3, spec.zone,
+        );
         for (const old of remove) {
-          deleteModelVersion(gameCode, old);
+          deleteModelVersion(gameCode, old, spec.zone);
         }
         if (remove.length > 0) {
-          console.log(
-            `[train-lstm] ${gameCode}: 清理 ${remove.length} 个旧版本`
-            + `（保留 ${MAX_MODEL_VERSIONS} 个：最近的 3 个 + 评分最好的）`,
-          );
+          console.log(`[train-lstm] ${gameCode}（${spec.label}）: 清理 ${remove.length} 个旧版本`);
         }
       } catch (error) {
         console.error(`[train-lstm] 清理旧版本失败（不影响本次训练）：${(error as Error).message}`);
       }
 
       // 记录训练指标：最终损失 + 模型版本 + 数据快照 + 载入的期数。
-      // 数据快照是「训练时数据里的最后一期」，用来判断模型是否已经过时；
-      // 期数说明模型一共见过多少数据。
-      //
       // 后台训练：runner 先建好行，这里只更新指标。
       // 命令行手工训练：没有行，这里补插一条「已完成」的记录 ——
       // 否则「模型与训练记录」里看不到手工训出来的模型。
@@ -485,7 +791,7 @@ export async function trainOne(
             gameCode,
             scope: 'single',
             logPath: options.logFile ?? `data/raw/train/${gameCode}.log`,
-            options: { epochs, batchSize, trigger: 'manual' },
+            options: { epochs, batchSize, trigger: 'manual', zone: spec.zone },
             ...metricsPayload,
           });
         }
@@ -493,26 +799,37 @@ export async function trainOne(
         console.error(`[train-lstm] 写入训练指标失败：${(error as Error).message}`);
       }
 
+      const artifactPath = promote ? currentModelPath : historyPath;
       console.log(
-        `[train-lstm] ${gameCode}: 模型已保存到 ${modelPath(gameCode)}`
+        `[train-lstm] ${gameCode}（${spec.label}）: 模型已保存到 ${artifactPath}`
         + `（历史版本 ${version}，final loss=`
         + `${metrics.finalLoss === null ? '—' : metrics.finalLoss.toFixed(4)}，`
-        + `训练 ${draws.length} 期，数据快照 ${snapshot}）`,
+        + `val loss=${metrics.valLoss === null ? '—' : metrics.valLoss.toFixed(4)}，`
+        + `${promote ? '已晋升为当前模型' : '未晋升，仅留档为历史版本'}）`,
       );
-      return { artifactPath: modelPath(gameCode) };
+      return { artifactPath };
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   } finally {
     xTensor.dispose();
     yTensor.dispose();
+    xValTensor.dispose();
+    yValTensor.dispose();
     model.dispose();
   }
 }
 
 export async function trainAll(options: TrainOneOptions = {}): Promise<{ failed: string[] }> {
-  const codes = Object.keys(GAME_META) as GameCode[];
+  const zone = options.zone ?? 'main';
+  // 特别号区只有部分彩种有（双色球 / 大乐透 / 七乐彩），其余的直接跳过。
+  const codes = (Object.keys(GAME_META) as GameCode[])
+    .filter((code) => zone === 'main' || getSpecialZone(code) !== null);
   const failed: string[] = [];
+  if (codes.length === 0) {
+    console.log('[train-lstm] 没有需要训练的特别号区彩种');
+    return { failed };
+  }
   // 串行训练：8 个 LSTM 同时 fit 会把内存和 CPU 打满，训练页也不支持并发。
   for (const code of codes) {
     if (cancelled) break;
@@ -583,6 +900,7 @@ async function main(): Promise<void> {
     jobId: args.jobId ?? undefined,
     allowSlowBackend: args.allowSlowBackend,
     logFile: args.logFile,
+    zone: args.zone,
   };
 
   let status: 'done' | 'failed' | 'cancelled' = 'done';

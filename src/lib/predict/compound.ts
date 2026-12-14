@@ -11,6 +11,7 @@ import type {
   SpecialResult,
   TopCombination,
 } from './types';
+import type { ScoreShape } from './shape';
 
 /** 单张复式票最多展开多少注明细，防止 11+4 这类形态把响应撑爆。 */
 export const MAX_EXPANDED_BETS = 60;
@@ -168,3 +169,96 @@ export function buildCompoundTickets(
 
   return tickets;
 }
+
+/**
+ * 按位直选的复式展开。
+ *
+ * 与袋模型「多选几个号再 C(n,k)」不同，直选的每一位是独立的：每位多选 M 个数字，
+ * 展开注数 = Π M（笛卡尔积），不是组合数。
+ *
+ * @param extraPerPosition 每位额外加几个数字（0 = 单式）
+ */
+export function buildPositionalCompoundTickets(
+  combos: TopCombination[],
+  scores: number[],
+  shape: ScoreShape,
+  min: number,
+  extraPerPosition: number,
+  special: SpecialResult | null,
+  compound?: CompoundConfig,
+): CompoundTicket[] {
+  if (!compound || combos.length === 0) return [];
+  if (shape.positions < 2) return [];
+
+  const extra = Math.max(0, Math.floor(extraPerPosition));
+  const specialExtra = special ? Math.max(0, Math.floor(compound.specialExtra)) : 0;
+  if (extra === 0 && specialExtra === 0) return [];
+
+  const tickets: CompoundTicket[] = [];
+  const limit = Math.min(combos.length, MAX_COMPOUND_RANKS);
+
+  for (let rankIndex = 0; rankIndex < limit; rankIndex++) {
+    const combo = combos[rankIndex]!;
+    const sets: number[][] = [];
+
+    for (let position = 0; position < shape.positions; position++) {
+      const start = position * shape.poolSize;
+      const base = combo.combo[position];
+      const used = new Set<number>(base === undefined ? [] : [base]);
+      const candidates = scores
+        .slice(start, start + shape.poolSize)
+        .map((score, index) => ({ value: min + index, score }))
+        .filter((entry) => !used.has(entry.value))
+        .sort((a, b) => b.score - a.score || a.value - b.value)
+        .slice(0, extra)
+        .map((entry) => entry.value);
+      const set = [...(base === undefined ? [] : [base]), ...candidates].sort((a, b) => a - b);
+      sets.push(set);
+    }
+
+    const specialPick = special?.pickCount ?? 0;
+    const specialNumbers = special
+      ? [...special.topPicks, ...nextBestSpecialExtras(special, specialExtra)].sort((a, b) => a - b)
+      : [];
+
+    const mainCombos = sets.reduce((product, set) => product * set.length, 1);
+    const specialCombos = specialPick > 0 ? binomial(specialNumbers.length, specialPick) : 1;
+    const betCount = mainCombos * specialCombos;
+
+    // 展开明细：按位笛卡尔积，最多 MAX_EXPANDED_BETS 注。
+    const expanded: CompoundBet[] = [];
+    const walk = (position: number, picked: number[]): void => {
+      if (expanded.length >= MAX_EXPANDED_BETS) return;
+      if (position === sets.length) {
+        for (const specialSet of specialPick > 0 ? combinations(specialNumbers, specialPick) : [[]]) {
+          if (expanded.length >= MAX_EXPANDED_BETS) return;
+          expanded.push({ main: [...picked], special: specialSet });
+        }
+        return;
+      }
+      for (const value of sets[position]!) {
+        picked.push(value);
+        walk(position + 1, picked);
+        picked.pop();
+        if (expanded.length >= MAX_EXPANDED_BETS) return;
+      }
+    };
+    walk(0, []);
+
+    tickets.push({
+      rank: rankIndex + 1,
+      main: combo.combo,
+      positionSets: sets,
+      special: specialNumbers,
+      mainPick: shape.positions,
+      specialPick,
+      betCount,
+      expanded,
+      truncated: betCount > MAX_EXPANDED_BETS,
+      finalScore: combo.finalScore,
+    });
+  }
+
+  return tickets;
+}
+

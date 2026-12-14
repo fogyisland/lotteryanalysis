@@ -25,7 +25,20 @@ describe('parseTrainArgs', () => {
       jobId: 'uuid-1',
       logFile: 'data/raw/train.log',
       allowSlowBackend: false,
+      zone: 'main',
     });
+  });
+
+  it('--zone 缺省主号区，special 可显式指定', () => {
+    expect(parseTrainArgs(['ssq']).zone).toBe('main');
+    expect(parseTrainArgs(['ssq', '--zone=special']).zone).toBe('special');
+    expect(parseTrainArgs(['--game=ssq', '--zone=main']).zone).toBe('main');
+  });
+
+  it('拒绝非法的 --zone', () => {
+    expect(() => parseTrainArgs(['ssq', '--zone=blue'])).toThrow(TrainArgsError);
+    expect(() => parseTrainArgs(['ssq', '--zone='])).toThrow(TrainArgsError);
+    expect(() => parseTrainArgs(['ssq', '--zone'])).toThrow(TrainArgsError);
   });
 
   it('--allow-slow-backend 显式允许在慢后端上训练', () => {

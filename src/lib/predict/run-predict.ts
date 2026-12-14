@@ -13,18 +13,28 @@ import { listUsableModels, modelFilesPresent } from './model-versions';
 import { BayesProvider } from './providers/BayesProvider';
 import { MarkovProvider } from './providers/MarkovProvider';
 import { DlProvider } from './providers/DlProvider';
-import { softmaxWithTemperature } from './normalize';
 import { fuse } from './fuse';
-import { generateTopCombinations } from './combinator';
-import { buildCompoundTickets } from './compound';
-import { predictSpecial } from './special';
+import {
+  generateTopCombinations,
+  generatePositionalCombinations,
+} from './combinator';
+import { buildCompoundTickets, buildPositionalCompoundTickets } from './compound';
+import { predictSpecial, pickSpecialForMain } from './special';
 import { manualWeights, adaptiveWeights } from './weight';
+import {
+  collapseToBag,
+  normalizeLogits,
+  normalizeSlices,
+  scoreShape,
+} from './shape';
 import type { GameCode } from '../../../app/lib/games';
 import type {
   PredictResponse,
   PredictTarget,
   WeightConfig,
   PerNumberScore,
+  PerPositionScore,
+  PlayMode,
   SpecialResult,
 } from './types';
 
@@ -74,6 +84,10 @@ export function validateWeightConfig(config: WeightConfig): 'invalid_params' | '
     if (!Number.isInteger(specialExtra) || specialExtra < 0 || specialExtra > 3) {
       return 'invalid_params';
     }
+  }
+
+  if (config.playMode !== undefined && config.playMode !== 'straight' && config.playMode !== 'group') {
+    return 'invalid_params';
   }
 
   if (
@@ -162,12 +176,21 @@ export async function runPredict(
         .map((n) => n - meta.mainMin + 1),
     );
 
+    // 数字型彩种按位建模：3D/排列3/排列5 的位数 = 主号个数，七星彩主号 6 位。
+    // 组选是可选玩法（仅 3D / 排列3），模型仍按位训练，生成组合时折叠成袋。
+    const positional = meta.positional;
+    const playMode: PlayMode | undefined = positional
+      ? (config.playMode === 'group' && meta.groupPlay ? 'group' : 'straight')
+      : undefined;
+    const positions = positional ? meta.mainPick : 1;
+    const shape = scoreShape(maxNum, positions);
+
     // 3. Provider predictions（全量历史，旧 → 新）
     providers = getProviders(gameCode, selectedModel?.modelPath);
     const [bayesProbs, markovProbs, dlLogits] = await Promise.all([
-      providers.bayes.score({ gameCode, draws: mainDraws, maxNum, pickCount: meta.mainPick }),
-      providers.markov.score({ gameCode, draws: mainDraws, maxNum, pickCount: meta.mainPick }),
-      providers.dl.score({ gameCode, draws: mainDraws, maxNum }),
+      providers.bayes.score({ gameCode, draws: mainDraws, maxNum, pickCount: meta.mainPick, positions }),
+      providers.markov.score({ gameCode, draws: mainDraws, maxNum, pickCount: meta.mainPick, positions }),
+      providers.dl.score({ gameCode, draws: mainDraws, maxNum, positions }),
     ]);
 
     // 4. Compute weights
@@ -182,32 +205,54 @@ export async function runPredict(
         maxNum,
         config.adaptive!.gamma,
         config.adaptive!.K,
+        positions,
       );
     }
 
-    // 5. Normalize DL logits
-    const dlProbs = softmaxWithTemperature(dlLogits, config.temperature);
+    // 5. Normalize DL logits（按位时每位单独 softmax）
+    const dlProbs = normalizeLogits(dlLogits, shape, config.temperature);
 
     // 6. Fuse
-    const finalScores = fuse(
+    const fusedScores = fuse(
       { bayes: bayesProbs, markov: markovProbs, dl: dlProbs },
       weights,
       config.lambdaSmooth,
     );
 
+    // 融合是全局 L1：按位时每位只分到 1/positions 的质量，逐位再归一回分布。
+    const finalScores = positional ? normalizeSlices(fusedScores, shape) : fusedScores;
+
+    // 组选（不分位）把分位分布折叠成整体号码热度；直选保留位置。
+    const foldedScores = positional ? collapseToBag(finalScores, shape) : finalScores;
+    const displayScores = positional
+      ? foldedScores.map((value) => value / positions)
+      : foldedScores;
+
     // 7. Generate top combinations（scores 是索引空间，返回真实号码）
-    // 数字型彩种（组选）允许同号，其余彩种一注内号码互异。
-    const topCombos = generateTopCombinations(
-      finalScores,
-      meta.mainPick,
-      meta.ruleRanges,
-      config.ruleWeights,
-      config.topN,
-      rawMain,
-      100,
-      meta.mainMin,
-      meta.allowRepeats,
-    );
+    // 数字型彩种组选允许同号，其余彩种一注内号码互异。
+    const topCombos = positional && playMode === 'straight'
+      ? generatePositionalCombinations(
+        finalScores,
+        shape,
+        1,
+        meta.ruleRanges,
+        config.ruleWeights,
+        config.topN,
+        rawMain,
+        120,
+        meta.mainMin,
+      )
+      : generateTopCombinations(
+        foldedScores,
+        meta.mainPick,
+        meta.ruleRanges,
+        config.ruleWeights,
+        config.topN,
+        rawMain,
+        100,
+        meta.mainMin,
+        meta.allowRepeats,
+      );
 
     // 8. 特别号：独立池的预测 + 关联分析。
     // 特别号是附加功能，数据异常或分区元数据缺失时不应拖垮主号预测，
@@ -219,7 +264,13 @@ export async function runPredict(
       console.warn('[predict] 特别号分支计算失败，已跳过：', e);
     }
     if (special) {
-      for (const combo of topCombos) combo.special = special.topPicks;
+      for (const combo of topCombos) {
+        combo.special = pickSpecialForMain(
+          combo.combo,
+          special,
+          meta.specialExcludesMain,
+        );
+      }
     }
 
     // 9. 目标期号：这次预测针对的是哪一期（开奖后拿哪一期来对比）。
@@ -258,6 +309,8 @@ export async function runPredict(
         dlLogits: selectedModel?.isCurrent ? dlLogits : undefined,
         precomputedLogits,
         mainMin: meta.mainMin,
+        positions,
+        playMode,
         specialPicks: special?.topPicks ?? [],
         targetIssue: target?.issue ?? null,
       });
@@ -268,24 +321,52 @@ export async function runPredict(
     }
 
     // 11. 复式展开（可选）
-    const compoundTickets = buildCompoundTickets(
-      topCombos,
-      finalScores,
-      { min: meta.mainMin, max: meta.mainMax, pickCount: meta.mainPick },
-      special,
-      config.compound,
-    );
+    // 直选复式是「每位多选」的笛卡尔积，与袋模型的 C(n,k) 口径不同。
+    const compoundTickets = positional && playMode === 'straight'
+      ? buildPositionalCompoundTickets(
+        topCombos,
+        finalScores,
+        shape,
+        meta.mainMin,
+        config.compound?.mainExtra ?? 0,
+        special,
+        config.compound,
+      )
+      : buildCompoundTickets(
+        topCombos,
+        foldedScores,
+        { min: meta.mainMin, max: meta.mainMax, pickCount: meta.mainPick },
+        special,
+        config.compound,
+      );
 
     // 12. Format result
-    const perNumberScores: PerNumberScore[] = finalScores.map((score, index) => ({
+    const perNumberScores: PerNumberScore[] = displayScores.map((score, index) => ({
       num: meta.mainMin + index,
       score,
     }));
 
+    // 分位评分：数字型彩种每个位置一份分布，前端按位展示。
+    const perPositionScores: PerPositionScore[] | undefined = positional
+      ? Array.from({ length: positions }, (_, index) => {
+        const start = index * maxNum;
+        return {
+          position: index + 1,
+          min: meta.mainMin,
+          max: meta.mainMax,
+          perNumberScores: finalScores
+            .slice(start, start + maxNum)
+            .map((score, offset) => ({ num: meta.mainMin + offset, score })),
+        };
+      })
+      : undefined;
+
     return {
       ok: true,
       perNumberScores,
+      ...(perPositionScores ? { perPositionScores } : {}),
       topCombinations: topCombos,
+      ...(positional ? { positional: true, playMode } : {}),
       special,
       compoundTickets,
       weightsUsed: weights,

@@ -9,8 +9,11 @@
 import { GAME_META } from './game-meta';
 import { BayesProvider } from './providers/BayesProvider';
 import { MarkovProvider } from './providers/MarkovProvider';
+import { DlProvider } from './providers/DlProvider';
+import { listUsableModels, modelFilesPresent } from './model-versions';
 import { l1Normalize } from './normalize';
-import { brierScore, twoWayWeightsFromBrier } from './weight';
+import { normalizeLogits, scoreShape } from './shape';
+import { brierScore, threeWayWeightsFromBrier, twoWayWeightsFromBrier } from './weight';
 import type { GameCode } from '../../../app/lib/games';
 import { getSpecialLabel } from '../../../app/lib/games';
 import type {
@@ -62,22 +65,25 @@ function clamp01(value: number): number {
   return Math.max(0, Math.min(1, value));
 }
 
-/** 两路模型的自适应权重：回看 K 期，用 Brier Score 反向映射。 */
+/** 特别号区模型的自适应权重：回看 K 期，用 Brier Score 反向映射。 */
 async function adaptiveSpecialWeights(
   normalizedDraws: number[][],
   zone: SpecialZone,
   gameCode: GameCode,
   config: WeightConfig,
-): Promise<{ bayes: number; markov: number }> {
+  dlFullPred: number[] | null,
+): Promise<{ bayes: number; markov: number; dl?: number }> {
   const gamma = config.adaptive?.gamma ?? 2.0;
   const requestedK = config.adaptive?.K ?? 200;
   const K = Math.min(requestedK, normalizedDraws.length - 1);
   if (K < 1) return { bayes: 0.5, markov: 0.5 };
 
+  const N = zone.max - zone.min + 1;
   const bayes = new BayesProvider();
   const markov = new MarkovProvider();
   let bayesBrier = 0;
   let markovBrier = 0;
+  let dlBrier = 0;
 
   for (let t = 1; t <= K; t++) {
     const history = normalizedDraws.slice(0, normalizedDraws.length - t);
@@ -85,7 +91,7 @@ async function adaptiveSpecialWeights(
     const input = {
       gameCode,
       draws: history,
-      maxNum: zone.max - zone.min + 1,
+      maxNum: N,
       pickCount: zone.pickCount,
     };
     const [bayesPred, markovPred] = await Promise.all([
@@ -94,15 +100,19 @@ async function adaptiveSpecialWeights(
     ]);
     bayesBrier += brierScore(bayesPred, actual);
     markovBrier += brierScore(markovPred, actual);
+    if (dlFullPred) {
+      const decay = Math.exp(-t / 100);
+      dlBrier += brierScore(dlFullPred.map((value) => value * decay), actual);
+    }
   }
 
-  return twoWayWeightsFromBrier(
-    {
-      bayes: bayesBrier / K,
-      markov: markovBrier / K,
-    },
-    gamma,
-  );
+  const averages = {
+    bayes: bayesBrier / K,
+    markov: markovBrier / K,
+    dl: dlFullPred ? dlBrier / K : 0,
+  };
+  if (dlFullPred) return threeWayWeightsFromBrier(averages, gamma);
+  return twoWayWeightsFromBrier(averages, gamma);
 }
 
 /**
@@ -219,55 +229,173 @@ export async function predictSpecial(
   const N = zone.max - zone.min + 1;
   const normalizedDraws = normalizeSpecialDraws(rawSpecial, zone);
 
-  let weights: { bayes: number; markov: number };
-  if (config.mode === 'manual') {
-    const bayesWeight = Math.max(0, config.manual?.bayes ?? 0);
-    const markovWeight = Math.max(0, config.manual?.markov ?? 0);
-    const total = bayesWeight + markovWeight;
-    weights = total > 0
-      ? { bayes: bayesWeight / total, markov: markovWeight / total }
-      : { bayes: 0.5, markov: 0.5 };
-  } else {
-    weights = await adaptiveSpecialWeights(normalizedDraws, zone, gameCode, config);
+  // 特别号区的独立模型：与主号区完全分开的文件、版本与训练任务（zone='special'）。
+  // 没有模型文件时深度学习分支不参与，与旧版两路模型行为一致。
+  const specialModel = listUsableModels(gameCode, 'special').find((model) => model.isCurrent);
+  let dlProvider: DlProvider | null = null;
+  if (specialModel && modelFilesPresent(specialModel.modelPath)) {
+    dlProvider = new DlProvider(gameCode, { modelPath: specialModel.modelPath });
   }
 
-  const bayes = new BayesProvider();
-  const markov = new MarkovProvider();
-  const input = { gameCode, draws: normalizedDraws, maxNum: N, pickCount: zone.pickCount };
-  const [bayesProbs, markovProbs] = await Promise.all([
-    bayes.score(input),
-    markov.score(input),
-  ]);
+  try {
+    let dlProbs: number[] | null = null;
+    if (dlProvider) {
+      const raw = await dlProvider.score({
+        gameCode,
+        draws: normalizedDraws,
+        maxNum: N,
+        pickCount: zone.pickCount,
+      });
+      dlProbs = normalizeLogits(raw, scoreShape(N), config.temperature);
+    }
 
-  const lambda = clamp01(config.lambdaSmooth);
-  const uniform = 1 / N;
-  const fused = bayesProbs.map((p, i) => {
-    const ensemble = weights.bayes * p + weights.markov * markovProbs[i]!;
-    return (1 - lambda) * ensemble + lambda * uniform;
-  });
-  const scores = l1Normalize(fused);
+    let weights: { bayes: number; markov: number; dl?: number };
+    if (config.mode === 'manual') {
+      const bayesWeight = Math.max(0, config.manual?.bayes ?? 0);
+      const markovWeight = Math.max(0, config.manual?.markov ?? 0);
+      const dlWeight = dlProbs ? Math.max(0, config.manual?.dl ?? 0) : 0;
+      const total = bayesWeight + markovWeight + dlWeight;
+      weights = total > 0
+        ? (dlProbs
+          ? {
+              bayes: bayesWeight / total,
+              markov: markovWeight / total,
+              dl: dlWeight / total,
+            }
+          : { bayes: bayesWeight / total, markov: markovWeight / total })
+        : (dlProbs
+          ? { bayes: 1 / 3, markov: 1 / 3, dl: 1 / 3 }
+          : { bayes: 0.5, markov: 0.5 });
+    } else {
+      weights = await adaptiveSpecialWeights(normalizedDraws, zone, gameCode, config, dlProbs);
+    }
 
-  const perNumberScores: PerNumberScore[] = scores.map((score, i) => ({
-    num: zone.min + i,
-    score,
-  }));
+    const bayes = new BayesProvider();
+    const markov = new MarkovProvider();
+    const input = { gameCode, draws: normalizedDraws, maxNum: N, pickCount: zone.pickCount };
+    const [bayesProbs, markovProbs] = await Promise.all([
+      bayes.score(input),
+      markov.score(input),
+    ]);
 
-  const topPicks = perNumberScores
-    .slice()
-    .sort((a, b) => b.score - a.score || a.num - b.num)
-    .slice(0, zone.pickCount)
-    .map((s) => s.num)
+    const lambda = clamp01(config.lambdaSmooth);
+    const uniform = 1 / N;
+    const dlWeight = dlProbs ? (weights.dl ?? 0) : 0;
+    const fused = bayesProbs.map((p, i) => {
+      const ensemble = weights.bayes * p
+        + weights.markov * markovProbs[i]!
+        + (dlProbs ? dlWeight * dlProbs[i]! : 0);
+      return (1 - lambda) * ensemble + lambda * uniform;
+    });
+    const scores = l1Normalize(fused);
+
+    const perNumberScores: PerNumberScore[] = scores.map((score, i) => ({
+      num: zone.min + i,
+      score,
+    }));
+
+    const topPicks = selectSpecialTopPicks(scores, zone, normalizedDraws);
+
+    return {
+      label: zone.label,
+      min: zone.min,
+      max: zone.max,
+      pickCount: zone.pickCount,
+      perNumberScores,
+      topPicks,
+      weightsUsed: weights,
+      providerVersions: {
+        bayes: 'v1',
+        markov: 'v1',
+        ...(dlProvider ? { dl: dlProvider.version() } : {}),
+      },
+      correlation: computeSpecialCorrelation(rawSpecial, rawMain, zone),
+      dlModel: dlProvider ? dlProvider.trainingMeta?.() ?? null : null,
+    };
+  } finally {
+    dlProvider?.dispose();
+  }
+}
+
+/**
+ * 特别号推荐值。
+ *
+ * pickCount > 1（大乐透后区选 2 个）时用**联合分**而不是各自取前 2：
+ * 后区两个号是一起摇出来的，历史共现高的组合更合理。联合分 =
+ * Σ ln p_i + β · ln((共现次数 + 1) / (总期数 + 1))。
+ */
+function selectSpecialTopPicks(
+  scores: number[],
+  zone: SpecialZone,
+  normalizedDraws: number[][],
+): number[] {
+  const N = zone.max - zone.min + 1;
+  if (zone.pickCount <= 1) {
+    return scores
+      .map((score, index) => ({ num: zone.min + index, score }))
+      .sort((a, b) => b.score - a.score || a.num - b.num)
+      .slice(0, 1)
+      .map((entry) => entry.num);
+  }
+
+  const totalDraws = normalizedDraws.length;
+  const coOccurrence = new Map<string, number>();
+  for (const draw of normalizedDraws) {
+    const values = [...new Set(draw.filter((value) => value >= 1 && value <= N))].sort((a, b) => a - b);
+    for (let i = 0; i < values.length; i++) {
+      for (let j = i + 1; j < values.length; j++) {
+        const key = `${values[i]}-${values[j]}`;
+        coOccurrence.set(key, (coOccurrence.get(key) ?? 0) + 1);
+      }
+    }
+  }
+
+  const candidates = scores
+    .map((score, index) => ({ num: index + 1, score }))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, Math.min(N, zone.pickCount + 10));
+
+  interface PickState { picks: number[]; score: number }
+  let beam: PickState[] = [{ picks: [], score: 0 }];
+  for (let slot = 0; slot < zone.pickCount; slot++) {
+    const next: PickState[] = [];
+    for (const state of beam) {
+      for (const candidate of candidates) {
+        if (state.picks.includes(candidate.num)) continue;
+        let increment = Math.log(Math.max(scores[candidate.num - 1]!, 1e-10));
+        for (const picked of state.picks) {
+          const key = `${Math.min(picked, candidate.num)}-${Math.max(picked, candidate.num)}`;
+          increment += 0.5 * Math.log(((coOccurrence.get(key) ?? 0) + 1) / (totalDraws + 1));
+        }
+        next.push({ picks: [...state.picks, candidate.num], score: state.score + increment });
+      }
+    }
+    next.sort((a, b) => b.score - a.score);
+    beam = next.slice(0, 20);
+  }
+
+  return beam[0]!.picks
+    .map((value) => zone.min + value - 1)
     .sort((a, b) => a - b);
+}
 
-  return {
-    label: zone.label,
-    min: zone.min,
-    max: zone.max,
-    pickCount: zone.pickCount,
-    perNumberScores,
-    topPicks,
-    weightsUsed: weights,
-    providerVersions: { bayes: 'v1', markov: 'v1' },
-    correlation: computeSpecialCorrelation(rawSpecial, rawMain, zone),
-  };
+/**
+ * 特别号与主号互斥的彩种（七乐彩）：给一组主号挑出合法的特别号。
+ *
+ * 特别号是从剩余号码里摇出的，不能与这组主号重复；模型给出的 topPicks
+ * 若撞上主号，顺延到该位置评分最高的未使用号码。
+ */
+export function pickSpecialForMain(
+  main: readonly number[],
+  special: SpecialResult,
+  excludesMain: boolean,
+): number[] {
+  if (!excludesMain) return special.topPicks;
+  const used = new Set(main);
+  return special.perNumberScores
+    .filter((entry) => !used.has(entry.num))
+    .sort((a, b) => b.score - a.score || a.num - b.num)
+    .slice(0, special.pickCount)
+    .map((entry) => entry.num)
+    .sort((a, b) => a - b);
 }

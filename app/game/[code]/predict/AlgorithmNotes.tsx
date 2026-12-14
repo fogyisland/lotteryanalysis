@@ -13,6 +13,8 @@ export default function AlgorithmNotes({ gameCode }: { gameCode: string }) {
   const specialLabel = getSpecialLabel(gameCode);
   const hasSpecial = meta.specialPick !== null && meta.specialMin !== null && meta.specialMax !== null;
   const specialCenter = hasSpecial ? Math.floor((meta.specialMin! + meta.specialMax!) / 2) : 0;
+  const positional = meta.positional === true;
+  const groupPlay = meta.groupPlay === true;
 
   return (
     <section className="algorithm-notes">
@@ -55,7 +57,8 @@ export default function AlgorithmNotes({ gameCode }: { gameCode: string }) {
         <p>
           对主号按位置建转移矩阵：<code>T_k[i][j] = count(第 k 位 j 紧跟 i) / count(第 k 位 i)</code>，
           加 0.01 平滑后取<strong>最近一期</strong>对应位置的号码作为状态，得到下一期每个号码的
-          转移概率；多个位置取平均。快乐8没有固定位置，改用同期共现。{specialLabel}
+          转移概率；袋模型彩种把多个位置取平均，数字型彩种（3D / 排列3 / 排列5 / 七星彩）
+          保留每位各自的分布。快乐8没有固定位置，改用同期共现。{specialLabel}
           单独用一套更短的位宽（{hasSpecial ? meta.specialPick : 0} 位）。
         </p>
       </details>
@@ -63,10 +66,12 @@ export default function AlgorithmNotes({ gameCode }: { gameCode: string }) {
       <details>
         <summary>4. 深度学习分支（LSTM，可缺省）</summary>
         <p>
-          把最近 20 期编码成“每个号码是否出现”的多热向量，输入 LSTM 得到每个号码的
-          logits，再用温度参数做 softmax。模型文件位于 <code>data/models/&lt;彩种&gt;-model.json</code>。
-          未训练/未加载时使用<strong>均匀分布</strong>代替随机采样，保证同一份数据得到可复现的结果；
-          此时建议把深度学习权重调低。
+          把最近 20 期编码成多热向量，输入 LSTM 得到 logits，再用温度参数做 softmax。
+          袋模型彩种是“每个号码是否出现”，数字型彩种是“每一位取哪个数字”的分位编码；
+          训练时最后 10% 的窗口留作留出集，新模型只有在留出集 Brier 不差于当前模型时
+          才替换 <code>data/models/&lt;彩种&gt;-model.json</code>。
+          {specialLabel}区若单独训练过，会加载独立的 <code>&lt;彩种&gt;-special-model.json</code>。
+          未训练/未加载时使用<strong>均匀分布</strong>代替随机采样，保证同一份数据得到可复现的结果。
         </p>
       </details>
 
@@ -80,18 +85,28 @@ export default function AlgorithmNotes({ gameCode }: { gameCode: string }) {
           <code>S_final = (1-λ)·S + λ/N</code>，避免某个号码被压到 0。
         </p>
         <p>
-          {specialLabel}没有深度学习模型，只融合贝叶斯与马尔可夫两路；手动模式下按两者
-          原始权重归一化，自适应模式使用同样的 Brier 回测。
+          {specialLabel}区有独立模型时融合贝叶斯、马尔可夫与深度学习三路；
+          没有独立模型时只融合贝叶斯与马尔可夫两路，手动模式下按两者原始权重归一化，
+          自适应模式使用同样的 Brier 回测。
         </p>
       </details>
 
       <details>
         <summary>6. 组合搜索与规则罚分</summary>
-        <p>
-          先在评分最高的 <code>N = 选号数 + 10</code> 个号码里做 beam search（宽度 100），
-          每扩展一位就把分数累加 <code>ln(score)</code>，并按号码集合去重，避免排列重复占满 beam。
-          然后按彩种规则计算罚分：
-        </p>
+        {positional ? (
+          <p>
+            <strong>直选</strong>（默认）：每一位各自在评分最高的若干数字里做 beam search，
+            得到有序的 {meta.mainPick} 位组合——排列一致才算命中。
+            {groupPlay && <>切到<strong>组选</strong>时，把分位分布折叠成整体热度，按号码组合生成。</>}
+            然后按彩种规则计算罚分：
+          </p>
+        ) : (
+          <p>
+            先在评分最高的 <code>N = 选号数 + 10</code> 个号码里做 beam search（宽度 100），
+            每扩展一位就把分数累加 <code>ln(score)</code>，并按号码集合去重，避免排列重复占满 beam。
+            然后按彩种规则计算罚分：
+          </p>
+        )}
         <ul>
           <li>冷热比：最近 30 期出现次数前 33% 记为热号，统计组合里的热号个数；</li>
           <li>奇偶比、和值区间、跨度区间；</li>
@@ -119,8 +134,11 @@ export default function AlgorithmNotes({ gameCode }: { gameCode: string }) {
       <details>
         <summary>{hasSpecial ? '8' : '7'}. 复式展开</summary>
         <p>
-          单式形态是 {meta.mainPick}{hasSpecial ? `+${meta.specialPick}` : ''}。加号后按组合数展开：
-          <code>注数 = C(主号数, {meta.mainPick}){hasSpecial ? ` × C(${specialLabel}数, ${meta.specialPick})` : ''}</code>。
+          单式形态是 {meta.mainPick}{hasSpecial ? `+${meta.specialPick}` : ''}。
+          {positional
+            ? `直选复式是「每位多选」的笛卡尔积：注数 = (1+每位加号数)^${meta.mainPick}`
+            : `加号后按组合数展开：注数 = C(主号数, ${meta.mainPick})`}
+          {hasSpecial ? ` × C(${specialLabel}数, ${meta.specialPick})` : ''}。
           例如双色球 7+2 = C(7,6) × C(2,1) = 14 注。为保证响应体积可控，每张票最多返回
           60 注明细，其余只给出注数。
         </p>
