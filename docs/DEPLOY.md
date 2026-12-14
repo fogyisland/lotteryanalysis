@@ -666,6 +666,43 @@ location /admin/logs/ {
 如果用 systemd 单元跑在非 3000 端口（例如 6660），把 `proxy_pass` 改成实际端口，
 或直接引用 `upstream lottery_app`（与通用 `/` 同名）。
 
+#### 安全响应头（由应用自己下发）
+
+`next.config.ts` 的 `headers()` 会给**所有路径**加上：
+
+| 响应头 | 值 | 作用 |
+| --- | --- | --- |
+| `X-Content-Type-Options` | `nosniff` | 阻止浏览器把导出的 CSV/日志当 HTML 执行 |
+| `X-Frame-Options` / CSP `frame-ancestors` | `DENY` / `'none'` | 禁止被 iframe 嵌套（点击劫持） |
+| `Referrer-Policy` | `strict-origin-when-cross-origin` | 跨站跳转不泄露后台路径 |
+| `Permissions-Policy` | `camera=(), microphone=(), geolocation=(), payment=(), usb=()` | 关掉用不到的浏览器能力 |
+| `Content-Security-Policy` | `default-src 'self'` + 禁 `object` / 限 `connect-src` | 阻止加载第三方脚本、把数据外带 |
+| `Strict-Transport-Security` | `max-age=31536000; includeSubDomains` | 仅生产（HTTPS）下发 |
+
+注意：
+
+- CSP 用的是 `script-src 'self' 'unsafe-inline'`（而不是 nonce + `strict-dynamic`）：
+  根布局有一段**必须在 hydration 前**执行的主题脚本，Next 自己是内联 bootstrap，
+  nonce 方案要求全站动态渲染并给每段内联脚本打标，改造面大且漏一处就白屏。
+  真正的收益（不许外域脚本、不许外带数据）已经靠 `default-src 'self'` +
+  `connect-src 'self'` 拿到了。
+- 反向代理**不要**覆盖/删除这些头（宝塔默认只追加自己的头，不冲突）。
+- 浏览器调试面板里出现 CSP 报错时，先看是不是自己加了第三方统计脚本 ——
+  那种脚本本来就该走 `/_next` 同源或直接放弃。
+
+#### 健康检查 `/api/health`
+
+```bash
+curl -sS https://lottery.pudafo.com/api/health        # {"ok":true,"db":"ok","uptimeSeconds":1234}
+```
+
+- `200 + db=ok`：进程与数据库都正常；
+- `200 + db=unconfigured`：还没走初始化向导（不算故障）；
+- `503 + db=down`：进程活着但连不上 MySQL —— **应立刻排查**（连接参数、MySQL 是否在跑、磁盘满）。
+
+返回体只有 `ok / db / uptimeSeconds`，不含数据库地址、版本号或错误原文（那些只写服务端日志）。
+宝塔的「监控 → 健康检查」或 uptime 机器人直接盯这个 URL 即可。
+
 ## 首次访问
 
 浏览器打开 `https://your.domain.example.com/admin`：

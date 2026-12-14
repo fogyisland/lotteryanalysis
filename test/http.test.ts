@@ -1,6 +1,6 @@
 // test/http.test.ts
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { fetchJson, HttpError } from '../src/lib/http.js';
+import { fetchExternal, fetchJson, HttpError } from '../src/lib/http.js';
 
 const realFetch = globalThis.fetch;
 
@@ -23,6 +23,8 @@ describe('fetchJson', () => {
     const headers = (init as RequestInit).headers as Record<string, string>;
     expect(headers['User-Agent']).toContain('Mozilla');
     expect(headers['Referer']).toBe('https://example.com/referer');
+    // 必须带超时信号：对端「接受连接但永不返回」时不能让进程永久挂住。
+    expect((init as RequestInit).signal).toBeInstanceOf(AbortSignal);
   });
 
   it('空响应 → 抛 HttpError', async () => {
@@ -55,5 +57,26 @@ describe('fetchJson', () => {
     const data = await fetchJson('https://x.com', 'https://x.com/r', 2);
     expect(data).toEqual({ ok: true });
     expect(mock).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('出站超时', () => {
+  it('对端永不返回时 fetchExternal 会超时失败（不会永久挂住）', async () => {
+    // 模拟「接受连接但永不响应」：只在 signal 被 abort 时 reject。
+    globalThis.fetch = vi.fn((_url: unknown, init?: unknown) => new Promise((_resolve, reject) => {
+      const signal = (init as RequestInit | undefined)?.signal;
+      if (!signal) {
+        reject(new Error('缺少超时信号'));
+        return;
+      }
+      signal.addEventListener('abort', () => reject(signal.reason));
+    })) as unknown as typeof fetch;
+
+    const startedAt = Date.now();
+    await expect(
+      fetchExternal('https://example.com/hook', { method: 'POST' }, 'alerts', 40),
+    ).rejects.toBeTruthy();
+    // 只验证「确实提前返回了」，不卡死具体毫秒数（CI 上计时不稳）。
+    expect(Date.now() - startedAt).toBeLessThan(5_000);
   });
 });

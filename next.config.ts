@@ -1,6 +1,63 @@
 import type { NextConfig } from 'next';
 
+const isProd = process.env.NODE_ENV === 'production';
+
+/**
+ * 内容安全策略。
+ *
+ * 为什么是「self + unsafe-inline」而不是官方文档里的 nonce + strict-dynamic：
+ *   · 本项目根布局里有一段**必须在 hydration 之前**同步执行的主题脚本
+ *     （app/layout.tsx 的 THEME_BOOTSTRAP），Next 自身的内联 bootstrap 也是
+ *     内联脚本；nonce 方案要求所有渲染都是动态的、并给每个内联脚本打标，
+ *     改造面大且一旦漏掉就是「整站白屏」。
+ *   · 这里的目标是**收敛出站面**：不许加载第三方脚本、不许把数据发到外域
+ *     （connect-src 'self'）、不许被 iframe 嵌套（frame-ancestors 'none'）、
+ *     不许用 object/embed。这四条已经挡住绝大多数「注入后被外带」与点击劫持。
+ * `upgrade-insecure-requests` / HSTS 只在生产加：开发机是 http://localhost，
+ * 加了会把本地静态资源与页面强行升级成 https，直接把 dev 弄坏。
+ */
+const CONTENT_SECURITY_POLICY = [
+  "default-src 'self'",
+  // 开发期 React 用 eval 还原服务端调用栈（生产不用），少了它 dev 一片报错。
+  isProd ? "script-src 'self' 'unsafe-inline'" : "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "font-src 'self' data:",
+  // 开发期 HMR 走 ws://localhost:6660，'self' 在部分浏览器不覆盖 ws 协议。
+  isProd ? "connect-src 'self'" : "connect-src 'self' ws: wss:",
+  "media-src 'self'",
+  "worker-src 'self' blob:",
+  "manifest-src 'self'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+  ...(isProd ? ["upgrade-insecure-requests"] : []),
+].join('; ');
+
+/** 除了 CSP 之外的通用安全响应头（对所有路径生效，含静态资源）。 */
+const BASE_SECURITY_HEADERS = [
+  // 禁止 MIME 嗅探：把 .log/CSV/JSON 当 HTML 执行是最常见的「下载变 XSS」路径。
+  { key: 'X-Content-Type-Options', value: 'nosniff' },
+  // 双保险：老浏览器不认 CSP 的 frame-ancestors，认这个。
+  { key: 'X-Frame-Options', value: 'DENY' },
+  // 跨站跳转时不泄露完整路径（后台 URL 里偶尔带 token/期号）。
+  { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+  // 站点不需要这些浏览器能力，关掉以减少攻击面。
+  {
+    key: 'Permissions-Policy',
+    value: 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
+  },
+  { key: 'Content-Security-Policy', value: CONTENT_SECURITY_POLICY },
+  // HSTS 只在生产：本地 http://localhost 收到 HSTS 会让同机的其它站点也被迫 https。
+  ...(isProd
+    ? [{ key: 'Strict-Transport-Security', value: 'max-age=31536000; includeSubDomains' }]
+    : []),
+];
+
 const nextConfig: NextConfig = {
+  // 不暴露 `X-Powered-By: Next.js` —— 少给扫描器一条「这是 Next 应用」的线索。
+  poweredByHeader: false,
   // better-sqlite3 只被一次性迁移脚本 scripts/migrate-sqlite-to-mysql.ts 用到
   // （已降为 optionalDependencies），应用运行时不再需要它。
   serverExternalPackages: ['@tensorflow/tfjs-node'],
@@ -31,6 +88,20 @@ const nextConfig: NextConfig = {
   // 服务器上每次重新构建都会再胀一圈。
   outputFileTracingExcludes: {
     '*': ['data/**/*', 'test/**/*', 'Up/**/*'],
+  },
+  /**
+   * 安全响应头。
+   *
+   * `/api/*` 也走这条规则：JSON/ZIP/CSV 响应同样需要 nosniff，否则浏览器可能
+   * 把上传回来的内容当页面渲染（存储型 XSS 的经典入口）。
+   */
+  async headers() {
+    return [
+      {
+        source: '/:path*',
+        headers: BASE_SECURITY_HEADERS,
+      },
+    ];
   },
 };
 

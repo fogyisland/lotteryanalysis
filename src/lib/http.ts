@@ -9,6 +9,37 @@ import {
 
 export const DEFAULT_DELAY_MS = 300;
 
+/**
+ * 单次出站请求的超时（毫秒）。
+ *
+ * 为什么必须设：没有超时的 fetch 在「对端接受连接但永不返回」（被墙、运营商
+ * 黑洞、代理挂死）时会**永久挂住**。采集脚本是被调度器 spawn 的子进程，
+ * 挂住 = 任务显示「运行中」直到看门狗判定超时，期间白占一个进程；
+ * 而调度器里的告警 webhook 一挂，整轮 tick 也会卡在 await 上。
+ * 20 秒足够任何一次「查一页开奖 JSON」用；失败会按既有逻辑重试。
+ */
+export const DEFAULT_HTTP_TIMEOUT_MS = 20_000;
+
+/**
+ * 组合「调用方自己的 signal」与「超时 signal」。
+ *
+ * 不直接用 `AbortSignal.any`：它要求 Node ≥ 20.3，而这里手工组合的代价很小，
+ * 且行为完全可控（先到者生效）。调用方 signal 已经 abort 时直接返回它，
+ * 省掉一次无意义的监听。
+ */
+function withTimeout(ms: number, existing?: AbortSignal | null): AbortSignal {
+  const timeout = AbortSignal.timeout(ms);
+  if (!existing) return timeout;
+  if (existing.aborted) return existing;
+  const controller = new AbortController();
+  const abort = (reason: unknown): void => {
+    if (!controller.signal.aborted) controller.abort(reason);
+  };
+  existing.addEventListener('abort', () => abort(existing.reason), { once: true });
+  timeout.addEventListener('abort', () => abort(timeout.reason), { once: true });
+  return controller.signal;
+}
+
 export function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -139,16 +170,22 @@ interface FetchOutcome {
  * 塞给它可能出现「dispatcher 不兼容」（两个 undici 大版本不一致时）。
  * 同一个 undici 内部的 fetch + ProxyAgent 就没有这个问题 ✓。
  */
-async function request(url: string, referer: string, scope: ProxyScope): Promise<FetchOutcome> {
+async function request(
+  url: string,
+  referer: string,
+  scope: ProxyScope,
+  timeoutMs: number = DEFAULT_HTTP_TIMEOUT_MS,
+): Promise<FetchOutcome> {
   const headers: Record<string, string> = {
     'User-Agent': UA,
     Referer: referer,
     Accept: 'application/json, text/javascript, */*; q=0.01',
   };
+  const signal = AbortSignal.timeout(timeoutMs);
 
   const proxy = scopeUsesProxy(scope) ? getFetchProxy() : null;
   if (!proxy) {
-    const res = await fetch(url, { headers });
+    const res = await fetch(url, { headers, signal });
     return { ok: res.ok, status: res.status, text: await res.text() };
   }
 
@@ -158,7 +195,7 @@ async function request(url: string, referer: string, scope: ProxyScope): Promise
     state.agent = new ProxyAgent(proxy);
     state.agentUrl = proxy;
   }
-  const res = await undiciFetch(url, { headers, dispatcher: state.agent });
+  const res = await undiciFetch(url, { headers, dispatcher: state.agent, signal });
   return { ok: res.ok, status: res.status, text: await res.text() };
 }
 
@@ -172,12 +209,15 @@ export async function fetchExternal(
   url: string,
   init: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal },
   scope: ProxyScope,
+  timeoutMs: number = DEFAULT_HTTP_TIMEOUT_MS,
 ): Promise<{ ok: boolean; status: number; text: string }> {
   const headers: Record<string, string> = { 'User-Agent': UA, ...(init.headers ?? {}) };
+  const { signal: callerSignal, ...rest } = init;
+  const signal = withTimeout(timeoutMs, callerSignal);
   const proxy = scopeUsesProxy(scope) ? getFetchProxy() : null;
 
   if (!proxy) {
-    const res = await fetch(url, { ...init, headers });
+    const res = await fetch(url, { ...rest, headers, signal });
     return { ok: res.ok, status: res.status, text: await res.text() };
   }
   const state = proxyState();
@@ -186,7 +226,7 @@ export async function fetchExternal(
     state.agent = new ProxyAgent(proxy);
     state.agentUrl = proxy;
   }
-  const res = await undiciFetch(url, { ...init, headers, dispatcher: state.agent });
+  const res = await undiciFetch(url, { ...rest, headers, dispatcher: state.agent, signal });
   return { ok: res.ok, status: res.status, text: await res.text() };
 }
 

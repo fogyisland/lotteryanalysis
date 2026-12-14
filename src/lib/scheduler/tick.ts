@@ -29,6 +29,55 @@ export interface TickResult {
 }
 
 /**
+ * 单飞锁：同一时刻只允许一轮 tick 在跑。
+ *
+ * 为什么挂在 globalThis：Next 16 有 nodejs / ssr 两套 Turbopack 运行时，
+ * 模块级变量会各自实例化一份 —— 而 runTickSafely 只会从 instrumentation 的
+ * 定时器里调用（nodejs 运行时），但 http.ts 已有先例，这里沿用同一约定，
+ * 避免将来从 server action 里手动触发时出现两把互不可见的锁。
+ *
+ * 为什么不直接「排队」：tick 里会触发采集/备份/训练计划，排队等于在故障
+ * 期间把同样的动作重复执行 N 次。跳过是更安全的选择（60 秒后自然重试）。
+ */
+interface TickLock {
+  startedAt: number;
+}
+
+const TICK_LOCK_KEY = '__lotteryTickLock';
+/** 超过这个时长还持有锁 = 上一轮已经卡死，强制开始新一轮（否则调度器永久停摆）。 */
+export const TICK_LOCK_STALE_MS = 10 * 60 * 1000;
+
+function tickLockHolder(): Record<string, TickLock | undefined> {
+  return globalThis as unknown as Record<string, TickLock | undefined>;
+}
+
+/** 尝试拿锁；正在运行且未超时则返回 false。 */
+export function tryAcquireTickLock(now: number = Date.now()): boolean {
+  const holder = tickLockHolder();
+  const current = holder[TICK_LOCK_KEY];
+  if (current) {
+    const runningMs = now - current.startedAt;
+    if (runningMs < TICK_LOCK_STALE_MS) return false;
+    console.warn(
+      `[scheduler] 上一轮 tick 已运行 ${Math.round(runningMs / 60_000)} 分钟仍未结束，`
+      + '判定为卡死，强制开始新一轮',
+    );
+  }
+  holder[TICK_LOCK_KEY] = { startedAt: now };
+  return true;
+}
+
+/** 释放锁（无论成功失败都要调用）。 */
+export function releaseTickLock(): void {
+  delete tickLockHolder()[TICK_LOCK_KEY];
+}
+
+/** 当前是否有一轮 tick 正在运行（测试与后台状态展示用）。 */
+export function isTickRunning(): boolean {
+  return tickLockHolder()[TICK_LOCK_KEY] !== undefined;
+}
+
+/**
  * 已经发过「训练计划启动失败」告警的键（`计划代码|日期`）。
  *
  * 为什么要有：runTrainPlan 遇到插行失败时**不抛异常**（抛出去会导致
@@ -267,10 +316,21 @@ export async function tick(now: Date): Promise<TickResult> {
 }
 
 export async function runTickSafely(): Promise<TickResult | undefined> {
+  if (!tryAcquireTickLock()) {
+    // 上一轮还在跑。**必须跳过**而不是排队：setInterval 每 60 秒触发一次，
+    // 一次卡住的 tick（数据库慢查询、备份打包、MySQL 重启）会立刻叠出第二、
+    // 第三个并发 tick —— 它们各自开事务、各自可能重复触发采集/备份，
+    // 还能把连接池耗光（connectionLimit 只有 10），最终整站查询排队到超时。
+    console.warn('[scheduler] 上一轮 tick 还没结束，跳过本次（60 秒后重试）');
+    return undefined;
+  }
+
   try {
     return await tick(new Date());
   } catch (e) {
     console.error('[scheduler] tick failed:', e);
     return undefined;
+  } finally {
+    releaseTickLock();
   }
 }

@@ -77,6 +77,65 @@ export function modelFilesPresent(modelFilePath: string): boolean {
   return fs.existsSync(modelFilePath) && fs.existsSync(weightsPathForModel(modelFilePath));
 }
 
+/**
+ * 版本名能不能直接当文件名用。
+ *
+ * 版本号会拼进 `history/<彩种>/<版本>-model.json` 的路径里，而它来自模型文件
+ * 里的 `trainingMeta.version`（模型包可以由管理员上传，内容不完全可信）。
+ * 只放行字母数字与 `._-`，并卡长度：`../../etc/passwd` 这类名字必须在写盘前挡住。
+ */
+function isSafeVersionName(version: string): boolean {
+  return version.length > 0 && version.length <= 96 && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(version);
+}
+
+/**
+ * 把「当前生效的模型」归档进历史目录，返回归档用的版本号（没法归档时 null）。
+ *
+ * 什么时候需要：**导入模型包会覆盖** `data/models/<彩种>-*`。训练流程自己会把
+ * 旧产物复制到 history/，但导入走的是另一条路 —— 不归档的话，被覆盖的那份权重
+ * 就永久消失，而它此前已经产生过评测记录（预测页「选择历史版本」里那些分数的
+ * 归属模型再也加载不出来，只能显示「不可用」）。
+ *
+ * 幂等：同名历史版本已存在时不动它（训练导入同一份模型不该反复改写归档）。
+ */
+export function archiveCurrentModel(gameCode: string): string | null {
+  const version = currentModelVersionId(gameCode);
+  // 老模型没有 trainingMeta.version —— 没有名字就没法归档，只能沿用旧口径。
+  if (version === 'current') return null;
+  if (!isSafeVersionName(version)) {
+    console.warn(`[model-versions] ${gameCode} 的版本号不安全（${version}），跳过归档`);
+    return null;
+  }
+
+  const sourceModel = modelPath(gameCode);
+  const sourceWeights = weightsPathForModel(sourceModel);
+  if (!modelFilesPresent(sourceModel)) return null;
+
+  const targetModel = historyModelPath(gameCode, version);
+  const targetWeights = historyWeightsPath(gameCode, version);
+  if (fs.existsSync(targetModel) && fs.existsSync(targetWeights)) return version;
+
+  try {
+    const raw = JSON.parse(fs.readFileSync(sourceModel, 'utf8')) as {
+      weightsManifest?: Array<{ paths?: string[] }>;
+    };
+    // 历史副本必须指向**它自己目录下的**权重文件名，否则 tfjs 会去找当前模型的权重
+    // （两份权重一旦不同，评测出来的就是「旧拓扑 + 新权重」的假结果）。
+    for (const group of raw.weightsManifest ?? []) {
+      if (Array.isArray(group.paths) && group.paths.length > 0) {
+        group.paths = [`${version}-weights.bin`];
+      }
+    }
+    fs.mkdirSync(path.dirname(targetModel), { recursive: true });
+    fs.writeFileSync(targetModel, JSON.stringify(raw), 'utf8');
+    fs.copyFileSync(sourceWeights, targetWeights);
+    return version;
+  } catch (error) {
+    console.error(`[model-versions] ${gameCode} 归档当前模型失败（导入继续）：`, error);
+    return null;
+  }
+}
+
 /** 列出某彩种所有可用的模型：当前生效的 + 历史版本（新的在前）。 */
 export function listUsableModels(gameCode: string): ModelVersionRef[] {
   const refs: ModelVersionRef[] = [];

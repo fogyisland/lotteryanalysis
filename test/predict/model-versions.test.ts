@@ -5,6 +5,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { describe, expect, it, afterAll } from 'vitest';
 import {
+  archiveCurrentModel,
   MAX_MODEL_VERSIONS,
   listUsableModels,
   makeVersion,
@@ -119,5 +120,72 @@ describe('可用模型列表', () => {
     const models = listUsableModels(TEST_GAME);
     expect(models.map((m) => m.version)).toEqual(['20261203-000000-c', '20261201-000000-a']);
     expect(models[0]!.isCurrent).toBe(true);
+  });
+});
+
+describe('导入覆盖前归档当前模型', () => {
+  function writeCurrentModel(version: string, weightsName: string): void {
+    fs.mkdirSync(path.dirname(modelPath(TEST_GAME)), { recursive: true });
+    fs.writeFileSync(
+      modelPath(TEST_GAME),
+      JSON.stringify({
+        modelTopology: { class_name: 'Sequential', config: {} },
+        weightsManifest: [{ paths: [weightsName], weights: [] }],
+        trainingMeta: {
+          gameCode: TEST_GAME,
+          version,
+          trainedAt: '2026-12-10T10:10:10.000Z',
+          epochs: 1,
+          batchSize: 32,
+        },
+      }),
+      'utf8',
+    );
+    fs.writeFileSync(weightsPath(TEST_GAME), 'weights-bytes', 'utf8');
+  }
+
+  it('复制进 history/，并把 manifest 指向它自己的权重文件名', () => {
+    fs.rmSync(testHistoryDir, { recursive: true, force: true });
+    const version = '20261210-101010-import-prev';
+    writeCurrentModel(version, `${TEST_GAME}-weights.bin`);
+
+    expect(archiveCurrentModel(TEST_GAME)).toBe(version);
+
+    const archived = JSON.parse(
+      fs.readFileSync(path.join(testHistoryDir, `${version}-model.json`), 'utf8'),
+    ) as { weightsManifest: Array<{ paths: string[] }> };
+    // 指向当前模型的权重名会让历史版本「旧拓扑 + 新权重」—— 必须是自己的名字。
+    expect(archived.weightsManifest[0]!.paths).toEqual([`${version}-weights.bin`]);
+    expect(
+      fs.readFileSync(path.join(testHistoryDir, `${version}-weights.bin`), 'utf8'),
+    ).toBe('weights-bytes');
+    // 归档只是复制，当前模型保持原样（导入随后才覆盖它）。
+    expect(fs.readFileSync(modelPath(TEST_GAME), 'utf8')).toContain('import-prev');
+  });
+
+  it('没有 trainingMeta.version 时返回 null（没有名字就没法归档）', () => {
+    fs.rmSync(testHistoryDir, { recursive: true, force: true });
+    fs.mkdirSync(path.dirname(modelPath(TEST_GAME)), { recursive: true });
+    fs.writeFileSync(modelPath(TEST_GAME), JSON.stringify({ modelTopology: {} }), 'utf8');
+    fs.writeFileSync(weightsPath(TEST_GAME), 'x', 'utf8');
+    expect(archiveCurrentModel(TEST_GAME)).toBeNull();
+  });
+
+  it('版本号带路径穿越时拒绝归档', () => {
+    fs.rmSync(testHistoryDir, { recursive: true, force: true });
+    writeCurrentModel('../../evil', `${TEST_GAME}-weights.bin`);
+    expect(archiveCurrentModel(TEST_GAME)).toBeNull();
+    expect(fs.existsSync(testHistoryDir)).toBe(false);
+  });
+
+  it('同名历史版本已存在时不覆盖', () => {
+    fs.rmSync(testHistoryDir, { recursive: true, force: true });
+    const version = '20261210-101010-import-prev';
+    writeFakeVersion(version);
+    const before = fs.readFileSync(path.join(testHistoryDir, `${version}-model.json`), 'utf8');
+    writeCurrentModel(version, `${TEST_GAME}-weights.bin`);
+
+    expect(archiveCurrentModel(TEST_GAME)).toBe(version);
+    expect(fs.readFileSync(path.join(testHistoryDir, `${version}-model.json`), 'utf8')).toBe(before);
   });
 });
