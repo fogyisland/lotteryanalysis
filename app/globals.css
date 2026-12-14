@@ -11,7 +11,9 @@
   /* 文字层 */
   --fg: #edf2ef;
   --muted: #9aa9a4;
-  --dim: #71817b;
+  /* --dim 是页脚 / 小字 / 型号说明的颜色：四套主题都要 ≥4.5:1（WCAG AA）。
+     旧值在浅色主题下只有 3.6:1，11px 的小字基本看不清。 */
+  --dim: #84958f;
 
   /* 强调色 */
   --jade: #73c6b0;
@@ -29,6 +31,9 @@
   --shadow-hover: 0 12px 32px rgba(0, 0, 0, 0.28);
   --content-width: 1200px;
   --page-gutter: clamp(18px, 4vw, 40px);
+  /* 站点导航（.stage-nav）的吸顶高度：彩种子导航靠它错开位置。
+     640px 断点内会被覆盖成两行的高度。 */
+  --stage-nav-h: 65px;
 
   /* 字体（系统字体栈，避免构建期联网下载） */
   --font-inter: Inter, system-ui, -apple-system, 'Segoe UI', 'Microsoft YaHei', sans-serif;
@@ -501,9 +506,8 @@ code, pre {
   margin: 0;
 }
 
-/* ============================================================
- * 主题切换（app/components/ThemeToggle.tsx）
- * ============================================================ */
+/* 主题切换（app/components/ThemeToggle.tsx）：4 个色点，当前主题加描边。
+   色点用各主题的「底色 + 强调色」斜切渐变，一眼能看出是哪套配色。 */
 .theme-toggle {
   display: inline-flex;
   gap: 8px;
@@ -523,22 +527,35 @@ code, pre {
 }
 .theme-toggle button:hover { transform: scale(1.12); }
 .theme-toggle button.active { border-color: var(--fg); transform: scale(1.12); }
-.theme-picker select {
-  min-height: 40px;
-  padding: 7px 26px 7px 10px;
-  color: var(--muted);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  font-size: .78rem;
-  cursor: pointer;
+.theme-toggle button:focus-visible {
+  outline: 2px solid var(--jade);
+  outline-offset: 2px;
 }
-.theme-picker select:hover { color: var(--fg); border-color: var(--border-strong); }
-
-.swatch-dark   { background: linear-gradient(135deg, #0a0a0f 50%, #5fb8d4 50%); }
-.swatch-light  { background: linear-gradient(135deg, #f5f5f7 50%, #1d1d22 50%); }
-.swatch-ocean  { background: linear-gradient(135deg, #0b2a4a 50%, #38bdf8 50%); }
-.swatch-forest { background: linear-gradient(135deg, #10241a 50%, #5acf8e 50%); }
+.theme-toggle-name {
+  align-self: center;
+  padding-right: 2px;
+  color: var(--muted);
+  font-size: .74rem;
+  white-space: nowrap;
+}
+/* 每个色点用「主题底色 + 强调色」两色同心圆：外圈是该主题的底、圆心是强调色。
+   两张色同时出现，才分得清浅色的 light 与海蓝/松林，而不是四个都像的青色点。 */
+.swatch-dark {
+  background: radial-gradient(circle at 50% 50%, #d4af37 0 40%, #0a0a0f 41% 100%);
+  box-shadow: inset 0 0 0 1.5px #24302f;
+}
+.swatch-light {
+  background: radial-gradient(circle at 50% 50%, #247d68 0 40%, #f2f4f1 41% 100%);
+  box-shadow: inset 0 0 0 1.5px #c4d0c8;
+}
+.swatch-ocean {
+  background: radial-gradient(circle at 50% 50%, #75c6d0 0 40%, #08191d 41% 100%);
+  box-shadow: inset 0 0 0 1.5px #254549;
+}
+.swatch-forest {
+  background: radial-gradient(circle at 50% 50%, #78c99b 0 40%, #0b1711 41% 100%);
+  box-shadow: inset 0 0 0 1.5px #2c4a38;
+}
 
 /* 4 套配色主题：data-theme 覆盖 :root 变量 */
 :root[data-theme='light'] {
@@ -547,16 +564,18 @@ code, pre {
   --surface-raised: #e7ece8;
   --fg: #1a2623;
   --muted: #566762;
-  --dim: #74827d;
+  --dim: #5a6863;
   --border: #d8e0da;
   --border-strong: #c4d0c8;
   --jade: #247d68;
   --jade-dark: #1b6353;
   --on-jade: #ffffff;
-  --gold: #96743d;
+  /* 浅色主题里 --amber 既是警示条底色又是警示文字色：
+     旧值 #a96e18 做底色 + 浅色文字只有 3.9:1，做文字色也不足。压暗到 5.1:1。 */
+  --gold: #83622f;
   --crimson: #b83f48;
   --emerald: #25865b;
-  --amber: #a96e18;
+  --amber: #8f5a10;
   --shadow-card: 0 8px 28px rgba(19, 36, 29, 0.06);
   --shadow-hover: 0 12px 32px rgba(19, 36, 29, 0.12);
 }
@@ -566,7 +585,7 @@ code, pre {
   --surface-raised: #183438;
   --fg: #e2eefb;
   --muted: #8aa9c6;
-  --dim: #5c7fa3;
+  --dim: #7f9cbd;
   --border: #254549;
   --border-strong: #376269;
   --jade: #75c6d0;
@@ -580,7 +599,7 @@ code, pre {
   --surface-raised: #1b3023;
   --fg: #e4f2e8;
   --muted: #93b39e;
-  --dim: #5c7d66;
+  --dim: #79a084;
   --border: #294433;
   --border-strong: #3a6047;
   --jade: #78c99b;
@@ -606,11 +625,15 @@ code, pre {
 }
 .stage-brand { display: flex; align-items: center; gap: 10px; color: var(--fg); }
 .stage-brand:hover { color: var(--fg); }
-.stage-brand-mark {
-  display: grid; place-items: center; width: 32px; height: 32px;
+/* 全站唯一的品牌标记（个人空间 / 后台 / 登录页小尺寸都用它）：
+   金色衬线「洛」字 —— 与 favicon（app/icon.tsx）和站点 OG 图保持同一身份。 */
+.stage-brand-mark,
+.admin-brand-mark {
+  display: grid; place-items: center; flex: none;
+  width: 32px; height: 32px;
   color: var(--gold); background: var(--surface-raised);
   border: 1px solid var(--border-strong); border-radius: 7px;
-  font-family: var(--font-serif); font-size: 1rem;
+  font-family: var(--font-serif); font-size: 1rem; font-weight: 700;
 }
 .stage-brand-name { font-family: var(--font-serif); font-weight: 700; font-size: 1rem; white-space: nowrap; }
 .stage-brand-name small { color: var(--dim); font-family: var(--font-sans); font-size: .68rem; font-weight: 400; margin-left: 4px; }
@@ -618,6 +641,9 @@ code, pre {
 .stage-links a {
   padding: 9px 14px; color: var(--muted); border-radius: 6px;
   font-size: .88rem; transition: color .15s, background .15s;
+  /* 手机上链接可横向滚动：必须挡住 flex 收缩，否则中文被压成「概/览」两行 */
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 .stage-links a:hover { color: var(--fg); background: var(--surface); }
 .stage-links a.active { color: var(--jade); background: color-mix(in srgb, var(--jade) 10%, transparent); }
@@ -658,8 +684,14 @@ code, pre {
     order: 3;
     flex: none;
     width: 100%;
+    flex-wrap: nowrap;
     overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    /* 左右留一点内边距，滚动到末尾时不至于贴边看不到最后一项 */
+    padding-inline: 2px;
   }
+  .stage-links::-webkit-scrollbar { display: none; }
   .stage-brand-name small { display: none; }
   .stage-user { display: none; }
   .stage-links a { padding: 8px 9px; font-size: .8rem; }
@@ -1064,7 +1096,7 @@ code, pre {
   width: 40px; height: 40px;
   color: var(--gold); background: var(--surface-raised);
   border: 1px solid var(--border-strong); border-radius: 10px;
-  font-size: 1.2rem;
+  font-family: var(--font-serif); font-size: 1.2rem;
 }
 .login-aside-tag { color: var(--jade); font-size: .82rem; letter-spacing: .04em; }
 .login-aside-center { max-width: 460px; }
@@ -1166,8 +1198,9 @@ code, pre {
   .login-mobile-brand > span {
     display: grid; place-items: center;
     width: 32px; height: 32px;
-    color: var(--gold); background: var(--surface);
-    border: 1px solid var(--border-strong); border-radius: 8px;
+    color: var(--gold); background: var(--surface-raised);
+    border: 1px solid var(--border-strong); border-radius: 7px;
+    font-family: var(--font-serif); font-weight: 700;
   }
 }
 
@@ -1378,7 +1411,7 @@ code, pre {
 /* 代理的「哪些请求走代理」勾选区 */
 .settings-proxy-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 14px; align-items: end; }
 .settings-proxy-buttons { display: flex; gap: 8px; align-items: end; }
-@media (max-width: 720px) {
+@media (max-width: 900px) {
   .settings-proxy-grid { grid-template-columns: 1fr; }
 }
 .settings-proxy-scopes { margin: 14px 0 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: 8px; }
@@ -1741,7 +1774,7 @@ code, pre {
 .algorithm-notes ul { margin: 10px 0 0; color: var(--muted); font-size: .86rem; line-height: 1.8; }
 .algorithm-notes ul { padding-left: 20px; }
 .algorithm-notes code { color: var(--jade); font-family: var(--font-mono); font-size: .8rem; }
-@media (max-width: 760px) {
+@media (max-width: 900px) {
   .predict-special-tables { grid-template-columns: 1fr; }
 }
 
@@ -1755,8 +1788,9 @@ code, pre {
   .metric-card { padding: 13px; }
   .game-catalog-tools { align-items: stretch; flex-direction: column; }
   .game-search { width: 100%; }
-  .game-catalog-grid { grid-template-columns: 1fr; gap: 10px; }
-  .game-card { min-height: 152px; }
+  /* 彩种卡片保持两列（上面 900px 断点就是 2 列），一列太浪费纵向空间 */
+  .game-catalog-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .game-card { min-height: 0; padding: 12px 13px; }
   .quick-links { grid-template-columns: 1fr; }
   .admin-action-panel { align-items: flex-start; flex-direction: column; }
   .manual-panel { align-items: flex-start; flex-direction: column; }
@@ -2044,16 +2078,6 @@ input::placeholder, textarea::placeholder { color: var(--dim); opacity: .8; }
   50% { box-shadow: 0 0 16px 2px color-mix(in srgb, var(--jade) 30%, transparent); }
 }
 
-/* 表格容器滚动提示 */
-.table-wrap { position: relative; }
-.table-wrap::after {
-  content: ""; position: absolute; top: 0; right: 0; bottom: 0; width: 36px;
-  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--surface) 85%, transparent));
-  pointer-events: none;
-  opacity: 0; transition: opacity .2s ease;
-}
-.table-wrap.scrollable::after { opacity: 1; }
-
 /* ============ 第二轮：极致细节 ============ */
 
 /* 平滑滚动 + 标题平衡 */
@@ -2063,7 +2087,7 @@ h1, h2, h3 { text-wrap: balance; }
 /* 无障碍跳转链接 */
 .skip-link {
   position: fixed; top: -100px; left: 16px; z-index: 9999;
-  padding: 10px 16px; background: var(--jade); color: #10201c;
+  padding: 10px 16px; background: var(--jade); color: var(--on-jade);
   border-radius: 8px; font-weight: 600;
   transition: top .2s ease;
 }
@@ -2759,20 +2783,6 @@ details[open] .detail-summary::before { transform: rotate(90deg); }
   padding: 2px 8px 18px;
   border-bottom: 1px solid var(--border);
 }
-.admin-brand-mark {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 36px;
-  height: 36px;
-  color: #0b1614;
-  background: linear-gradient(145deg, var(--jade), var(--jade-dark));
-  border-radius: 10px;
-  font-family: var(--font-serif);
-  font-size: 1.15rem;
-  font-weight: 700;
-  box-shadow: 0 4px 14px rgba(115, 198, 176, .18);
-}
 .admin-brand-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .admin-brand-text strong { color: var(--fg); font-size: .96rem; letter-spacing: .02em; }
 .admin-brand-text small { color: var(--dim); font-size: .7rem; letter-spacing: .14em; }
@@ -2824,17 +2834,16 @@ details[open] .detail-summary::before { transform: rotate(90deg); }
   background: var(--jade);
   border-radius: 999px;
 }
-.admin-nav-glyph {
+/* 后台导航图标：统一 18px 线性 SVG，颜色跟随所在条目状态。 */
+.admin-icon {
   flex: none;
-  width: 20px;
+  width: 18px;
+  height: 18px;
   color: var(--dim);
-  text-align: center;
-  font-size: .95rem;
-  line-height: 1;
   transition: color .16s ease;
 }
-.admin-nav-item:hover .admin-nav-glyph { color: var(--fg); }
-.admin-nav-item.active .admin-nav-glyph { color: var(--jade); }
+.admin-nav-item:hover .admin-icon { color: var(--fg); }
+.admin-nav-item.active .admin-icon { color: var(--jade); }
 
 .admin-sidebar-footer {
   display: flex;
@@ -2843,6 +2852,8 @@ details[open] .detail-summary::before { transform: rotate(90deg); }
   padding-top: 14px;
   border-top: 1px solid var(--border);
 }
+/* 主题色点是 inline-flex 的胶囊，在列向布局里默认会被拉满整行宽 —— 收紧到内容宽 */
+.admin-sidebar-footer > .theme-toggle { align-self: flex-start; }
 .admin-back-link {
   display: inline-flex;
   gap: 7px;
@@ -2900,7 +2911,13 @@ details[open] .detail-summary::before { transform: rotate(90deg); }
   font-size: .82rem;
   cursor: pointer;
 }
-.admin-menu-glyph { font-size: .95rem; line-height: 1; }
+.admin-menu-glyph {
+  display: inline-flex;
+  align-items: center;
+  line-height: 1;
+}
+/* 菜单按钮自己已有前景色（var(--fg)），图标不要被导航项那套 --dim 覆盖 */
+.admin-menu-toggle .admin-icon { color: inherit; }
 .admin-sidebar-scrim { display: none; }
 
 .admin-workspace {
@@ -3246,7 +3263,7 @@ details[open] .detail-summary::before { transform: rotate(90deg); }
   overflow-wrap: anywhere;
 }
 
-@media (max-width: 980px) {
+@media (max-width: 900px) {
   .admin-shell { display: block; }
   .admin-topbar {
     position: sticky;
@@ -3480,3 +3497,204 @@ details[open] .detail-summary::before { transform: rotate(90deg); }
   .train-epochs { width: 100%; justify-content: space-between; }
 }
 
+
+/* ============================================================
+ * 加载骨架 / 宽表格滚动提示
+ * ============================================================ */
+.sk-shell { display: grid; gap: 22px; }
+.sk-bone {
+  background: linear-gradient(100deg,
+    var(--surface-raised) 30%,
+    color-mix(in srgb, var(--surface-raised) 55%, var(--surface)) 50%,
+    var(--surface-raised) 70%);
+  background-size: 220% 100%;
+  animation: sk-shimmer 1.4s ease-in-out infinite;
+  border-radius: 8px;
+}
+@keyframes sk-shimmer {
+  from { background-position: 120% 0; }
+  to   { background-position: -40% 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sk-bone { animation: none; }
+}
+.sk-header { display: grid; gap: 12px; }
+.sk-crumb { width: 160px; height: 14px; }
+.sk-title { width: min(340px, 60%); height: 30px; }
+.sk-lede { width: min(560px, 92%); height: 14px; }
+.sk-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 14px;
+}
+.sk-card { height: 86px; border-radius: var(--radius-md, 10px); }
+.sk-table {
+  display: grid; gap: 2px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 10px);
+  padding: 10px;
+}
+.sk-row { display: flex; gap: 14px; }
+.sk-row-head .sk-cell { height: 18px; }
+.sk-cell { flex: 1; height: 26px; }
+.sk-bone.sk-row-head { height: 18px; }
+
+/* 宽表格：有横向溢出时右边缘出现渐隐阴影，滑到末尾阴影自动消失。
+   background-attachment 的 local（随内容滚动）与 scroll（钉在容器上）
+   叠加是纯 CSS 实现滚动阴影的标准做法 —— 不需要 JS 监听 scroll。 */
+.table-wrap {
+  background-image:
+    linear-gradient(to right, var(--surface) 40%, transparent),
+    linear-gradient(to left, var(--surface) 40%, transparent),
+    linear-gradient(to right, color-mix(in srgb, var(--fg) 16%, transparent), transparent),
+    linear-gradient(to left, color-mix(in srgb, var(--fg) 16%, transparent), transparent);
+  background-position: left center, right center, left center, right center;
+  background-repeat: no-repeat;
+  background-size: 44px 100%, 44px 100%, 18px 100%, 18px 100%;
+  background-attachment: local, local, scroll, scroll;
+}
+/* 之前留了一条 .table-wrap::after + .scrollable 的 JS 提示，从没被挂上过类，
+   这里换成上面的纯 CSS 方案后把它删掉，避免两条互相打架的视觉线索。 */
+
+/* 宽表格的「可横向滑动」文字提示：只在手机上出现，桌面隐藏。 */
+.table-hint {
+  display: none;
+}
+
+/* 行内「链接样按钮」（复制链接等）：语义是 <button>，长相是链接。 */
+.link-button {
+  padding: 0;
+  color: var(--jade);
+  background: none;
+  border: 0;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.link-button:hover { color: var(--jade-dark); }
+.link-button:focus-visible { outline: 2px solid var(--jade); outline-offset: 2px; }
+.predict-history-note-error { color: var(--crimson); font-size: .8rem; }
+
+/* 登录页「忘记密码」说明：站内没有自助找回，只能由管理员重置。 */
+.login-forgot { margin: 18px 0 0; color: var(--muted); font-size: .8rem; line-height: 1.7; }
+.login-forgot strong { color: var(--fg); font-weight: 600; }
+
+/* 彩种筛选条（预测历史等列表页）：一行胶囊，点一下即切换，不用表单提交。 */
+.filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 14px;
+}
+.filter-chips a {
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: .82rem;
+  white-space: nowrap;
+}
+.filter-chips a:hover { color: var(--fg); border-color: var(--border-strong); }
+.filter-chips a.active {
+  color: var(--on-jade);
+  background: var(--jade);
+  border-color: var(--jade);
+  font-weight: 600;
+}
+
+/* 彩种各模块的同级导航：吸顶在站点导航下方，长页面上滚到哪都能切换模块。 */
+.game-subnav {
+  position: sticky;
+  top: var(--stage-nav-h, 65px);
+  z-index: 90;
+  margin: 0 0 18px;
+  background: color-mix(in srgb, var(--bg) 90%, transparent);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--border);
+}
+.game-subnav-inner {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-block: 6px;
+}
+.game-subnav-inner::-webkit-scrollbar { display: none; }
+.game-subnav-link {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  padding: 7px 12px;
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: .84rem;
+  transition: color .15s, background .15s;
+}
+.game-subnav-link:hover { color: var(--fg); background: var(--surface); }
+.game-subnav-link.active {
+  color: var(--on-jade);
+  background: var(--jade);
+  font-weight: 600;
+}
+
+@media (max-width: 640px) {
+  .table-hint {
+    display: block;
+    margin: 0 0 8px;
+    color: var(--dim);
+    font-size: .76rem;
+  }
+  .sk-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  /* 手机上站点导航折成两行（品牌行 + 链接行），实测高度 93px */
+  :root { --stage-nav-h: 93px; }
+  .game-subnav { margin-bottom: 14px; }
+  /* 主题选择器在手机上只留色点，名字隐藏 —— 导航横向空间不够 */
+  .theme-toggle-name { display: none; }
+  /* 两列彩种卡片的细节收敛（字号/间距，见上面 640 断点的卡片区） */
+  .game-card-name { font-size: 1rem; }
+  .game-card-count { padding-top: 10px; }
+  .game-card-count strong { font-size: 1.05rem; }
+  /* 两列时「最近开奖 …」和「N 个主号」放不进同一行，允许折行 */
+  .game-card-footer { flex-wrap: wrap; gap: 4px 10px; margin-top: 10px; padding-top: 10px; }
+
+  /* 宽表格在手机上改成卡片列表：不用横向拖也能读全 7 列。
+     只给加了 .table-cards 的表用（数据型宽表），普通 3–5 列表仍然横滑。 */
+  .table-cards { min-width: 0 !important; width: 100%; }
+  .table-cards thead { display: none; }
+  .table-cards tbody { display: block; }
+  .table-cards tr {
+    display: block;
+    margin-bottom: 10px;
+    padding: 12px 14px;
+    background: var(--surface-raised) !important;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md, 10px);
+  }
+  .table-cards tr:hover { box-shadow: none; }
+  .table-cards td {
+    display: block;
+    min-width: 0 !important;
+    padding: 3px 0;
+    border-bottom: 0;
+    text-align: left !important;
+    white-space: normal !important;
+  }
+  .table-cards td::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 1px;
+    color: var(--dim);
+    font-family: var(--font-sans);
+    font-size: .7rem;
+    letter-spacing: .02em;
+    text-align: left;
+  }
+  .table-cards td:first-child::before { content: none; }
+  /* 外层 .table-wrap 的边框/滚动阴影在卡片模式下多余 */
+  .table-wrap:has(> .table-cards) {
+    border: 0;
+    background: transparent;
+    background-image: none;
+  }
+}

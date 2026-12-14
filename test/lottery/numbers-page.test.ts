@@ -68,7 +68,7 @@ describe('号码分析页', () => {
     await insertUniformDraws('ssq', '202', 200, 6, 33, (i) => `2026-01-${String((i % 28) + 1).padStart(2, '0')}`);
 
     const { default: Page } = await import('../../app/app/games/[code]/numbers/page');
-    const html = renderToString(await Page({ params: Promise.resolve({ code: 'ssq' }) }));
+    const html = renderToString(await Page({ params: Promise.resolve({ code: 'ssq' }), searchParams: Promise.resolve({}) }));
 
     expect(html).toContain('随机性体检');
     expect(html).toContain('逐彩种独立检验');
@@ -79,7 +79,7 @@ describe('号码分析页', () => {
     await insertUniformDraws('dlt', '150', 200, 5, 35, (i) => `2015-06-${String((i % 28) + 1).padStart(2, '0')}`);
 
     const { default: Page } = await import('../../app/app/games/[code]/numbers/page');
-    const html = renderToString(await Page({ params: Promise.resolve({ code: 'dlt' }) }));
+    const html = renderToString(await Page({ params: Promise.resolve({ code: 'dlt' }), searchParams: Promise.resolve({}) }));
 
     expect(html).toContain('随机性体检');
     expect(html).toContain('2014-01-01');
@@ -91,7 +91,7 @@ describe('号码分析页', () => {
     await insertUniformDraws('dlt', '150', 20, 5, 35, (i) => `2015-06-${String((i % 28) + 1).padStart(2, '0')}`);
 
     const { default: Page } = await import('../../app/app/games/[code]/numbers/page');
-    const html = renderToString(await Page({ params: Promise.resolve({ code: 'dlt' }) }));
+    const html = renderToString(await Page({ params: Promise.resolve({ code: 'dlt' }), searchParams: Promise.resolve({}) }));
 
     expect(html).toContain('历史遗留数据分片');
     expect(html).toContain('不参与统计');
@@ -106,9 +106,28 @@ describe('号码分析页', () => {
     await insertUniformDraws('ssq', '202', 200, 6, 33, (i) => `2026-01-${String((i % 28) + 1).padStart(2, '0')}`);
 
     const { default: Page } = await import('../../app/app/games/[code]/numbers/page');
-    const html = renderToString(await Page({ params: Promise.resolve({ code: 'ssq' }) }));
+    const html = renderToString(await Page({ params: Promise.resolve({ code: 'ssq' }), searchParams: Promise.resolve({}) }));
 
     expect(html).toContain('随机性体检');
     expect(html).not.toContain('历史遗留数据分片');
+  });
+
+  it('?tab= 深链决定多维分析的首屏维度，非法值回落到基础频次', async () => {
+    await insertUniformDraws('ssq', '202', 200, 6, 33, (i) => `2026-01-${String((i % 28) + 1).padStart(2, '0')}`);
+
+    const { default: Page } = await import('../../app/app/games/[code]/numbers/page');
+    // 首屏直接渲染对应面板，不会先渲染频次再跳过去
+    const tails = renderToString(await Page({
+      params: Promise.resolve({ code: 'ssq' }),
+      searchParams: Promise.resolve({ tab: 'tails' }),
+    }));
+    expect(tails).toContain('data-tab="tails"');
+    expect(tails).toContain('aria-labelledby="analysis-tab-tails"');
+
+    const bogus = renderToString(await Page({
+      params: Promise.resolve({ code: 'ssq' }),
+      searchParams: Promise.resolve({ tab: 'nope' }),
+    }));
+    expect(bogus).toContain('data-tab="frequency"');
   });
 });

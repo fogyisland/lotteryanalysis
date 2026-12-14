@@ -242,11 +242,13 @@ describe('buildSummary', () => {
 });
 
 describe('格式化', () => {
-  it('金额自适应亿/万/元', () => {
+  it('金额自适应万亿/亿/万/元', () => {
     expect(formatMoney(0)).toBe('0 元');
     expect(formatMoney(50_000)).toBe('500 元');
     expect(formatMoney(1_000_000)).toBe('1.00 万元');
     expect(formatMoney(10_000_000_000)).toBe('1.00 亿元');
+    // 全部彩种累计销售额在万亿量级：只到「亿」会写出 23938.01 亿元
+    expect(formatMoney(239_380_072_524_600)).toBe('2.39 万亿元');
     expect(formatMoney(null)).toBe('—');
   });
 

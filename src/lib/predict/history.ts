@@ -160,27 +160,41 @@ export async function trimPredictRuns(
   return (deleted as { affectedRows: number }).affectedRows;
 }
 
-/** 列表页查询：按 id 倒序，附带解析好的摘要。 */
+/** 拼筛选条件，列表与计数共用 —— 两处 where 必须完全一致，否则分页会错位。 */
+function buildWhere(userId: number, gameCode?: string): {
+  where: string;
+  params: Array<string | number>;
+} {
+  const params: Array<string | number> = [userId];
+  let where = 'user_id = ?';
+  if (gameCode) {
+    where += ' AND game_code = ?';
+    params.push(gameCode);
+  }
+  return { where, params };
+}
+
+/**
+ * 列表页查询：按 id 倒序，附带解析好的摘要。
+ *
+ * `offset` 用于分页；`limit` 上限 200 与裁剪上限一致 —— 一次翻页没必要超过保留总量。
+ */
 export async function listPredictRuns(
   db: Db,
   userId: number,
-  opts: { limit?: number; gameCode?: string } = {},
+  opts: { limit?: number; offset?: number; gameCode?: string } = {},
 ): Promise<PredictRunListItem[]> {
   const limit = Math.max(1, Math.min(200, Math.floor(opts.limit ?? 50)));
-  const params: Array<string | number> = [userId];
-  let where = 'user_id = ?';
-  if (opts.gameCode) {
-    where += ' AND game_code = ?';
-    params.push(opts.gameCode);
-  }
+  const offset = Math.max(0, Math.floor(opts.offset ?? 0));
+  const { where, params } = buildWhere(userId, opts.gameCode);
 
   const [rows] = await db.query(
     `SELECT id, game_code, weight_mode, summary, created_at, target_issue, target_draw_date
        FROM predict_runs
       WHERE ${where}
       ORDER BY id DESC
-      LIMIT ?`,
-    [...params, limit],
+      LIMIT ?, ?`,
+    [...params, offset, limit],
   );
 
   return (rows as Array<Record<string, unknown>>).map((row) => ({
@@ -196,6 +210,26 @@ export async function listPredictRuns(
       ? null
       : String(row.target_draw_date),
   }));
+}
+
+/**
+ * 计数查询：与 listPredictRuns 同一套筛选条件，供分页与「共 N 条」文案使用。
+ *
+ * COUNT(*) 走 MySQL 返回字符串（DECIMAL/BIGINT 场景），这里统一转 number。
+ */
+export async function countPredictRuns(
+  db: Db,
+  userId: number,
+  opts: { gameCode?: string } = {},
+): Promise<number> {
+  const { where, params } = buildWhere(userId, opts.gameCode);
+  const [rows] = await db.query(
+    `SELECT COUNT(*) AS total FROM predict_runs WHERE ${where}`,
+    params,
+  );
+  const raw = (rows as Array<Record<string, unknown>>)[0]?.total;
+  const total = Number(raw);
+  return Number.isFinite(total) && total > 0 ? total : 0;
 }
 
 /**

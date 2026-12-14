@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { GAMES } from '@/app/lib/games';
 import { gameSummary } from '@/app/lib/db';
+import { formatMoney } from '@/app/lib/trend';
 import { GameCatalog } from '@/app/game/GameCatalog';
 
 export const dynamic = 'force-dynamic';
@@ -13,7 +14,8 @@ export default async function GamesPage() {
   const totals = rows.reduce(
     (acc, r) => {
       acc.draws += r.summary?.count ?? 0;
-      if (r.summary?.total_sales) acc.sales += r.summary.total_sales;
+      // gameSummary 已把 DECIMAL 字符串转成 number（见 app/lib/db.ts）。
+      acc.sales += r.summary?.total_sales ?? 0;
       return acc;
     },
     { draws: 0, sales: 0 },
@@ -44,7 +46,7 @@ export default async function GamesPage() {
         </div>
         <div className="metric-card">
           <span className="metric-label">累计销售额</span>
-          <strong className="metric-value">{(totals.sales / 100 / 1e8).toFixed(2)} 亿</strong>
+          <strong className="metric-value">{formatMoney(totals.sales)}</strong>
           <span className="metric-note">按来源公开数据汇总</span>
         </div>
         <div className="metric-card">

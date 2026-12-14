@@ -1,11 +1,11 @@
 'use client';
 
-import Link from 'next/link';
 import { useState } from 'react';
 import PredictForm from './PredictForm';
 import PredictOutput from './PredictOutput';
 import BaguaPanel from './BaguaPanel';
 import ModelEvalSidebar from './ModelEvalSidebar';
+import SavedRunNote from './SavedRunNote';
 import type { GameCode } from '../../../lib/games';
 import type { WeightConfig, PredictResult } from './action-types';
 import type { ModelIssueRow, PredictModelOption } from './model-eval-types';
@@ -106,11 +106,7 @@ export default function PredictClient({
               />
               {error && <div className="predict-error" role="alert">错误: {ERROR_MESSAGES[error] ?? error}</div>}
               {result && <PredictOutput result={result} gameCode={gameCode} />}
-              {result && historyId !== null && (
-                <p className="predict-history-note">
-                  已保存到预测历史 · <Link href={`/app/predictions/${historyId}`}>查看这次结果</Link>
-                </p>
-              )}
+              {result && historyId !== null && <SavedRunNote historyId={historyId} />}
             </div>
             <ModelEvalSidebar
               models={models}

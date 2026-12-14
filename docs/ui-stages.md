@@ -34,18 +34,28 @@
 - 页面：
   - `/app` 个人概览（欢迎页、数据指标、快捷入口）
   - `/app/games` 数据中心（彩种搜索与卡片）
-  - `/app/games/[code]` 彩种详情与最近开奖
+  - `/app/games/[code]` 彩种详情与最近开奖（子页导航 `GameSubNav` 吸顶，
+    5 个模块：概览 / 号码分析 / 趋势 / 预测 / 选号）
   - `/app/games/[code]/numbers` 号码冷热与多维分析
+    （6 个维度：基础频次 / 遗漏与周期 / 数学与结构 / 区间与位置 / 动态趋势 / 尾数维度；
+    切 tab 只改本地状态 + `history.replaceState` 写 `?tab=`，不重新请求；`?tab=` 可直接深链）
   - `/app/games/[code]/trend` 年度销量与奖池趋势
   - `/app/games/[code]/predict` 模型预测实验：结果顶部显示**预测目标期号**与预计开奖日
     - 结果区标注**本次用的深度学习模型**（版本 / 轮数 / loss / 数据快照），没加载模型时说明该分支按均匀分布参与
     - 页面底部「模型与训练记录」卡片：当前生效模型（版本 / 轮数 / loss / **载入期数** / 数据快照）+ 该彩种的训练历史
   - `/app/games/[code]/cover` 选号工具（覆盖矩阵）：心水号码池 → 最省注数的覆盖组合
-  - `/app/predictions` 预测历史（按人隔离）：每条带**目标期号**与该期的逐号对比
+  - `/app/predictions` 预测历史（按人隔离）：每条带**目标期号**与该期的逐号对比；
+    顶部彩种胶囊筛选（`?game=`）+ 分页（`?page=`，每页 20 条，页码越界钳到最后一页）
   - `/app/predictions/[id]` 预测详情：预测 Top1 与该期实际开奖号码并排对照
   - `/app/mcp` MCP 令牌（生成 / 吊销自己的令牌）
 - 任何已登录用户（admin / member）均可进入。
-- 原 `/game/*` 旧链接通过 `app/game/layout.tsx` 重定向到 `/app/games`，组件与 server action 保留复用。
+- 原 `/game/*` 旧链接由 `app/game/[[...slug]]/page.tsx` 一个 catch-all 按层级
+  307 映射到 `/app/games/<code>[/<mod>]`（`mod` 白名单 `numbers|trend|predict|cover`），
+  层级不认识就退回 `/app/games`；组件与 server action 保留复用。
+- 交互细节：宽表格在手机上折成卡片（`.table-cards` + `data-label`）；页面级加载态
+  用骨架屏（`app/components/LoadingSkeleton.tsx`）；主题选择器是 4 个色点（含方向键切换）。
+- `/help` 顶部有本页目录（锚点胶囊，指向快速开始 / 功能地图 / 各使用指引 / FAQ）。
+- 登录页在「登录」模式下附「忘记密码」说明：站内没有自助找回，需管理员在后台重置。
 
 ### 预测目标期号（`src/lib/predict/target.ts`）
 

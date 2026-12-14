@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import ThemeToggle from '../components/ThemeToggle';
+import { AdminIcon, type AdminIconName } from './AdminIcons';
 
 interface AdminSidebarProps {
   email: string;
@@ -15,7 +16,7 @@ interface AdminSidebarProps {
 interface NavLink {
   href: string;
   label: string;
-  glyph: string;
+  icon: AdminIconName;
   /** 额外的高亮前缀（例如日志页算在任务中心下） */
   matchPrefixes?: string[];
 }
@@ -29,22 +30,22 @@ const SECTIONS: NavSection[] = [
   {
     label: '运营',
     links: [
-      { href: '/admin/overview', label: '总览', glyph: '◈' },
-      { href: '/admin', label: '采集控制', glyph: '◎' },
-      { href: '/admin/jobs', label: '任务中心', glyph: '▤', matchPrefixes: ['/admin/logs'] },
-      { href: '/admin/data', label: '数据管理', glyph: '▦' },
+      { href: '/admin/overview', label: '总览', icon: 'overview' },
+      { href: '/admin', label: '采集控制', icon: 'collect' },
+      { href: '/admin/jobs', label: '任务中心', icon: 'jobs', matchPrefixes: ['/admin/logs'] },
+      { href: '/admin/data', label: '数据管理', icon: 'data' },
     ],
   },
   {
     label: '系统',
     links: [
-      { href: '/admin/users', label: '用户管理', glyph: '◍' },
-      { href: '/admin/mcp', label: 'MCP 令牌', glyph: '⌘' },
-      { href: '/admin/audit', label: '审计日志', glyph: '✎' },
-      { href: '/admin/backup', label: '备份与迁移', glyph: '⇅' },
-      { href: '/admin/train', label: '模型训练', glyph: '◐' },
-      { href: '/admin/settings', label: '通知与调度', glyph: '⚙' },
-      { href: '/admin/system', label: '系统状态', glyph: '◉' },
+      { href: '/admin/users', label: '用户管理', icon: 'users' },
+      { href: '/admin/mcp', label: 'MCP 令牌', icon: 'mcp' },
+      { href: '/admin/audit', label: '审计日志', icon: 'audit' },
+      { href: '/admin/backup', label: '备份与迁移', icon: 'backup' },
+      { href: '/admin/train', label: '模型训练', icon: 'train' },
+      { href: '/admin/settings', label: '通知与调度', icon: 'settings' },
+      { href: '/admin/system', label: '系统状态', icon: 'system' },
     ],
   },
 ];
@@ -98,7 +99,9 @@ export function AdminSidebar({ email, role, siteName }: AdminSidebarProps) {
           aria-expanded={isOpen}
           aria-controls="admin-sidebar"
         >
-          <span className="admin-menu-glyph" aria-hidden="true">{isOpen ? '✕' : '☰'}</span>
+          <span className="admin-menu-glyph" aria-hidden="true">
+            <AdminIcon name={isOpen ? 'close' : 'menu'} />
+          </span>
           {isOpen ? '收起' : '菜单'}
         </button>
       </header>
@@ -129,7 +132,7 @@ export function AdminSidebar({ email, role, siteName }: AdminSidebarProps) {
                     className={`admin-nav-item${active ? ' active' : ''}`}
                     aria-current={active ? 'page' : undefined}
                   >
-                    <span className="admin-nav-glyph" aria-hidden="true">{link.glyph}</span>
+                    <AdminIcon name={link.icon} />
                     <span>{link.label}</span>
                   </Link>
                 );

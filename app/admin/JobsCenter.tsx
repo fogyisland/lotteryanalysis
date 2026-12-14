@@ -244,7 +244,7 @@ export function JobsCenter({
             </span>
           </div>
           <div className="table-wrap">
-            <table className="draws admin-jobs-table">
+            <table className="draws admin-jobs-table table-cards">
               <thead>
                 <tr>
                   <th>任务编号</th>
@@ -262,12 +262,12 @@ export function JobsCenter({
                   return (
                     <tr key={job.jobUuid}>
                       <td><code>{job.jobUuid.slice(0, 8)}</code></td>
-                      <td>{job.gameCode || '—'}</td>
-                      <td>{job.scope === 'all' ? '批量' : '单彩种'}</td>
-                      <td><span className={badge.className}>{badge.label}</span></td>
-                      <td>{formatDateTime(job.startedAt)}</td>
-                      <td className="num">{jobDuration(job.startedAt, job.finishedAt)}</td>
-                      <td>
+                      <td data-label="彩种">{job.gameCode || '—'}</td>
+                      <td data-label="范围">{job.scope === 'all' ? '批量' : '单彩种'}</td>
+                      <td data-label="状态"><span className={badge.className}>{badge.label}</span></td>
+                      <td data-label="开始时间">{formatDateTime(job.startedAt)}</td>
+                      <td className="num" data-label="运行时长">{jobDuration(job.startedAt, job.finishedAt)}</td>
+                      <td data-label="操作">
                         <span className="row-actions">
                           <a
                             href={`/admin/logs/${encodeURIComponent(job.jobUuid)}`}

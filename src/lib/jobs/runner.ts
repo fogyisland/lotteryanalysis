@@ -2,6 +2,7 @@ import { spawn, type ChildProcess, type SpawnOptions as NodeSpawnOptions } from 
 import { join, dirname } from 'node:path';
 import { mkdirSync } from 'node:fs';
 import { pool } from '../db/client';
+import { toMySQLDatetime } from '../db/util';
 import { getCollectConfig } from '../settings';
 import { findRunningJobForGame, insertJob, updateJobStatus, randomUUID } from './db';
 import { rawPath } from '../paths';
@@ -153,7 +154,10 @@ export async function spawnCollect(opts: SpawnOptions): Promise<SpawnResult> {  
     const msg = err instanceof Error ? err.message : String(err);
     await updateJobStatus(jobUuid, {
       status: 'failed',
-      finishedAt: new Date().toISOString().slice(0, 19).replace('T', ' '),
+      // ⚠ 必须走 toMySQLDatetime（本地墙上时间）：started_at 是应用写的本地时间，
+      // 这里若直接截 `toISOString()`（UTC），同一列的起止时间会差一个时区，
+      // 后台「运行时长」就会算出负数（实测 -28794 秒）而只能显示「—」。
+      finishedAt: toMySQLDatetime(new Date().toISOString()),
       error: `spawn failed: ${msg}`,
     }).catch(() => {});
     throw err;

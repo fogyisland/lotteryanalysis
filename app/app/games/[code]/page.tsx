@@ -2,12 +2,10 @@ import { notFound } from 'next/navigation';
 import Link from 'next/link';
 import { getGameMeta } from '@/app/lib/games';
 import { gameSummary, recentDraws, type DrawRow } from '@/app/lib/db';
+import { formatMoney } from '@/app/lib/trend';
 import Numbers from '@/app/game/[code]/Numbers';
+import GameSubNav from './GameSubNav';
 
-function fmtYuan(cents: number | null): string {
-  if (cents === null) return '—';
-  return `${(cents / 100).toLocaleString('en-US', { maximumFractionDigits: 2 })} 元`;
-}
 
 export default async function GameDetailPage({ params }: { params: Promise<{ code: string }> }) {
   const { code } = await params;
@@ -34,6 +32,7 @@ export default async function GameDetailPage({ params }: { params: Promise<{ cod
           </p>
         </div>
       </header>
+      <GameSubNav code={code} name={meta.name} />
       <div className="metric-grid" aria-label={`${meta.name}数据摘要`}>
         <div className="metric-card">
           <span className="metric-label">历史期数</span>
@@ -42,12 +41,12 @@ export default async function GameDetailPage({ params }: { params: Promise<{ cod
         </div>
         <div className="metric-card">
           <span className="metric-label">累计销售额</span>
-          <strong className="metric-value">{fmtYuan(summary.total_sales)}</strong>
+          <strong className="metric-value">{formatMoney(summary.total_sales)}</strong>
           <span className="metric-note">历史合计</span>
         </div>
         <div className="metric-card">
           <span className="metric-label">平均每期销售</span>
-          <strong className="metric-value">{fmtYuan(summary.avg_sales)}</strong>
+          <strong className="metric-value">{formatMoney(summary.avg_sales)}</strong>
           <span className="metric-note">历史均值</span>
         </div>
         <div className="metric-card">
@@ -149,8 +148,8 @@ function DrawTableRow({ draw, hasSpecial, latest }: { draw: DrawRow; hasSpecial:
       <td><span className="issue-cell">{draw.issue}</span>{latest && <span className="latest-pill">最新</span>}</td>
       <td><span className="draw-date">{draw.draw_date}</span></td>
       <td><Numbers main={main} special={special} hasSpecial={hasSpecial} /></td>
-      <td className="num">{fmtYuan(draw.sales_amount)}</td>
-      <td className="num">{fmtYuan(draw.pool_amount)}</td>
+      <td className="num">{formatMoney(draw.sales_amount)}</td>
+      <td className="num">{formatMoney(draw.pool_amount)}</td>
     </tr>
   );
 }

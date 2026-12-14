@@ -41,6 +41,15 @@ export default function HelpPage() {
             洛书数洛把公开开奖数据、三种数理模型与 MCP 接口放在一起。
             先按下面的三步跑通一遍，再按需查对应章节。
           </p>
+          <ul className={styles.toc} aria-label="本页目录">
+            <li><a href="#help-steps">快速开始</a></li>
+            <li><a href="#help-modules">功能地图</a></li>
+            <li><a href="#help-guide">使用指引</a></li>
+            {HELP_SECTIONS.map((section) => (
+              <li key={section.id}><a href={`#${section.id}`}>{section.title}</a></li>
+            ))}
+            <li><a href="#faq">常见问题</a></li>
+          </ul>
         </Container>
       </section>
 
@@ -100,7 +109,7 @@ export default function HelpPage() {
         </Container>
       </section>
 
-      <Faq items={faq.items} />
+      <Faq items={faq.items} id="faq" />
 
       <section className={styles.section}>
         <Container>

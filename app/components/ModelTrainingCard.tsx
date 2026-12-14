@@ -103,7 +103,7 @@ export default function ModelTrainingCard({ gameCode, gameName, current, jobs }:
 
       {jobs.length > 0 && (
         <div className="table-wrap">
-          <table className="draws">
+          <table className="draws table-cards">
             <caption className="sr-only">{gameName}的训练记录</caption>
             <thead>
               <tr>
@@ -120,20 +120,20 @@ export default function ModelTrainingCard({ gameCode, gameName, current, jobs }:
               {jobs.map((job) => (
                 <tr key={job.jobUuid}>
                   <td>{formatTime(job.startedAt)}</td>
-                  <td>
+                  <td data-label="状态">
                     <span className={`admin-badge ${job.status === 'done' ? 'live' : job.status === 'failed' ? 'error' : ''}`}>
                       {STATUS_LABELS[job.status] ?? job.status}
                     </span>
                   </td>
-                  <td className="num">{job.options.epochs ?? '—'}</td>
-                  <td className="num">
+                  <td className="num" data-label="轮数">{job.options.epochs ?? '—'}</td>
+                  <td className="num" data-label="载入期数">
                     {job.trainDraws !== null ? job.trainDraws.toLocaleString('zh-CN') : '—'}
                   </td>
-                  <td className="num">
+                  <td className="num" data-label="最终损失">
                     {job.finalLoss !== null ? job.finalLoss.toFixed(4) : '—'}
                   </td>
-                  <td>{formatSnapshot(job.dataSnapshot)}</td>
-                  <td>{job.artifactVersion ?? '—'}</td>
+                  <td data-label="数据快照">{formatSnapshot(job.dataSnapshot)}</td>
+                  <td data-label="模型版本">{job.artifactVersion ?? '—'}</td>
                 </tr>
               ))}
             </tbody>

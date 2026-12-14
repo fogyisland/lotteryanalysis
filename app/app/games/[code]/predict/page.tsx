@@ -15,6 +15,7 @@ import {
 } from '@/src/lib/predict/model-versions';
 import { readTrainingMeta } from '@/src/lib/predict/tf';
 import type { ModelIssueRow, PredictModelOption } from '@/app/game/[code]/predict/model-eval-types';
+import GameSubNav from '../GameSubNav';
 
 // 模型版本列表、评测数据都随训练/采集变化，不能走静态缓存。
 export const dynamic = 'force-dynamic';
@@ -94,6 +95,8 @@ export default async function PredictPage({ params }: { params: Promise<{ code: 
           </p>
         </div>
       </header>
+
+      <GameSubNav code={code} name={meta.name} />
 
       {/* 当前生效的模型 —— 放在最上面：不然要滚过整个表单才看到
           「模型与训练记录」卡片（它在页面最下方）。 */}

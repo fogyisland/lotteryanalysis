@@ -2,6 +2,7 @@ import { notFound } from 'next/navigation';
 import Link from 'next/link';
 import { getGameMeta } from '@/app/lib/games';
 import CoverTool from './CoverTool';
+import GameSubNav from '../GameSubNav';
 
 export const dynamic = 'force-dynamic';
 
@@ -30,6 +31,7 @@ export default async function CoverPage({ params }: { params: Promise<{ code: st
           </p>
         </div>
       </header>
+      <GameSubNav code={code} name={meta.name} />
 
       <CoverTool
         mainMin={meta.mainMin}

@@ -15,6 +15,8 @@ vi.mock('next/navigation', () => ({
   redirect: (path: string) => {
     throw new Error(`REDIRECT:${path}`);
   },
+  // 选号工具页顶部挂了 GameSubNav（吸顶同级导航），它用 usePathname 高亮当前模块
+  usePathname: () => '/app/games/ssq/cover',
 }));
 
 beforeEach(async () => {

@@ -25,6 +25,7 @@ import {
   type TrendQuery,
 } from '@/app/lib/trend';
 import TrendChart from '@/app/game/[code]/TrendChart';
+import GameSubNav from '../GameSubNav';
 
 const CHART_SALES_LABEL: Record<TrendGranularity, string> = {
   year: '年度销量',
@@ -194,6 +195,8 @@ export default async function TrendPage({
           </p>
         </div>
       </header>
+
+      <GameSubNav code={code} name={meta.name} />
 
       <div className="trend-controls">
         <div className="trend-control-row">

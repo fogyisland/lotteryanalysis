@@ -30,7 +30,38 @@
   line-height: 1.8;
 }
 
-.section { padding: 56px 0; }
+/* 本页目录：锚点胶囊。帮助页很长（三步 + 六大模块 + 十几个条目 + FAQ），
+   没有目录就得一路滚着找。 */
+.toc {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 26px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.toc a {
+  display: inline-block;
+  padding: 6px 13px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: .82rem;
+  transition: color .15s, border-color .15s, background .15s;
+}
+.toc a:hover {
+  color: var(--fg);
+  border-color: var(--jade);
+  background: color-mix(in srgb, var(--jade) 8%, transparent);
+}
+.toc a:focus-visible {
+  outline: 2px solid var(--jade);
+  outline-offset: 2px;
+}
+
+.section { padding: 56px 0; scroll-margin-top: 88px; }
+/* 锚点跳转时给吸顶导航留出空间（导航 68px + 余量） */
+.guide { scroll-margin-top: 88px; }
 .heading {
   text-align: center;
   margin: 0 0 10px;

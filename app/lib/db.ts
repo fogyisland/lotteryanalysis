@@ -92,7 +92,20 @@ export async function gameSummary(code: string): Promise<DrawSummary | undefined
     FROM draws WHERE game_code = ?`,
     [code],
   );
-  return (rows as DrawSummary[])[0];
+  const row = (rows as Array<Record<string, unknown>>)[0];
+  if (!row) return undefined;
+  // ⚠ SUM()/AVG() 在 MySQL 里是 DECIMAL，mysql2 **以字符串**返回（保精度）。
+  // 直接 `as DrawSummary` 会让 `acc.sales += row.total_sales` 变成字符串拼接
+  // （「数据中心」累计销售额曾因此渲染成 1.026e+99 亿），必须显式转数字。
+  return {
+    game_code: String(row.game_code),
+    count: Number(row.count ?? 0),
+    first_date: row.first_date === null || row.first_date === undefined ? null : String(row.first_date),
+    last_date: row.last_date === null || row.last_date === undefined ? null : String(row.last_date),
+    total_sales: toNumberOrNull(row.total_sales),
+    total_pool: toNumberOrNull(row.total_pool),
+    avg_sales: toNumberOrNull(row.avg_sales),
+  };
 }
 
 export async function recentDraws(code: string, limit = 30): Promise<DrawRow[]> {

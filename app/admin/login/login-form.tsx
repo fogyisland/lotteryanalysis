@@ -61,6 +61,12 @@ export function LoginForm({ initialMode = 'signin' }: { initialMode?: 'register'
           {mode === 'register' ? '去登录' : '免费注册'}
         </button>
       </p>
+      {mode === 'signin' && (
+        <p className="login-forgot">
+          忘记密码？站内没有自助找回 —— 请联系<strong>站点管理员</strong>在后台「用户管理」中重置密码
+          （重置会同时吊销旧的登录会话）。
+        </p>
+      )}
     </div>
   );
 }

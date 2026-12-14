@@ -11,9 +11,18 @@ import { getRandomnessReport } from '@/src/lib/lottery/randomness';
 import { getTrustedHistoryFrom } from '@/src/lib/lottery/catalog';
 import { getDataShards } from '@/src/lib/lottery/shards';
 import { pool } from '@/src/lib/db/client';
+import GameSubNav from '../GameSubNav';
+import { isAnalysisTabKey } from '@/app/lib/analysis-tabs';
 
-export default async function NumbersPage({ params }: { params: Promise<{ code: string }> }) {
+interface NumbersPageProps {
+  params: Promise<{ code: string }>;
+  /** `?tab=` 决定「多维分析」首屏显示哪个维度（可分享的深链）。 */
+  searchParams: Promise<{ tab?: string }>;
+}
+
+export default async function NumbersPage({ params, searchParams }: NumbersPageProps) {
   const { code } = await params;
+  const { tab } = await searchParams;
   const meta = getGameMeta(code);
   if (!meta) notFound();
 
@@ -71,6 +80,7 @@ export default async function NumbersPage({ params }: { params: Promise<{ code: 
           </p>
         </div>
       </header>
+      <GameSubNav code={code} name={meta.name} />
       {totalDraws > 0 && (
         <div className="summary-row" aria-label="频次摘要">
           <div className="summary-chip">
@@ -146,7 +156,7 @@ export default async function NumbersPage({ params }: { params: Promise<{ code: 
       {analysis.totalDraws === 0 ? (
         <div className="empty">暂无开奖数据，无法生成分析</div>
       ) : (
-        <AnalysisTabs data={analysis} />
+        <AnalysisTabs data={analysis} initialTab={isAnalysisTabKey(tab) ? tab : 'frequency'} />
       )}
 
       <RandomnessCard report={randomness} />

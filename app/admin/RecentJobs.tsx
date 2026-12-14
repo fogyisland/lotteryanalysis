@@ -56,7 +56,7 @@ export function RecentJobs({ jobs }: { jobs: Job[] }) {
       </div>
       {err && <p className="collect-error">{collectErrorMessage(err)}</p>}
       <div className="table-wrap">
-        <table className="draws">
+        <table className="draws table-cards">
           <thead>
             <tr>
               <th>任务编号</th>
@@ -64,7 +64,7 @@ export function RecentJobs({ jobs }: { jobs: Job[] }) {
               <th>状态</th>
               <th className="num">运行时长</th>
               <th>批次</th>
-              <th style={{ width: 180 }}>操作</th>
+              <th>操作</th>
             </tr>
           </thead>
           <tbody>
@@ -73,11 +73,11 @@ export function RecentJobs({ jobs }: { jobs: Job[] }) {
               return (
                 <tr key={j.jobUuid}>
                   <td><code>{j.jobUuid.slice(0, 8)}</code></td>
-                  <td>{j.gameCode}</td>
-                  <td><span className={badge.className}>{badge.label}</span></td>
-                  <td className="num">{jobDuration(j.startedAt, j.finishedAt)}</td>
-                  <td><code>{j.batchId.slice(0, 8)}</code></td>
-                  <td>
+                  <td data-label="彩种">{j.gameCode}</td>
+                  <td data-label="状态"><span className={badge.className}>{badge.label}</span></td>
+                  <td className="num" data-label="运行时长">{jobDuration(j.startedAt, j.finishedAt)}</td>
+                  <td data-label="批次"><code>{j.batchId.slice(0, 8)}</code></td>
+                  <td data-label="操作">
                     <span className="row-actions">
                       <a
                         href={`/admin/logs/${encodeURIComponent(j.jobUuid)}`}

@@ -353,11 +353,14 @@ export function buildSummary(aggregate: TrendAggregate, bucketCount: number): Tr
   };
 }
 
-/** 金额（分）→ 自适应单位：亿 / 万 / 元。 */
+/** 金额（分）→ 自适应单位：万亿 / 亿 / 万 / 元。 */
 export function formatMoney(cents: number | null): string {
   if (cents === null || !Number.isFinite(cents)) return '—';
   const yuan = cents / 100;
   const abs = Math.abs(yuan);
+  // 全国彩种的历史累计销售额在万亿量级（双色球单项已超万亿），
+  // 只到「亿」会写出 23938.01 亿元这种数字——能看但读不出量级。
+  if (abs >= 1e12) return `${(yuan / 1e12).toFixed(2)} 万亿元`;
   if (abs >= 1e8) return `${(yuan / 1e8).toFixed(2)} 亿元`;
   if (abs >= 1e4) return `${(yuan / 1e4).toFixed(2)} 万元`;
   return `${Math.round(yuan).toLocaleString('zh-CN')} 元`;

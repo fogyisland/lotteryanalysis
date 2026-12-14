@@ -80,6 +80,8 @@
   .desktopOnly { display: none; }
   .link { padding: 8px 4px; font-size: .78rem; white-space: nowrap; }
   .auth { gap: 6px; }
-  .auth :global(.theme-picker) select { max-width: 62px; padding-inline: 6px 16px; font-size: .72rem; }
+  /* 窄屏放不下「色点 + 进入个人空间」两样：公开页优先保住主 CTA，
+     主题切换留在个人空间 / 后台的导航里（同一份 localStorage，不会丢设置）。 */
+  .auth :global(.theme-toggle) { display: none; }
   .cta { padding: 8px 9px; font-size: .72rem; }
 }
