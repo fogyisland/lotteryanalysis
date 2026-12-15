@@ -1412,6 +1412,16 @@ code, pre {
 }
 .train-backend-note strong { color: var(--fg); }
 .train-backend-native { color: var(--jade); font-weight: 700; }
+/* 原生后端「装了但加载失败」：橙色警示 + 单独一行原因 */
+.train-backend-warn { color: var(--amber); font-weight: 700; }
+.train-backend-reason {
+  display: block;
+  margin: 4px 0;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  word-break: break-word;
+}
 /* 代理的「哪些请求走代理」勾选区 */
 .settings-proxy-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 14px; align-items: end; }
 .settings-proxy-buttons { display: flex; gap: 8px; align-items: end; }

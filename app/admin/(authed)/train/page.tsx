@@ -12,10 +12,10 @@ import {
   PREDICTION_KEEP_ISSUES,
 } from '../../../../src/lib/predict/version-eval';
 import { pool } from '../../../../src/lib/db/client';
-import { TrainPanel, type TrainGameView, type TrainPlanView } from './TrainPanel';
+import { TrainPanel, type TrainGameView, type TrainPlanView, type TrainBackendView } from './TrainPanel';
 import { TrainPlanEditor, type TrainPlanEditView, type TrainPlanGameOption } from './TrainPlanEditor';
 import { ModelImportPanel } from './ModelImportPanel';
-import { nativeBackendInstalled } from '../../../../src/lib/predict/tf';
+import { nativeBackendInstalled, loadTf } from '../../../../src/lib/predict/tf';
 import { getModelStatus } from '../../../../src/lib/predict/model-status';
 
 export const dynamic = 'force-dynamic';
@@ -44,6 +44,27 @@ function formatDateTime(value: string | null): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
   return date.toLocaleString('zh-CN', { hour12: false });
+}
+
+/**
+ * 探一次原生后端，拿到「当前训练会跑在哪个后端上 + 为什么」。
+ *
+ * 探测本身有代价（加载 tfjs-node 要几百 MB 内存、几百毫秒），但：
+ *   · 训练页是管理员手动打开的低频页面；
+ *   · tfjs 运行时是**进程内缓存**的（tf.ts 的 runtimePromise），
+ *     预测路径本来就会加载它，第二次起几乎零成本。
+ */
+async function probeBackend(installed: boolean): Promise<TrainBackendView> {
+  try {
+    const { native, nativeError } = await loadTf();
+    return { installed, native, reason: nativeError };
+  } catch (error) {
+    return {
+      installed,
+      native: false,
+      reason: error instanceof Error ? error.message : String(error),
+    };
+  }
 }
 
 export default async function TrainPage({ searchParams }: TrainPageProps) {
@@ -142,6 +163,14 @@ export default async function TrainPage({ searchParams }: TrainPageProps) {
   const latestDone = recentJobs.find((job) => job.status === 'done') ?? null;
   // 原生后端装没装（静态检查，不加载它 —— 加载要几百 MB 内存）。
   const nativeInstalled = nativeBackendInstalled();
+  // ⚠ 「装了」≠「能用」：tfjs-node 的原生 binding 要么下不下来（国内服务器
+  // 连不上 storage.googleapis.com），要么与 Node 版本 ABI 不匹配 —— 这两种
+  // 情况下包在、加载却失败，训练会静默退回纯 JS。
+  //
+  // 所以这里**真的探一次**（loadTf 内部会跑一个算子做探针），把「当前训练
+  // 实际跑在哪个后端上」和失败原因直接显示在页面上，
+  // 省得管理员对着「已安装」的提示去猜为什么训练被拒绝。
+  const backend: TrainBackendView = await probeBackend(nativeInstalled);
 
   return (
     <section className="admin-main">
@@ -183,7 +212,7 @@ export default async function TrainPage({ searchParams }: TrainPageProps) {
         games={games}
         jobs={recentJobs}
         plans={plans}
-        nativeInstalled={nativeInstalled}
+        backend={backend}
       />
 
       <div className="section-heading">

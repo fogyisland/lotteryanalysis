@@ -40,6 +40,23 @@ export interface TrainPlanView {
   batchSize: number;
 }
 
+/**
+ * 训练后端的真实状态（页面加载时**探过一次**，不是看包在不在）。
+ *
+ * 为什么不能只看「装没装」：tfjs-node 的原生 binding 要么下不下来
+ * （服务器连不上 storage.googleapis.com），要么与 Node 版本 ABI 不匹配 ——
+ * 这两种情况下包在、加载却失败，训练会静默退回纯 JS，
+ * 而页面却显示「原生已安装」，管理员完全看不出问题在哪。
+ */
+export interface TrainBackendView {
+  /** 原生后端包在不在（静态检查）。 */
+  installed: boolean;
+  /** 原生后端当前**真正**可用吗（探针跑过算子）。 */
+  native: boolean;
+  /** 不可用的原因（null = 可用）。 */
+  reason: string | null;
+}
+
 const EPOCH_OPTIONS = [10, 30, 50, 100, 200];
 /** 超过这个轮数就二次确认（纯 JS 后端下 200 轮已经要几小时）。 */
 const LONG_RUN_EPOCHS = 200;
@@ -83,13 +100,13 @@ export function TrainPanel({
   games,
   jobs,
   plans,
-  nativeInstalled,
+  backend,
 }: {
   games: TrainGameView[];
   jobs: TrainJob[];
   plans: TrainPlanView[];
-  /** 原生后端（tfjs-node）装没装。 */
-  nativeInstalled: boolean;
+  /** 训练后端的真实状态（页面加载时探过）。 */
+  backend: TrainBackendView;
 }) {
   const router = useRouter();
   const [epochs, setEpochs] = useState(100);
@@ -264,11 +281,21 @@ export function TrainPanel({
           </p>
           <p>
             <strong>训练后端</strong>：
-            {nativeInstalled ? (
+            {backend.native ? (
               <>
-                <span className="train-backend-native">原生（tfjs-node）已安装</span>
-                —— 训练快约 3 倍。起不来时自动退回纯 JS，真实原因写进训练日志。
+                <span className="train-backend-native">原生（tfjs-node）可用</span>
+                —— 训练快约 3 倍。
                 想强制只用纯 JS：配置文件里加 <code>{FORCE_PURE_JS_ENV}=1</code> 后重启。
+              </>
+            ) : backend.installed ? (
+              <>
+                <span className="train-backend-warn">原生后端包已安装，但当前加载失败</span>
+                —— 训练会退回纯 JS 后端跑（慢约 3 倍）。
+                {backend.reason && <span className="train-backend-reason">原因：{backend.reason}</span>}
+                常见原因：原生 binding 没下载下来（服务器连不上 storage.googleapis.com）
+                或与当前 Node 版本不匹配 —— 重装一次即可：
+                <code>sudo -u lottery npm i @tensorflow/tfjs-node@^4.22.0 --no-save</code>
+                ；或直接用纯 JS 训练：在配置文件里加 <code>LOTTERY_ALLOW_SLOW_TRAINING=1</code>。
               </>
             ) : (
               <>

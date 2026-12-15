@@ -24,6 +24,14 @@ export interface TfRuntime {
   tf: TfModule;
   /** 是否用上了 tfjs-node 原生后端。 */
   native: boolean;
+  /**
+   * 原生后端**为什么**没用上（null = 用上了）。
+   *
+   * 「装了 tfjs-node」≠「原生后端能用」：包在但 binding 起不来（国内服务器
+   * 下载不到 libtensorflow、Node ABI 不匹配）时，loadTf 会退回纯 JS。
+   * 把原因带出来，训练拒绝时才能说清楚「是没装，还是装了用不了」。
+   */
+  nativeError: string | null;
 }
 
 /** tfjs 保存的权重文件名；训练脚本随后会改写成 <gameCode>-weights.bin。 */
@@ -133,7 +141,11 @@ export function loadTf(): Promise<TfRuntime> {
           `[tf] ${FORCE_PURE_JS_ENV}=1 —— 强制使用纯 JS 后端（跳过原生后端）`,
         );
         const tf = await import('@tensorflow/tfjs');
-        return { tf, native: false };
+        return {
+          tf,
+          native: false,
+          nativeError: `${FORCE_PURE_JS_ENV}=1（配置里强制使用纯 JS 后端）`,
+        };
       }
       try {
         // 先补 util 再加载：tfjs-node 的发布产物依赖它（见 patchNodeUtil 注释）。
@@ -148,7 +160,7 @@ export function loadTf(): Promise<TfRuntime> {
         const tf = await import('@tensorflow/tfjs');
         // 加载成功不代表能用，必须真跑一个算子（见 probeNativeBackend 注释）。
         probeNativeBackend(tf);
-        return { tf, native: true };
+        return { tf, native: true, nativeError: null };
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         // 「压根没装」是**正常状态**（纯 JS 部署），「装了但原生后端起不来」才是问题。
@@ -165,7 +177,7 @@ export function loadTf(): Promise<TfRuntime> {
           );
         }
         const tf = await import('@tensorflow/tfjs');
-        return { tf, native: false };
+        return { tf, native: false, nativeError: message };
       }
     })().catch((error: unknown) => {
       // 失败不缓存，下一次调用可以重试（例如依赖刚被修复）。

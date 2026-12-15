@@ -446,9 +446,26 @@ async function shouldPromote(params: PromoteParams): Promise<boolean> {
  * model_train_jobs，`shutdown()` 关闭日志流（缓冲落盘）。
  * 退出码仍为 2（TrainRefusedError.exitCode），语义不变。
  */
-function refuseSlowBackend(): never {
+function refuseSlowBackend(nativeError: string | null): never {
   console.error(SLOW_BACKEND_NOTICE);
-  throw new TrainRefusedError(SLOW_BACKEND_SUMMARY);
+  if (nativeError) {
+    // 「装了但用不了」和「压根没装」是两回事，必须分开说 ——
+    // 装了的场景（binding 起不来）只有把原始报错带出来才查得动。
+    console.error(`[train-lstm] 原生后端不可用的原因：${nativeError}`);
+  }
+  const detail = nativeError ? `（原生后端：${truncateForRow(nativeError)}）` : '';
+  throw new TrainRefusedError(SLOW_BACKEND_SUMMARY + detail);
+}
+
+/**
+ * 任务行（model_train_jobs.error）里放得下的长度上限。
+ *
+ * 原生后端的报错有时很长（binding 缺失时会带一串路径与 Node 版本信息），
+ * 摘要里截断一下，避免把表格撑爆；完整内容仍然在日志里。
+ */
+function truncateForRow(text: string, limit = 200): string {
+  const oneLine = text.replace(/\s+/g, ' ').trim();
+  return oneLine.length > limit ? `${oneLine.slice(0, limit)}…` : oneLine;
 }
 
 /**
@@ -488,7 +505,7 @@ export async function trainOne(
   const positions = spec.positions;
 
   // 优先 tfjs-node 原生后端；平台没有可用 binding 时自动退回纯 JS。
-  const { tf, native } = await loadTf();
+  const { tf, native, nativeError } = await loadTf();
   console.log(
     `[train-lstm] TensorFlow 后端：${native ? 'tfjs-node（原生）' : 'tfjs（纯 JS，明显较慢）'}`,
   );
@@ -502,7 +519,7 @@ export async function trainOne(
   //       后台按钮 spawn 出来的训练子进程会继承它（spawn 传的是 process.env），
   //       所以「计划训练」与「手动训练」两条路径都放行。
   const backend = checkTrainingBackend(native, slowBackendAllowed(options.allowSlowBackend));
-  if (!backend.allowed) refuseSlowBackend();
+  if (!backend.allowed) refuseSlowBackend(nativeError);
   const { pool } = await import('../src/lib/db/client');
 
   // 取最近 5000 期，外层按时间正序：LSTM 的序列方向必须是「旧 → 新」。

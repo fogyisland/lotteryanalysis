@@ -24,12 +24,27 @@ describe('训练后端的选择', () => {
     const saved = process.env[FORCE_PURE_JS_ENV];
     process.env[FORCE_PURE_JS_ENV] = '1';
     try {
-      const { tf, native } = await loadTf();
+      const { tf, native, nativeError } = await loadTf();
       expect(native).toBe(false);
       expect(tf.getBackend()).not.toBe('tensorflow');
+      // 强制纯 JS 也算「原生后端没用上」，必须带上原因（页面与训练拒绝都要用）
+      expect(nativeError).toContain(FORCE_PURE_JS_ENV);
     } finally {
       if (saved === undefined) delete process.env[FORCE_PURE_JS_ENV];
       else process.env[FORCE_PURE_JS_ENV] = saved;
+    }
+  });
+
+  it('loadTf 一定给出 nativeError（原生不可用时说明原因，可用时为 null）', async () => {
+    const saved = process.env[FORCE_PURE_JS_ENV];
+    delete process.env[FORCE_PURE_JS_ENV];
+    try {
+      const { native, nativeError } = await loadTf();
+      // native=true → 没有原因；native=false → 必须有原因（否则页面无从提示）
+      if (native) expect(nativeError).toBeNull();
+      else expect(typeof nativeError).toBe('string');
+    } finally {
+      if (saved !== undefined) process.env[FORCE_PURE_JS_ENV] = saved;
     }
   });
 

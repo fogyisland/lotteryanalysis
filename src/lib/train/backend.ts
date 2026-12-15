@@ -27,7 +27,7 @@ export const SLOW_BACKEND_NOTICE = [
  * 任务行只留一句能和运维对得上号的摘要，避免把 7 行提示灌进表格。
  */
 export const SLOW_BACKEND_SUMMARY =
-  '没有 tfjs-node 原生后端，且未启用纯 JS 训练'
+  '没有可用的 tfjs-node 原生后端，且未启用纯 JS 训练'
   + ' —— 在服务器配置文件里设 LOTTERY_ALLOW_SLOW_TRAINING=1 后重启服务再训练（细节见训练日志）';
 
 export interface BackendCheck {
