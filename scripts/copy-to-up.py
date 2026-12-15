@@ -81,6 +81,7 @@ SCRIPTS = [
     'migrate-schema.ts',         # 手动建表 + 补列 + 补索引
     'migrate-sqlite-to-mysql.ts',# 旧库迁移（一次性）
     'install-systemd.sh',        # systemd 单元安装脚本
+    'install-tfjs-node.sh',      # 原生训练后端（tfjs-node）安装脚本（国内网络不通也能装）
 ]
 
 # 根目录文件（构建必需）
@@ -465,7 +466,7 @@ def main() -> None:
     print('  # ⚠ 顺序不能反：npm ci 会清空 node_modules，手动装的 tfjs-node 会被清掉')
     print('  sudo -u lottery npm ci --omit=optional   # 纯 JS 后端：0 漏洞、少 390MB')
     print('  # （想用原生后端才装，且必须放在 npm ci 之后；装完别再跑 npm ci）')
-    print('  # sudo -u lottery npm i @tensorflow/tfjs-node@^4.22.0 --no-save')
+    print('  # sudo -u lottery bash scripts/install-tfjs-node.sh')
     print('  sudo -u lottery npm run build            # 不做类型检查（本地门禁已做）')
     print('  sudo -u lottery cp -r .next/static .next/standalone/.next/')
     print('（类型检查 / 单元测试已在本地打包门禁跑过，服务器不重跑）')
