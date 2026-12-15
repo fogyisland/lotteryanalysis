@@ -46,6 +46,7 @@ scp lottery-up-*.tar.gz user@server:/opt/
 # 服务器
 cd /opt/lottery && sudo -u lottery npm ci --omit=optional && sudo -u lottery npm run build
 sudo -u lottery cp -r .next/static .next/standalone/.next/
+sudo -u lottery bash scripts/verify-standalone.sh   # 部署自检：static 有没有真的拷进去
 sudo systemctl restart lottery
 ```
 
@@ -497,9 +498,20 @@ sudo chown -R lottery:lottery /var/lib/lottery
 set -a && . /var/lib/lottery/lottery.env && set +a
 sudo -u lottery npm run build
 sudo -u lottery cp -r .next/static .next/standalone/.next/
+sudo -u lottery bash scripts/verify-standalone.sh   # 部署自检（见下方说明）
 ```
 
 产物在 `.next/standalone/`，自带 `server.js`。
+
+> ⚠ **第三步（cp static）漏了 = 整站白屏**，而且报错完全看不出原因：
+> 页面 HTML 能正常返回，但引用的每个 JS chunk 都取不到（500 / MIME `text/plain`），
+> 浏览器报 `ChunkLoadError: Failed to load chunk …`，后台所有页面一起挂。
+> 官方文档也写明 standalone 产物**默认不含** `.next/static`：
+> 「does not copy the public or .next/static folders by default」。
+>
+> 所以每次部署后都跑一次 `scripts/verify-standalone.sh`：它会核对
+> static 是否拷全、BUILD_ID 是否与本次 build 一致，并直接请求一个线上 chunk
+> 看是不是 200 —— 有问题会直接指出差在哪，不用等浏览器报错。
 
 > 第一行是 `set -a && . 文件 && set +a`：把配置文件里的变量导出到当前 shell，
 > 构建期的 `next build` 才能看到 `SESSION_SECRET` 等。配置文件不在项目根目录
@@ -1102,6 +1114,7 @@ npx tsx --env-file=/var/lib/lottery/lottery.env src/scripts/collect.ts --replay
 | `/admin/login` 返回 500 + 日志里 `SESSION_SECRET must be ≥ 32 bytes` | 配置文件里没有 `SESSION_SECRET`。**走一遍 `/setup` 第 ① 页即可**（它会自动生成并写进配置 + 当前进程立即生效）；或手动加一行 `SESSION_SECRET=<openssl rand -base64 48>` 后重启 |
 | /admin 无限重定向 | 浏览器清 cookie；MySQL `users` 表是否被清 |
 | 页面无样式 / 按钮点击无反应 | 漏了 `cp -r .next/static .next/standalone/.next/`；看浏览器 console 是否 `/_next/static/...` 404 |
+| **整站白屏、报 `ChunkLoadError: Failed to load chunk …` / chunk 返回 500（`text/plain`）** | 同上：static 没拷进 standalone（Next 的 standalone 产物默认不含 `.next/static`）。跑 `sudo -u lottery bash scripts/verify-standalone.sh` 自检，再 `cp -r .next/static .next/standalone/.next/` 并重启 |
 | MySQL 连接错误（`ETIMEDOUT` / `ECONNREFUSED`） | `MYSQL_HOST` / `MYSQL_PORT`；`systemctl status mysql` 或 `mysqladmin ping` |
 | `ER_ACCESS_DENIED_ERROR` | 配置文件里 `MYSQL_USER` / `MYSQL_PASSWORD` 与 MySQL 用户匹配 |
 | `ER_BAD_DB_ERROR`（database doesn't exist） | `MYSQL_DATABASE` 库未建；`mysql -e "CREATE DATABASE lottery DEFAULT CHARSET utf8mb4 COLLATE utf8mb4_unicode_ci;"` |

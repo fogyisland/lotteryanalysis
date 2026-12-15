@@ -61,3 +61,28 @@ describe('原生后端安装脚本（发到服务器执行）', () => {
     expect(script).toContain('--no-save');
   });
 });
+
+describe('部署自检脚本（verify-standalone.sh）', () => {
+  const verifyScript = readFileSync(
+    join(process.cwd(), 'scripts', 'verify-standalone.sh'),
+    'utf8',
+  );
+
+  it('行尾是 LF（CRLF 会让服务器上的 bash 直接罢工）', () => {
+    expect(verifyScript).not.toMatch(/\r\n/);
+  });
+
+  it('检查 static 是否拷进 standalone —— 漏了就是整站 ChunkLoadError', () => {
+    expect(verifyScript).toContain('.next/standalone/.next/static');
+    expect(verifyScript).toContain('cp -r');
+  });
+
+  it('核对 BUILD_ID 是否与本次 build 一致（防止拷了上一次的 static）', () => {
+    expect(verifyScript).toContain('BUILD_ID');
+  });
+
+  it('直接请求一个线上 chunk，验证真的能取到（200）', () => {
+    expect(verifyScript).toContain('/_next/static/chunks/');
+    expect(verifyScript).toContain('200');
+  });
+});
