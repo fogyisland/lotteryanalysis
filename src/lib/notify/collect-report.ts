@@ -5,13 +5,13 @@
 // - zero_new_draws 定时任务中没有任何新增的彩种（数据源异常预警）
 // - job_failed     存在抓取失败的彩种
 // - collect_done   运行汇总（有新增 或 定时触发时发送）
-// - predict        有新增且存在订阅者时，自动跑预测并推送推荐号码
+// - predict        有新增时，自动跑预测（记录用于模型版本评测）并推送推荐号码
+//                  （推送只发给订阅 predict 事件的通道）
 //
 // 所有通知 best-effort：任何失败只 console.error，不影响采集任务本身。
 
 import type { Db } from '../db/client';
 import { fireWebhook } from '../scheduler/alerts';
-import { hasSubscribers } from './dispatch';
 
 /**
  * 单个彩种的采集结果。
@@ -141,8 +141,15 @@ export async function reportCollectResults(
     });
   }
 
-  // 5. 自动预测推送（仅在有人订阅且有新增时跑——tfjs 推理有成本）
-  if (totalNew > 0 && (await hasSubscribers(db, 'predict'))) {
+  // 5. 自动预测（**每次采集到新数据就跑一次**）
+  //
+  // 为什么不再要求「有人订阅 predict 事件」：
+  //   预测**记录**（model_predictions）是「模型版本评测」的唯一数据来源 ——
+  //   没有每天的预测记录，开奖后就没有命中/Brier 可回填，「哪个模型更准」
+  //   永远比不出来（现场：侧栏的「最近一期各版本预测」一直停在旧记录）。
+  //   推理成本很低（原生后端几毫秒、纯 JS 几十毫秒），而且**推送**仍然只发给
+  //   订阅者 —— fireWebhook 内部按通道的 events 过滤，没有订阅者就是空操作。
+  if (totalNew > 0) {
     for (const r of opts.results) {
       if (r.newCount <= 0) continue;
       try {

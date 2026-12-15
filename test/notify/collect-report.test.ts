@@ -156,8 +156,15 @@ describe('reportCollectResults 自动预测推送', () => {
     expect(bodies[0]).not.toContain('04 05 06 07 08 09');
   });
 
-  it('未订阅 predict → 不跑预测', async () => {
-    const runPredict = vi.fn();
+  it('未订阅 predict → 仍然跑预测（为了积累评测记录），但不推送', async () => {
+    // 预测记录（model_predictions）是「模型版本评测」的唯一数据来源：
+    // 没有每天的记录，开奖后就没有命中/Brier 可回填，「哪个模型更准」永远比不出来。
+    // 推送仍然只发给订阅者（fireWebhook 按通道的 events 过滤）。
+    const runPredict = vi.fn(async () => ({
+      ok: true,
+      topCombinations: [{ combo: [1, 2, 3, 4, 5, 6], finalScore: 0.9 }],
+      computedAt: '2026-08-28T00:00:00Z',
+    }));
     vi.doMock('../../src/lib/predict/run-predict', () => ({
       DEFAULT_WEIGHT_CONFIG: {},
       runPredict,
@@ -166,6 +173,9 @@ describe('reportCollectResults 自动预测推送', () => {
     await reportCollectResults(getTestPool(), {
       results: [result()], failures: [], scheduled: false,
     });
-    expect(runPredict).not.toHaveBeenCalled();
+    expect(runPredict).toHaveBeenCalledTimes(1);
+    // 但没有订阅 predict → 不推预测内容
+    const bodies = sentBodies();
+    expect(bodies.some((b) => b.includes('预测推荐'))).toBe(false);
   });
 });
