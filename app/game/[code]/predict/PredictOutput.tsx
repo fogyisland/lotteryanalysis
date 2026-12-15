@@ -320,20 +320,24 @@ export default function PredictOutput({
               {special.correlation.transitions.length === 0 ? (
                 <p className="muted">暂无足够数据。</p>
               ) : (
-                <table className="predict-output-table">
-                  <thead>
-                    <tr><th>上一期</th><th>下一期</th><th>次数</th></tr>
-                  </thead>
-                  <tbody>
-                    {special.correlation.transitions.map((t) => (
-                      <tr key={`${t.from}-${t.to}`}>
-                        <td><span className="ball ball-sm special">{pad(t.from)}</span></td>
-                        <td><span className="ball ball-sm special">{pad(t.to)}</span></td>
-                        <td className="num">{t.count}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                // 横向滚动容器：表格放不下时在**自己这一格**里滚，
+                // 不会把整页撑出横向滚动条（也不会压到右边的表格上）。
+                <div className="predict-table-scroll">
+                  <table className="predict-output-table">
+                    <thead>
+                      <tr><th>上一期</th><th>下一期</th><th>次数</th></tr>
+                    </thead>
+                    <tbody>
+                      {special.correlation.transitions.map((t) => (
+                        <tr key={`${t.from}-${t.to}`}>
+                          <td><span className="ball ball-sm special">{pad(t.from)}</span></td>
+                          <td><span className="ball ball-sm special">{pad(t.to)}</span></td>
+                          <td className="num">{t.count}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               )}
             </div>
 

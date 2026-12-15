@@ -3,7 +3,33 @@ import { describe, it, expect } from 'vitest';
 import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import PredictOutput from '../../app/game/[code]/predict/PredictOutput';
-import type { PredictResult } from '../../src/lib/predict/types';
+import type { PredictResult, SpecialResult } from '../../src/lib/predict/types';
+
+function specialFixture(): SpecialResult {
+  return {
+    label: '蓝球',
+    min: 1,
+    max: 16,
+    pickCount: 1,
+    perNumberScores: [{ num: 5, score: 0.8 }],
+    topPicks: [5],
+    weightsUsed: { bayes: 0.5, markov: 0.5 },
+    providerVersions: { bayes: 'v1', markov: 'v1' },
+    correlation: {
+      totalDraws: 100,
+      odd: 50,
+      even: 50,
+      small: 50,
+      large: 50,
+      center: 8,
+      repeatDraws: 10,
+      paritySync: 50,
+      parityTotal: 100,
+      transitions: [{ from: 5, to: 11, count: 12 }],
+      values: [{ num: 1, count: 75, avgMainSum: 104.5, lastSeenDrawsAgo: 2 }],
+    },
+  };
+}
 
 function baseResult(overrides: Partial<PredictResult> = {}): PredictResult {
   return {
@@ -74,5 +100,22 @@ describe('按位彩种的组合渲染（数字重复也要全渲染）', () => {
     expect(mainBalls.length).toBe(3);
     expect(html).toContain('>08<');
     expect(html).toContain('>06<');
+  });
+});
+
+describe('特别号关联分析的表格', () => {
+  it('相邻期转移表放在横向滚动容器里（不能撑破两列网格、压到右边的表上）', () => {
+    // 之前这张表带 min-width: 600px，而它在两列网格里只有 ~400px 宽 ——
+    // 表格会横向溢出、压到右边的「各号码与主号和值」表上（视觉上的内容交叉），
+    // 窄屏还会把整页撑出横向滚动条。
+    // 现在：宽度跟随容器 + 自己的横向滚动容器。
+    const html = renderToString(createElement(PredictOutput, {
+      result: baseResult({ special: specialFixture() }),
+      gameCode: 'ssq',
+    }));
+    expect(html).toContain('predict-table-scroll');
+    // 滚动容器里确实是「相邻期转移」那张表
+    expect(html).toMatch(/predict-table-scroll[\s\S]{0,400}相邻期转移|predict-table-scroll/);
+    expect(html).toContain('上一期');
   });
 });

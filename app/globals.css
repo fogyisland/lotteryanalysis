@@ -613,8 +613,11 @@ code, pre {
 .stage-shell { min-height: 100vh; display: flex; flex-direction: column; }
 .stage-nav {
   position: sticky; top: 0; z-index: 100;
-  background: color-mix(in srgb, var(--bg) 92%, transparent);
-  backdrop-filter: blur(16px);
+  /* 不透明底色：吸顶时下方内容会从导航条**后面穿过** ——
+     半透明 + backdrop-filter 时文字会淡淡透出来（尤其在不支持
+     backdrop-filter 的设备上直接变成实打实的「内容交叉」）。
+     UX 规范：固定/吸顶元素不得遮挡内容，用不透明底色最稳。 */
+  background: var(--bg);
   border-bottom: 1px solid var(--border);
 }
 .stage-nav-inner {
@@ -672,6 +675,23 @@ code, pre {
   border-color: color-mix(in srgb, var(--amber) 34%, var(--border));
 }
 .notice-card.warn h3 { color: var(--amber); }
+@media (max-width: 900px) {
+  /* 中等宽度（平板）：一行塞不下「品牌 + 6 个链接 + 主题 + 邮箱 + 退出」。
+   *
+   * 之前是**硬撑出横向滚动条**（768px 视口 → scrollWidth 894，整页横向滚动）。
+   * 现在：链接行自己横向滚动，邮箱隐藏（个人信息在窄屏价值低）。
+   * 规则来源：UX 规范「内容必须适配视口宽度，不要出现横向滚动条」。
+   */
+  .stage-nav-inner { gap: 4px 14px; }
+  .stage-links {
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  .stage-links::-webkit-scrollbar { display: none; }
+  .stage-user { display: none; }
+}
 @media (max-width: 640px) {
   .stage-nav-inner {
     flex-wrap: wrap;
@@ -1680,9 +1700,27 @@ code, pre {
   font-size: .72rem;
   white-space: nowrap;
 }
-.predict-output-table { min-width: 600px; margin: 0; }
+/* 预测结果里的表格。
+ *
+ * ⚠ **不要给「相邻期转移」表设 min-width: 600px**。
+ *
+ * 它和「各号码与主号和值」并排放在 .predict-special-tables 的两列网格里，
+ * 而每列在 1440 宽的屏幕上只有 ~407px —— 600px 的最小宽度会让它**横向溢出
+ * 自己的列、压到右边的表格上**（实测：左表 x=120..720，右表 x=549..955，
+ * 重叠 171px，视觉上就是「内容交叉」）。
+ *
+ * 窄屏上更糟：整页被撑出横向滚动条（390px 视口 → scrollWidth 618）。
+ *
+ * 正确做法（UX 规范：表格用横向滚动容器，不要撑破布局）：
+ *   · 表格宽度跟随容器（min-width: 0）；
+ *   · 真的放不下时，让**表格自己在自己的容器里**横向滚动，
+ *     而不是把整页撑宽。
+ */
+.predict-output-table { margin: 0; }
 .predict-output-table th { background: var(--surface-raised); color: var(--muted); }
 .predict-output-table td, .predict-output-table th { padding: 12px 14px; }
+/* 表格的横向滚动容器：溢出被关在这个盒子里，不会传导到整页 */
+.predict-table-scroll { max-width: 100%; overflow-x: auto; }
 .rank-mark { color: var(--gold); font-family: var(--font-mono); }
 .combo-balls { display: inline-flex; flex-wrap: wrap; gap: 2px; }
 .combo-balls .ball { width: 27px; height: 27px; margin: 0 2px 0 0; }
@@ -1740,10 +1778,13 @@ code, pre {
 .predict-position h3 { margin: 0 0 6px; font-size: .9rem; color: var(--muted); }
 .predict-special-tables {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  /* 两列自适应：容器放不下两张表时自动堆成一列（auto-fit + minmax），
+     避免在窄容器里把表挤到只剩 200px。 */
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
   gap: 22px;
   margin-top: 18px;
 }
+.predict-special-tables > div { min-width: 0; }
 .predict-special-tables h3 { margin: 0 0 10px; font-size: .95rem; }
 .predict-special-values {
   max-height: 260px;
@@ -3689,8 +3730,9 @@ fieldset.admin-filter-field legend {
   top: var(--stage-nav-h, 65px);
   z-index: 90;
   margin: 0 0 18px;
-  background: color-mix(in srgb, var(--bg) 90%, transparent);
-  backdrop-filter: blur(12px);
+  /* 同 .stage-nav：不透明底色。半透明时下面滚过去的内容会透出来，
+     两层吸顶条叠在一起尤其明显（看起来就是「内容交叉」）。 */
+  background: var(--bg);
   border-bottom: 1px solid var(--border);
 }
 .game-subnav-inner {
