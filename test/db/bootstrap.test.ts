@@ -9,7 +9,7 @@
 //   2. seedDatabase（src/instrumentation.ts 启动时调用的那一个）
 //
 // 覆盖三个场景：
-//   A. 空库 → 建表 → 播种 → 8 个彩种 + 9 个设置键，元数据齐全
+//   A. 空库 → 建表 → 播种 → 8 个彩种 + 12 个设置键，元数据齐全
 //   B. 再播种一次 → 完全幂等（0 新增 / 0 补齐 / 0 修改）
 //   C. 老库（games 表没有玩法元数据列）→ 迁移补列 → 播种回填，且不覆盖 source
 //
@@ -95,7 +95,7 @@ afterAll(async () => {
 }, 120_000);
 
 describe('全新部署启动路径', () => {
-  it('空库 → 建表 + 播种 → 8 个彩种与 9 个设置键，元数据完整', async () => {
+  it('空库 → 建表 + 播种 → 8 个彩种与 12 个设置键，元数据完整', async () => {
     const pool = await createScratchPool('fresh');
     try {
       await bootstrapSchema(pool);
@@ -105,7 +105,7 @@ describe('全新部署启动路径', () => {
 
       const seed = await seedDatabase(pool);
       expect(seed.gamesInserted).toBe(8);
-      expect(seed.settingsInserted).toBe(11);
+      expect(seed.settingsInserted).toBe(12);
       expect(seed.sourcesNormalized).toBe(0);
 
       const [games] = await pool.query(
@@ -144,7 +144,7 @@ describe('全新部署启动路径', () => {
       const [settings] = await pool.query('SELECT `key` FROM settings');
       const keys = (settings as Array<{ key: string }>).map((r) => r.key).sort();
       expect(keys).toEqual([
-        'alerts', 'backup', 'collect', 'cpu', 'notify', 'poll', 'proxy', 'retention', 'schedule', 'site', 'smtp',
+        'alerts', 'backup', 'collect', 'cpu', 'notify', 'poll', 'proxy', 'retention', 'schedule', 'site', 'smtp', 'train',
       ]);
     } finally {
       await pool.end();
@@ -165,7 +165,7 @@ describe('全新部署启动路径', () => {
       const [games] = await pool.query('SELECT code FROM games');
       expect(games).toHaveLength(8);
       const [settings] = await pool.query('SELECT `key` FROM settings');
-      expect(settings).toHaveLength(11);
+      expect(settings).toHaveLength(12);
     } finally {
       await pool.end();
     }
@@ -233,7 +233,7 @@ describe('全新部署启动路径', () => {
       );
 
       const inserted = await seedSettings(pool);
-      expect(inserted).toBe(10); // collect 已存在，其余 10 个补齐
+      expect(inserted).toBe(11); // collect 已存在，其余 11 个补齐
       const [rows] = await pool.query("SELECT value FROM settings WHERE `key` = 'collect'");
       expect(JSON.parse((rows as Array<{ value: string }>)[0]!.value)).toEqual({ recentDraws: 99 });
     } finally {
