@@ -1745,7 +1745,9 @@ code, pre {
 .predict-heatmap-cell .heat-score {
   color: var(--muted);
   font-family: var(--font-mono);
-  font-size: .6rem;
+  /* 原来 .6rem ≈ 9.6px —— 太小，眯着眼才看得清（UX 规范：正文/数据标签
+     不要小于 12px 的可读下限）。格子高 48px，两行内容 17+11+1=29px，仍有余量。 */
+  font-size: .72rem;
   line-height: 1;
 }
 .predict-fallback-notice { color: var(--amber); background: color-mix(in srgb, var(--amber) 10%, transparent); border-color: color-mix(in srgb, var(--amber) 55%, var(--border)); }
@@ -1753,6 +1755,18 @@ code, pre {
 /* 预测：特别号 / 复式 / 算法说明 */
 .combo-plus { margin: 0 2px; color: var(--muted); font-family: var(--font-mono); }
 .predict-section { margin: 30px 0 8px; }
+/* 特别号（蓝球/后区/末位）区：和主号内容在视觉上分开 ——
+   主号评分格子是 01–33、特别号评分格子是 01–16，两组数字区间重叠，
+   没有分区视觉时看着就像「内容交叉在一起」。 */
+.predict-special {
+  padding: 18px 20px;
+  border-left: 3px solid var(--jade);
+  border-radius: 0 var(--radius-lg) var(--radius-lg) 0;
+  background: color-mix(in srgb, var(--jade) 4%, transparent);
+}
+@media (max-width: 640px) {
+  .predict-special { padding: 14px 14px; }
+}
 .predict-special-summary {
   display: flex;
   flex-wrap: wrap;
@@ -1774,6 +1788,17 @@ code, pre {
 .predict-chip small { color: var(--muted); font-size: .7rem; }
 .chip-ball { width: 22px; height: 22px; margin: 0; font-size: .68rem; }
 .predict-heatmap-special { grid-template-columns: repeat(auto-fill, minmax(46px, 1fr)); }
+/* 评分格子图的小标题（特别号区）：没有它，用户分不清下面这排格子
+   是特别号的还是主号的 —— 两组号码区间还重叠，看着就像「内容交叉」。 */
+.predict-heatmap-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin: 22px 0 2px;
+}
+.predict-heatmap-heading h3 { margin: 0; font-size: .95rem; color: var(--fg); }
+.predict-heatmap-heading p { margin: 0; color: var(--muted); font-size: .78rem; }
 .predict-positions { display: flex; flex-direction: column; gap: 18px; margin-top: 8px; }
 .predict-position h3 { margin: 0 0 6px; font-size: .9rem; color: var(--muted); }
 .predict-special-tables {

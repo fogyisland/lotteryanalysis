@@ -290,6 +290,14 @@ export default function PredictOutput({
             </span>
           </div>
 
+          {/* 特别号评分格子。
+              ⚠ 必须有自己的标题：下面主号区也有一个评分格子图（01–33），
+              两组格子长得几乎一样、没有小标题时根本分不清哪张是哪张的
+              （特别号 01–16 与主号号码区间还重叠，用户会以为「内容交叉了」）。 */}
+          <div className="predict-heatmap-heading">
+            <h3>{special.label}评分分布</h3>
+            <p>颜色越深表示评分越高；与主号评分分布是两套独立统计。</p>
+          </div>
           <div
             className="predict-heatmap predict-heatmap-special"
             role="list"

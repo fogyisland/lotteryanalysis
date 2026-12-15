@@ -118,4 +118,17 @@ describe('特别号关联分析的表格', () => {
     expect(html).toMatch(/predict-table-scroll[\s\S]{0,400}相邻期转移|predict-table-scroll/);
     expect(html).toContain('上一期');
   });
+
+  it('特别号评分格子有自己的小标题（否则和主号评分格子分不清）', () => {
+    // 主号评分分布是 01–33、特别号评分分布是 01–16，两组号码区间重叠；
+    // 没有小标题时用户会把两组格子看成「内容交叉在一起」。
+    const html = renderToString(createElement(PredictOutput, {
+      result: baseResult({ special: specialFixture() }),
+      gameCode: 'ssq',
+    }));
+    // React 在相邻文本节点之间插注释（蓝球<!-- -->评分分布），比对前先去掉
+    const text = html.replace(/<!-- -->/g, '');
+    expect(text).toContain('蓝球评分分布');
+    expect(text).toContain('与主号评分分布是两套独立统计');
+  });
 });
