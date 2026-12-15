@@ -195,7 +195,48 @@ sudo -u lottery npm i @tensorflow/tfjs-node@^4.22.0 --no-save
 
 - 需要服务器能连 `storage.googleapis.com`（下载预编译 binding）
 - 装上之后训练日志会打「TensorFlow 后端：tfjs-node（原生）」
-- ⚠ 每次重新 `npm ci` 之后要**再装一次**（`npm ci` 会清空 node_modules）
+- ⚠ **与 `npm ci` 互斥，顺序不能反**：`npm ci` 会把整个 `node_modules` 删掉重装，
+  手动装的 `@tensorflow/tfjs-node` 会被一起清掉。
+  - 装了 tfjs-node 之后 → **不要再跑 `npm ci`**（除非 `package.json` /
+    `package-lock.json` 变了 —— 本项目的交付包没变过），跑了就得再装一次
+    （还要重新下 390 MB）；
+  - 要重装依赖 → 顺序必须是 `npm ci` **先**、`npm i … --no-save` **后**：
+    ```bash
+    sudo -u lottery npm ci --omit=optional \
+      && sudo -u lottery npm i @tensorflow/tfjs-node@^4.22.0 --no-save
+    ```
+  - `npm i --no-save` **不会**改写 `package.json` / `package-lock.json`
+    （npm 11 实测），所以 `npm ci` 本身不会因此报「lock 与 package.json 不同步」。
+
+### 原生后端「装了却用不了」
+
+`@tensorflow/tfjs-node` 的原生 binding 要么下不下来（服务器连不上
+`storage.googleapis.com`，postinstall 静默失败），要么与当前 Node 版本
+ABI / glibc 不匹配 —— 这两种情况下**包在、加载却失败**，
+`loadTf()` 会静默退回纯 JS。
+
+判断当前到底用哪个后端（两条路，二选一）：
+
+```bash
+# 1) 命令行探一次：成功打印 OK，失败打印 FAIL + 原因
+cd /www/lottery
+sudo -u lottery node -e "import('@tensorflow/tfjs-node').then(()=>console.log('OK')).catch(e=>console.log('FAIL:',e.message))" 2>&1 | tail -5
+
+# 2) 或者直接看 /admin/train 页面：「训练后端」那一栏会显示
+#    原生可用 / 包在但加载失败（带原因）/ 纯 JS
+```
+
+常见报错与处理：
+
+| 报错关键词 | 原因 | 处理 |
+|---|---|---|
+| `Cannot find module '.../tfjs_node.node'` | binding 没下载下来 | 重装并看 npm 输出；连不上 `storage.googleapis.com` 就只能换网络或用纯 JS |
+| `NODE_MODULE_VERSION` / `compiled against a different Node.js version` | 与 Node 版本 ABI 不匹配 | 换 Node 20/22，或换 tfjs-node 版本 |
+| `GLIBC_2.xx not found` | 系统 glibc 太老 | 只能用纯 JS |
+| `JavaScript heap out of memory` | 内存不够（原生后端要 1–2 GB） | 加内存，或用纯 JS |
+
+纯 JS 后端训练功能完全一致（慢约 3 倍）：在配置文件里加
+`LOTTERY_ALLOW_SLOW_TRAINING=1` 后重启即可放行。
 
 **原生后端起不来时**（老 glibc / CPU 指令不支持 / 跟别的库抢线程），
 它会自动退回纯 JS，并把原因写进训练日志。想**强制只用纯 JS**：
@@ -1022,7 +1063,9 @@ npx tsx --env-file=/var/lib/lottery/lottery.env src/scripts/collect.ts --replay
 | 数据库地址变成 `1.2.3.4 # 生产库` | 配置里写了行尾注释 —— systemd 的 `EnvironmentFile` 不剥注释，注释另起一行 |
 | 向导提示「写入失败」 | `/var/lib/lottery/lottery.env` 不可写（属主不是 lottery / 权限不是 600） |
 | `ER_TRUNCATED_WRONG_VALUE` for DATETIME | 见下方「MySQL 部署 → 已知问题」 |
-| **训练任务几秒就失败、错误是「watchdog: 进程已退出」、日志为空** | 多半是训练脚本**拒绝训练**（没有 tfjs-node 原生后端，且配置里没开纯 JS 训练）。在配置文件里加 `LOTTERY_ALLOW_SLOW_TRAINING=1` 后重启服务；或装上原生后端（`npm i @tensorflow/tfjs-node@^4.22.0 --no-save`）。新版会在任务行里直接写出这条原因 |
+| **训练任务几秒就失败、错误是「watchdog: 进程已退出」、日志为空** | 多半是训练脚本**拒绝训练**（没有可用的 tfjs-node 原生后端，且配置里没开纯 JS 训练）。在配置文件里加 `LOTTERY_ALLOW_SLOW_TRAINING=1` 后重启服务；或装上原生后端（`npm i @tensorflow/tfjs-node@^4.22.0 --no-save`）。新版会在任务行里直接写出这条原因 |
+| **训练任务几秒就失败、错误是「没有可用的 tfjs-node 原生后端」，但 tfjs-node 明明装了** | 「装了」≠「能用」：原生 binding 加载失败（下载不到 / Node ABI / glibc / 内存），`loadTf()` 静默退回纯 JS。用上面的「原生后端装了却用不了」一节探一次，拿到确切原因 |
+| **`npm ci` 之后 tfjs-node 不见了（训练又变慢或被拒绝）** | `npm ci` 会清空整个 `node_modules`。顺序必须是 `npm ci` 先、`npm i @tensorflow/tfjs-node@^4.22.0 --no-save` 后；已经装好时不要重复跑 `npm ci` |
 | `npm test` 4 个 e2e 失败 | `test/auth/e2e.test.ts` 的 4 个 — pre-existing，与本次迁移无关 |
 | `npm run typecheck` 33 errors | `app/admin/*` / `app/game/*` / `src/lib/jobs/log-stream.ts` 内的 pre-existing 类型错误，与本次迁移无关 |
 
