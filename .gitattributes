@@ -1,0 +1,13 @@
+# 行尾规范：**shell 脚本必须始终是 LF**。
+#
+# 为什么需要：本机 git 的 core.autocrlf=true（Windows 默认），没有这条规则时
+# `git checkout` 会把仓库里存的 LF 换行写成 CRLF —— 而 bash 不认 CRLF：
+#   · shebang 变成 `/usr/bin/env bash\r` → 直接报 `bad interpreter`；
+#   · 脚本里的 `if [ ... ]; then` 等结构在 CRLF 下也可能出怪问题。
+#
+# scripts/install-systemd.sh 与 scripts/install-tfjs-node.sh 都会被发到服务器上执行，
+# 一旦被换行污染，服务器上就是「脚本跑不起来」这种最难查的故障。
+*.sh text eol=lf
+
+# 同理：这些是**发到服务器执行**的脚本/配置，保持 LF。
+*.bash text eol=lf

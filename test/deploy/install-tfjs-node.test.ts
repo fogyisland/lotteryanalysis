@@ -22,6 +22,13 @@ describe('原生后端安装脚本（发到服务器执行）', () => {
     expect(script.includes('\n')).toBe(true);
   });
 
+  it('两个发到服务器执行的 shell 脚本都是 LF（CRLF 会让 bash 直接罢工）', () => {
+    // 本机 core.autocrlf=true，没有 .gitattributes 的话 checkout 会把 LF 写成 CRLF
+    const systemd = readFileSync(join(process.cwd(), 'scripts', 'install-systemd.sh'), 'utf8');
+    expect(systemd).not.toMatch(/\r\n/);
+    expect(script).not.toMatch(/\r\n/);
+  });
+
   it('下载的是 tfjs-node 4.22 对应的两个文件（动态库 + N-API addon）', () => {
     // libtensorflow：CPU / linux / x86_64 / 2.9.1
     expect(script).toContain('libtensorflow-cpu-linux-x86_64-${LIBTENSORFLOW_VERSION}.tar.gz');
