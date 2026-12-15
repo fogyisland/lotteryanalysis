@@ -7,9 +7,8 @@ import {
 } from '../../../../src/lib/train/db';
 import { listTrainPlans } from '../../../../src/lib/train/plans';
 import { pool } from '../../../../src/lib/db/client';
+import { getTrainConfig } from '../../../../src/lib/settings';
 import { TrainPanel, type TrainGameView, type TrainPlanView, type TrainBackendView } from './TrainPanel';
-import { TrainPlanEditor, type TrainPlanEditView, type TrainPlanGameOption } from './TrainPlanEditor';
-import { ModelImportPanel } from './ModelImportPanel';
 import { nativeBackendInstalled, loadTf } from '../../../../src/lib/predict/tf';
 import { getModelStatus } from '../../../../src/lib/predict/model-status';
 
@@ -66,15 +65,16 @@ export default async function TrainPage({ searchParams }: TrainPageProps) {
   // 先修复僵尸任务，避免已崩溃的进程一直显示「训练中」并挡住再次训练。
   await reapDeadTrainJobs();
 
-  // 这一页**只做训练**：预测参数与模型验证（版本排行 / 逐期对比）在
-  // 「模型验证」页（/admin/validate）—— 训练与验证是两件事，分开更清楚。
+  // 这一页**只做训练**：训练参数与预设在「训练设置」页、模型导入导出在
+  // 「模型迁移」页、预测参数与模型验证在「模型验证」页 —— 四件事各归各位。
   await searchParams;
 
-  const [runningJobs, recentJobs, stats, trainPlans] = await Promise.all([
+  const [runningJobs, recentJobs, stats, trainPlans, trainConfig] = await Promise.all([
     listRunningTrainJobs(),
     listRecentTrainJobs(20),
     countTrainJobsByStatus(),
     listTrainPlans(pool),
+    getTrainConfig(pool),
   ]);
 
   const plans: TrainPlanView[] = trainPlans
@@ -85,23 +85,6 @@ export default async function TrainPage({ searchParams }: TrainPageProps) {
       epochs: plan.epochs,
       batchSize: plan.batchSize,
     }));
-
-  // 预设编辑器要能改全部预设（不只是启用的），所以这里用完整列表。
-  const editablePlans: TrainPlanEditView[] = trainPlans.map((plan) => ({
-    code: plan.code,
-    name: plan.name,
-    enabled: plan.enabled,
-    epochs: plan.epochs,
-    batchSize: plan.batchSize,
-    games: plan.games,
-    fireAt: plan.fireAt,
-    fireDays: plan.fireDays,
-  }));
-
-  const planGameOptions: TrainPlanGameOption[] = GAMES.map((game) => ({
-    code: game.code,
-    name: game.name,
-  }));
 
   const runningByGame = new Map(runningJobs.map((job) => [job.gameCode, job.jobUuid]));
   // 正在跑的任务已经跑了多久（页面每 5 秒自动刷新 → 这里是实时的）。
@@ -167,8 +150,10 @@ export default async function TrainPage({ searchParams }: TrainPageProps) {
             完成后下一次「生成号码分析」会自动加载新模型。同一彩种同时只能有一个训练任务。
           </p>
           <p className="page-lede">
-            这一页<strong>只做训练</strong>。预测参数设置与「哪个模型更准」的验证
-            （版本排行、逐期对比）在<Link href="/admin/validate">模型验证</Link>页。
+            这一页<strong>只做训练</strong>。训练参数与预设在
+            <Link href="/admin/train-settings">训练设置</Link>，模型导入导出在
+            <Link href="/admin/model-transfer">模型迁移</Link>，
+            预测参数与「哪个模型更准」在<Link href="/admin/validate">模型验证</Link>。
           </p>
         </div>
       </header>
@@ -201,28 +186,14 @@ export default async function TrainPage({ searchParams }: TrainPageProps) {
         jobs={recentJobs}
         plans={plans}
         backend={backend}
+        defaultEpochs={trainConfig.defaultEpochs}
       />
 
-      <div className="section-heading">
-        <div>
-          <h2>训练预设</h2>
-          <p>
-            预设把「轮数 / 批大小 / 覆盖彩种 / 自动执行时间」固化成可复用的配置：
-            手动按预设启动与周计划自动触发都用这一份。
-          </p>
-        </div>
-      </div>
-
-      <TrainPlanEditor plans={editablePlans} games={planGameOptions} />
-
-      <div className="section-heading">
-        <div>
-          <h2>模型迁移</h2>
-          <p>在本机训练、在服务器导入；或从服务器导出备份。</p>
-        </div>
-      </div>
-
-      <ModelImportPanel />
+      <p className="muted" style={{ marginTop: '18px' }}>
+        训练参数与训练预设在 <Link href="/admin/train-settings">训练设置</Link>；
+        模型导入导出在 <Link href="/admin/model-transfer">模型迁移</Link>；
+        预测参数与「哪个模型更准」在 <Link href="/admin/validate">模型验证</Link>。
+      </p>
     </section>
   );
 }

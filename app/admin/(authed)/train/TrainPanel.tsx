@@ -101,15 +101,22 @@ export function TrainPanel({
   jobs,
   plans,
   backend,
+  defaultEpochs,
 }: {
   games: TrainGameView[];
   jobs: TrainJob[];
   plans: TrainPlanView[];
   /** 训练后端的真实状态（页面加载时探过）。 */
   backend: TrainBackendView;
+  /**
+   * 默认训练轮数（来自「训练设置」页，存在 settings 里）。
+   *
+   * 以前这里是写死的 100：刷新一次就回到 100，想用 30 轮每次都得重填。
+   */
+  defaultEpochs?: number;
 }) {
   const router = useRouter();
-  const [epochs, setEpochs] = useState(100);
+  const [epochs, setEpochs] = useState(defaultEpochs ?? 100);
   const [planCode, setPlanCode] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);

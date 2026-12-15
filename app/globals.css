@@ -1041,6 +1041,16 @@ code, pre {
 .btn:disabled { opacity: .55; cursor: wait; }
 .btn-collect { min-height: 34px; margin: 2px; }
 .btn-danger { color: var(--crimson); border-color: rgba(201,77,85,.45); }
+/* 文字按钮：用在设置项旁边的次要操作（全选 / 清空 / 设为每天） */
+.btn-link {
+  min-height: 0;
+  padding: 2px 8px;
+  color: var(--jade);
+  background: transparent;
+  border-color: transparent;
+  font-size: .76rem;
+}
+.btn-link:hover { color: var(--jade-dark); border-color: var(--jade); }
 .btn-history {
   color: var(--gold);
   border-color: color-mix(in srgb, var(--gold) 45%, var(--border-strong));
@@ -3136,7 +3146,25 @@ fieldset.admin-filter-field legend {
   border-radius: 7px;
   font-size: .86rem;
 }
-.admin-filter-field input { min-width: 220px; }
+/*
+ * 文本类输入框的最小宽度。
+ *
+ * ⚠ **只给文本类**：复选框/单选框不能继承这个宽度。
+ * 之前这条规则对所有 input 生效 → 训练预设里的「每周哪几天」「限定彩种」
+ * 复选框被撑到 220px 宽，把整个胶囊拉到近 300px，文字还被挤成竖排
+ * （「双 色 球」），一页下来几乎没法看。
+ */
+.admin-filter-field input:not([type='checkbox']):not([type='radio']) { min-width: 220px; }
+/* 复选框/单选框：保持原生大小，不参与上面那套输入框样式 */
+.admin-filter-field input[type='checkbox'],
+.admin-filter-field input[type='radio'] {
+  width: auto;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+}
 .admin-filter-actions { display: flex; gap: 8px; }
 .draw-number-balls { display: flex; flex-wrap: wrap; gap: 2px; max-width: 340px; }
 .draw-number-balls .ball { margin: 1px; }
@@ -3605,20 +3633,75 @@ fieldset.admin-filter-field legend {
 /* 训练预设编辑器 */
 .train-plan-editor { display: grid; gap: 14px; margin-bottom: 22px; }
 .train-plan-editor .settings-card-head { margin-bottom: 10px; }
-.train-plan-days { display: flex; flex-wrap: wrap; gap: 10px; }
+.train-plan-days { display: flex; flex-wrap: wrap; gap: 8px 10px; }
 .train-plan-day {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 4px 9px;
+  padding: 4px 10px;
   color: var(--fg);
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 999px;
   font-size: .8rem;
   cursor: pointer;
+  /* ⚠ 关键：flex 项默认会被压缩，中文标签于是被逐字折行（「双 色 球」）。
+     必须禁止收缩 + 禁止换行，让整个胶囊作为一个整体换行。 */
+  flex: 0 0 auto;
+  white-space: nowrap;
+  transition: border-color .15s, background .15s, color .15s;
 }
+.train-plan-day:hover { border-color: var(--jade); }
+.train-plan-day.checked {
+  color: var(--on-jade);
+  background: var(--jade);
+  border-color: var(--jade);
+}
+.train-plan-day.checked input { accent-color: var(--on-jade); }
 .train-plan-day input { accent-color: var(--jade); }
+/* 预设卡片：标题 + 状态徽章 */
+.train-plan-card .settings-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.train-plan-card .settings-card-head h3 { display: flex; align-items: center; gap: 8px; }
+.train-plan-state {
+  padding: 2px 8px;
+  color: var(--muted);
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: .7rem;
+  font-weight: 500;
+}
+.train-plan-state.on {
+  color: var(--on-jade);
+  background: var(--jade);
+  border-color: var(--jade);
+}
+/* 一组复选框（周几 / 彩种）：标题 + 说明 + 快捷操作 */
+.train-plan-group { width: 100%; }
+.train-plan-group legend { font-weight: 600; color: var(--fg); }
+.train-plan-group-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-bottom: 8px;
+}
+.train-plan-group-head p { margin: 0; font-size: .76rem; }
+.train-plan-group-actions { display: inline-flex; gap: 8px; }
+.train-plan-fields { margin-bottom: 12px; }
+/* 卡片底部的配置摘要（一句话说清这份预设到底会怎么跑） */
+.train-plan-summary {
+  margin: 10px 0 0;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+  font-size: .78rem;
+}
 .train-plan-editor .settings-inline-form { margin-bottom: 10px; }
 .train-plan-editor .admin-filter-field input[type='time'] { min-width: 140px; }
 .train-plan-editor .form-error { color: var(--crimson); font-size: .86rem; margin: 0 0 8px; }

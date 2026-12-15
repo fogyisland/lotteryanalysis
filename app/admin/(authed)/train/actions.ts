@@ -5,10 +5,13 @@ import { requireAdminAction } from '../../../../src/lib/auth/admin-action';
 import { writeAudit } from '../../../../src/lib/audit';
 import { pool } from '../../../../src/lib/db/client';
 import { GAME_META } from '../../../../src/lib/predict/game-meta';
-import { MAX_EPOCHS, MIN_EPOCHS, DEFAULT_EPOCHS } from '../../../../src/lib/train/args';
+import {
+  MAX_EPOCHS, MIN_EPOCHS, DEFAULT_EPOCHS, MAX_BATCH_SIZE, MIN_BATCH_SIZE,
+} from '../../../../src/lib/train/args';
 import { cancelTrainJobRow, getTrainJob } from '../../../../src/lib/train/db';
 import { cancelTrainByPid, spawnTrain, TrainRunningError } from '../../../../src/lib/train/runner';
 import { getTrainPlan, isValidTrainParams, upsertTrainPlan, setTrainPlanEnabled } from '../../../../src/lib/train/plans';
+import { writeSetting } from '../../../../src/lib/settings';
 
 export type TrainActionError =
   | 'no_session' | 'forbidden' | 'unknown_game' | 'invalid_epochs' | 'unknown_plan'
@@ -26,6 +29,52 @@ export type CancelTrainResult =
 export type SavePlanResult =
   | { ok: true }
   | { ok: false; error: TrainActionError };
+
+export type SaveTrainSettingsResult =
+  | { ok: true }
+  | { ok: false; error: TrainActionError };
+
+/**
+ * 保存训练参数默认值（后台「训练设置」页）。
+ *
+ * 存起来之前，训练页的轮数是组件里的局部 state —— 刷新一次就回到 100，
+ * 想用 30 轮每次都得重填。默认值落库后，训练页打开就是这个值。
+ */
+export async function saveTrainSettingsAction(input: {
+  defaultEpochs: number;
+  defaultBatchSize: number;
+}): Promise<SaveTrainSettingsResult> {
+  const guard = await requireAdminAction();
+  if (!guard.ok) return { ok: false, error: guard.error };
+
+  const epochs = Number(input.defaultEpochs);
+  const batchSize = Number(input.defaultBatchSize);
+  if (!Number.isInteger(epochs) || epochs < MIN_EPOCHS || epochs > MAX_EPOCHS) {
+    return { ok: false, error: 'invalid_epochs' };
+  }
+  if (!Number.isInteger(batchSize) || batchSize < MIN_BATCH_SIZE || batchSize > MAX_BATCH_SIZE) {
+    return { ok: false, error: 'invalid_params' };
+  }
+
+  try {
+    await writeSetting(pool, 'train', { defaultEpochs: epochs, defaultBatchSize: batchSize });
+    await writeAudit(pool, {
+      actorId: guard.session.userId,
+      actorEmail: guard.session.email,
+      action: 'model.train_settings.update',
+      targetType: 'train_settings',
+      targetId: 'train',
+      detail: `defaultEpochs=${epochs} defaultBatchSize=${batchSize}`,
+      ip: guard.ip,
+    });
+    revalidatePath('/admin/train-settings');
+    revalidatePath('/admin/train');
+    return { ok: true };
+  } catch (error) {
+    console.error('[train] 保存训练设置失败：', error);
+    return { ok: false, error: 'unknown' };
+  }
+}
 
 /** 训练预设的可编辑字段。 */
 export interface TrainPlanInput {

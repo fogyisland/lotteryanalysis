@@ -161,11 +161,18 @@ export function TrainPlanEditor({
       {plans.map((plan) => {
         const draft = drafts[plan.code]!;
         const days = draft.fireDays;
+        const allDays = days === null || days.length === WEEKDAYS.length;
+        const allGames = draft.games.length === games.length;
         return (
-          <section key={plan.code} className="settings-card">
+          <section key={plan.code} className="settings-card train-plan-card">
             <div className="settings-card-head">
               <div>
-                <h3>{plan.name}</h3>
+                <h3>
+                  {plan.name}
+                  <span className={`train-plan-state${plan.enabled ? ' on' : ''}`}>
+                    {plan.enabled ? '已启用' : '已停用'}
+                  </span>
+                </h3>
                 <p className="muted">
                   预设代码 <code>{plan.code}</code> —— 手动按预设启动与周计划自动触发都用这一份配置。
                 </p>
@@ -180,7 +187,7 @@ export function TrainPlanEditor({
               </button>
             </div>
 
-            <div className="settings-inline-form">
+            <div className="settings-inline-form train-plan-fields">
               <label className="admin-filter-field">
                 <span>名称</span>
                 <input
@@ -234,13 +241,29 @@ export function TrainPlanEditor({
                 一个控件，读屏只会念「每周哪几天」，点文字还会意外勾上第一个
                 复选框。用 fieldset + legend 才是这一组正确的语义容器。
               */}
-              <fieldset className="admin-filter-field">
-                <legend>每周哪几天（留空 = 每天；不填时刻则不自动执行）</legend>
-                <span className="train-plan-days">
+              <fieldset className="admin-filter-field train-plan-group">
+                <legend>每周哪几天</legend>
+                <div className="train-plan-group-head">
+                  <p className="muted">
+                    留空 = 每天；不填「自动执行时刻」则这一组不生效（不会自动触发）。
+                  </p>
+                  <button
+                    type="button"
+                    className="btn btn-link"
+                    onClick={() => update(plan.code, { fireDays: null })}
+                    disabled={pending !== null || days === null}
+                  >
+                    设为每天
+                  </button>
+                </div>
+                <div className="train-plan-days">
                   {WEEKDAYS.map((day) => {
                     const selected = days === null || days.includes(day.value);
                     return (
-                      <label key={day.value} className="train-plan-day">
+                      <label
+                        key={day.value}
+                        className={`train-plan-day${selected ? ' checked' : ''}`}
+                      >
                         <input
                           type="checkbox"
                           checked={selected}
@@ -258,32 +281,68 @@ export function TrainPlanEditor({
                       </label>
                     );
                   })}
-                </span>
+                </div>
               </fieldset>
             </div>
 
             <div className="settings-inline-form">
-              <fieldset className="admin-filter-field">
-                <legend>限定彩种（不勾 = 全部彩种）</legend>
-                <span className="train-plan-days">
-                  {games.map((game) => (
-                    <label key={game.code} className="train-plan-day">
-                      <input
-                        type="checkbox"
-                        checked={draft.games.includes(game.code)}
-                        onChange={(event) => {
-                          const next = event.target.checked
-                            ? [...draft.games, game.code]
-                            : draft.games.filter((code) => code !== game.code);
-                          update(plan.code, { games: next });
-                        }}
-                      />
-                      <span>{game.name}</span>
-                    </label>
-                  ))}
-                </span>
+              <fieldset className="admin-filter-field train-plan-group">
+                <legend>限定彩种</legend>
+                <div className="train-plan-group-head">
+                  <p className="muted">
+                    不勾 = 全部彩种。勾上的只在这一组里训练。
+                  </p>
+                  <span className="train-plan-group-actions">
+                    <button
+                      type="button"
+                      className="btn btn-link"
+                      onClick={() => update(plan.code, { games: games.map((g) => g.code) })}
+                      disabled={pending !== null || allGames}
+                    >
+                      全选
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-link"
+                      onClick={() => update(plan.code, { games: [] })}
+                      disabled={pending !== null || draft.games.length === 0}
+                    >
+                      清空
+                    </button>
+                  </span>
+                </div>
+                <div className="train-plan-days">
+                  {games.map((game) => {
+                    const selected = draft.games.includes(game.code);
+                    return (
+                      <label
+                        key={game.code}
+                        className={`train-plan-day${selected ? ' checked' : ''}`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={selected}
+                          onChange={(event) => {
+                            const next = event.target.checked
+                              ? [...draft.games, game.code]
+                              : draft.games.filter((code) => code !== game.code);
+                            update(plan.code, { games: next });
+                          }}
+                        />
+                        <span>{game.name}</span>
+                      </label>
+                    );
+                  })}
+                </div>
               </fieldset>
             </div>
+
+            <p className="train-plan-summary muted">
+              摘要：{draft.epochs || '—'} 轮 · 批 {draft.batchSize || '—'} ·
+              {' '}{draft.games.length === 0 ? '全部彩种' : `限定 ${draft.games.length} 个彩种`} ·
+              {' '}{draft.fireAt ? `每天 ${draft.fireAt} 自动执行` : '不自动执行'}
+              {days !== null && !allDays ? ` · 仅周${days.map((d) => WEEKDAYS.find((w) => w.value === d)?.label ?? d).join('')}` : ''}
+            </p>
           </section>
         );
       })}

@@ -9,7 +9,7 @@ import {
 export type SettingsKey =
   | 'schedule' | 'alerts' | 'poll' | 'last_triggered_date' | 'notify' | 'smtp'
   | 'collect' | 'retention' | 'backup' | 'last_backup_date' | 'cpu' | 'site'
-  | 'proxy';
+  | 'proxy' | 'train';
 
 export interface ScheduleConfig { fireAt: string }
 export interface AlertsConfig { enabled: boolean; webhookUrl: string | null }
@@ -51,6 +51,20 @@ export interface BackupScheduleConfig {
  */
 export interface CpuConfig {
   maxRatio: number;
+}
+
+/**
+ * 训练参数默认值（后台「训练设置」页可改）。
+ *
+ * 为什么存起来：以前训练页的轮数是**组件里的局部 state**（每次刷新都回到 100），
+ * 想用 30 轮就得每次重新填；而且「训练设置」这个页面根本不存在 ——
+ * 预设编辑、默认轮数、后端状态全挤在训练页里。
+ */
+export interface TrainConfig {
+  /** 新建训练时的默认轮数（1–500）。 */
+  defaultEpochs: number;
+  /** 新建训练时的默认批大小（1–512）。 */
+  defaultBatchSize: number;
 }
 
 /** 站点品牌：网站名称与一句话介绍（初始化向导第 ③ 页可改）。 */
@@ -97,6 +111,8 @@ export const DEFAULTS = {
   last_backup_date: null,
   // 训练进程的 CPU 占用上限（占空比）。0.9 = 给系统留 10%。
   cpu: { maxRatio: 0.9 } as CpuConfig,
+  // 训练参数默认值（后台「训练设置」页可改）
+  train: { defaultEpochs: 100, defaultBatchSize: 32 } as TrainConfig,
   // 站点品牌（初始化向导第 ③ 页可改；营销文案与配色不在此列）
   site: { name: '洛书数洛', tagline: '九宫数理，洛书之美' } as SiteConfig,
   smtp: {
@@ -281,6 +297,20 @@ export async function getCpuConfig(db: Db): Promise<CpuConfig> {
     const ratio = Number(j.maxRatio);
     if (!Number.isFinite(ratio) || ratio <= 0 || ratio > 1) throw new Error('bad maxRatio');
     return { maxRatio: ratio };
+  });
+}
+
+/** 训练参数默认值（后台「训练设置」页）。 */
+export async function getTrainConfig(db: Db): Promise<TrainConfig> {
+  return readSetting(db, 'train', DEFAULTS.train, (raw) => {
+    const j = JSON.parse(raw) as { defaultEpochs?: number; defaultBatchSize?: number };
+    const epochs = Number(j.defaultEpochs);
+    const batchSize = Number(j.defaultBatchSize);
+    if (!Number.isInteger(epochs) || epochs < 1 || epochs > 500) throw new Error('bad defaultEpochs');
+    if (!Number.isInteger(batchSize) || batchSize < 1 || batchSize > 512) {
+      throw new Error('bad defaultBatchSize');
+    }
+    return { defaultEpochs: epochs, defaultBatchSize: batchSize };
   });
 }
 
