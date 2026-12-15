@@ -132,6 +132,41 @@ describe('模型版本评测', () => {
     expect(await evaluatePendingPredictions(pool, 'ssq')).toBe(0);
   });
 
+  it('概率分布形状对不上的老记录 → 不算 Brier，也不中断整批评测', async () => {
+    // 现场事故：福彩3D 原来是袋模型（概率长度 10），现在按位建模（3 位 × 10 = 30）。
+    // 老记录的概率长度 10 → 10/3 不是整数 → 索引越界 → brier = NaN →
+    // 写库报「Unknown column 'NaN' in 'field list'」→ **整批评测中断**，
+    // 侧栏的「最近一期各版本预测 / 命中 / Brier」从此不再更新。
+    const pool = getTestPool();
+    const { evaluatePendingPredictions } = await import('../../src/lib/predict/version-eval');
+    await pool.query(`INSERT INTO games(code, name, source) VALUES('3d','福彩3D','cwl')`);
+
+    // 老袋模型的概率长度 10（不是 3×10）
+    await pool.query(
+      `INSERT INTO model_predictions
+         (game_code, version, predicted_at, top_combos, probabilities)
+       VALUES('3d', 'v-old-bag', '2026-01-01 00:00:00', ?, ?)`,
+      [JSON.stringify([[1, 2, 3]]), JSON.stringify(new Array(10).fill(0.1))],
+    );
+    // insertDraw 固定写 ssq，这里直接给 3d 插一期开奖
+    await pool.query(
+      `INSERT INTO draws(game_code, issue, draw_date, numbers_main, numbers_special, fetched_at)
+       VALUES('3d', '2026001', '2026-01-01', ?, '[]', '2026-01-02 00:00:00')`,
+      [JSON.stringify([1, 2, 3])],
+    );
+
+    // 不抛异常，且这条记录仍被评上分（命中数照常回填）
+    await expect(evaluatePendingPredictions(pool, '3d')).resolves.toBe(1);
+
+    const [rows] = await pool.query(
+      `SELECT hits, brier FROM model_predictions WHERE version='v-old-bag'`,
+    );
+    const row = (rows as Array<Record<string, unknown>>)[0]!;
+    expect(Number(row.hits)).toBe(3);
+    // 形状对不上 → Brier 留空，而不是写成 NaN
+    expect(row.brier === null || row.brier === undefined).toBe(true);
+  });
+
   it('记录预测：概率分布落库，开奖后回填 Brier 分数', async () => {
     const pool = getTestPool();
     const { recordVersionPredictions, evaluatePendingPredictions, getModelLeaderboard } =

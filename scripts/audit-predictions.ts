@@ -13,6 +13,7 @@ import { GAME_META } from '../src/lib/predict/game-meta';
 import { getGameDefinition } from '../src/lib/lottery/catalog';
 import { modelPath, zoneModelPath } from '../src/lib/predict/model-paths';
 import { modelFilesPresent } from '../src/lib/predict/model-versions';
+import { readTrainingMeta } from '../src/lib/predict/tf';
 import { pool } from '../src/lib/db/client';
 
 // 服务器上跑时，数据库配置在配置文件里（systemd 的 EnvironmentFile / .env），
@@ -134,10 +135,19 @@ for (const code of codes) {
   const mainModel = modelFilesPresent(modelPath(code));
   const specialModel = meta.specialMin !== null && modelFilesPresent(zoneModelPath(code, 'special'));
   if (!mainModel) problems.push('没有主号区模型文件（深度学习分支走均匀兜底）');
-  // 模型文件在、但分支仍然是 fallback → 模型加载失败或输出损坏（NaN / 形状不对）。
+  // 模型文件在、但分支仍然是 fallback → 模型加载失败 / 输出 NaN / 形状不符 /
+  // **编码方式不匹配**（数字型彩种的老袋模型 vs 现在的按位模型）。
   // 这种模型会被推理端降级成均匀分布，不会再污染预测 —— 但需要重新训练。
   if (mainModel && resp.providerVersions.dl === 'fallback') {
-    problems.push('主号区模型文件存在但**不可用**（加载失败或输出 NaN/形状不符）—— 已降级为均匀兜底，需重新训练');
+    const modelArch = readTrainingMeta(modelPath(code))?.arch ?? 'bag';
+    const expectedArch = meta.positional ? 'positional' : 'bag';
+    problems.push(
+      modelArch !== expectedArch
+        ? `主号区模型是**旧的${modelArch === 'bag' ? '袋模型' : '按位模型'}**，`
+          + `与当前${expectedArch === 'positional' ? '按位' : '袋'}建模不匹配 —— 已降级为均匀兜底，`
+          + '必须用现在的代码重新训练'
+        : '主号区模型文件存在但**不可用**（加载失败或输出 NaN/形状不符）—— 已降级为均匀兜底，需重新训练',
+    );
   }
   if (meta.specialMin !== null && !specialModel) {
     problems.push('没有特别号区模型文件（该区深度学习分支走两路融合）');

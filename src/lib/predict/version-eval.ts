@@ -128,9 +128,18 @@ export function brierScore(
 ): number | null {
   if (probabilities.length === 0) return null;
   if (positions > 1) {
+    // 概率数组的长度必须是「位数 × 号码池」的整数倍。
+    //
+    // 老模型留下的历史预测记录会不满足：比如福彩3D 原来是袋模型（概率长度 10），
+    // 现在按位建模（3 位 × 10 = 30）→ 10/3 不是整数 → 池大小算成小数 →
+    // 索引越界 → brier 变 NaN → 写库报「Unknown column 'NaN' in 'field list'」，
+    // 而且一条坏记录会**中断整批评测**（侧栏的命中/Brier 永远不更新）。
+    // 形状对不上就不算 Brier（留 null），命中数照常回填。
+    if (probabilities.length % positions !== 0) return null;
     const shape = scoreShape(probabilities.length / positions, positions);
     const indexed = actualNumbers.map((value) => value - mainMin + 1);
-    return brierScoreShaped(probabilities, indexed, shape);
+    const score = brierScoreShaped(probabilities, indexed, shape);
+    return Number.isFinite(score) ? score : null;
   }
   const actual = new Set(actualNumbers);
   let sum = 0;
@@ -355,20 +364,35 @@ export async function evaluatePendingPredictions(db: Db, gameCode: GameCode): Pr
       continue;
     }
 
-    await db.query(
-      `UPDATE model_predictions
+    // ⚠ **brier 必须是有限数**。
+    //
+    // 坏模型留下的历史预测记录里存着 NaN 概率（融合分数 NaN → 存进
+    // model_predictions.probabilities）→ 算出来的 brier 也是 NaN。
+    // NaN 不是合法的 SQL 数值字面量，直接写库会报
+    // 「Unknown column 'NaN' in 'field list'」——
+    // 而这个异常会**中断整批评测**（后面的记录全评不上），
+    // 侧栏的「最近一期各版本预测 / 命中 / Brier」就永远停在旧记录。
+    if (brier !== null && !Number.isFinite(brier)) brier = null;
+
+    // 单条写库失败只跳过这一条，不能让整批评测中断。
+    try {
+      await db.query(
+        `UPDATE model_predictions
           SET issue = ?, draw_date = ?, hits = ?, special_hit = ?, brier = ?, scored_at = NOW()
         WHERE id = ?`,
-      [
-        target.issue,
-        target.draw_date,
-        hits,
-        specialHit === null ? null : specialHit ? 1 : 0,
-        brier,
-        prediction.id,
-      ],
-    );
-    scored++;
+        [
+          target.issue,
+          target.draw_date,
+          hits,
+          specialHit === null ? null : specialHit ? 1 : 0,
+          brier,
+          prediction.id,
+        ],
+      );
+      scored++;
+    } catch (error) {
+      console.error('[model-eval] 写入评分失败（跳过这一条，不中断整批）：', error);
+    }
   }
   return scored;
 }

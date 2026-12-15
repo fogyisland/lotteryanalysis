@@ -150,7 +150,14 @@ export function brierScoreShaped(
     const actual = actualDraw[position - 1];
     for (let number = 1; number <= shape.poolSize; number++) {
       const y = actual === number ? 1 : 0;
-      const diff = probabilities[flatIndexOf(position, number, shape)]! - y;
+      const index = flatIndexOf(position, number, shape);
+      // ⚠ 概率可能缺失/非有限：老模型留下的预测记录里，概率数组的长度与
+      // 现在的分位形状对不上（老袋模型 10 个 vs 现在按位 3 位 × 10），
+      // 索引会越界 → diff 变 NaN → 写库报「Unknown column 'NaN'」，
+      // 一条坏记录还会中断整批评测。缺失的概率按 0 算（等于「这个号没被看好」）。
+      const raw = probabilities[index];
+      const p = typeof raw === 'number' && Number.isFinite(raw) ? raw : 0;
+      const diff = p - y;
       sum += diff * diff;
     }
   }

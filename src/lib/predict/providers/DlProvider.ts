@@ -147,6 +147,10 @@ export class DlProvider implements ScoringProvider {
         console.warn(
           `[DlProvider ${this.gameCode}] 模型编码方式不匹配（模型 ${modelArch}，需要 ${expectedArch}），按均匀分布参与融合`,
         );
+        // 同样要降级：编码不匹配时这个模型**不能用了**，
+        // 页面若还显示「深度学习模型 <版本号> 已加载」，用户会以为这一路在算 ——
+        // 实际它是均匀分布（现场：数字型彩种的老袋模型）。
+        this.degrade();
         return this.uniformFallback(flatSize);
       }
 
