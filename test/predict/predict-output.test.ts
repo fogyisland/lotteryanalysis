@@ -56,3 +56,23 @@ describe('预测结果的目标期号', () => {
     expect(html).toContain('排序靠前的组合');
   });
 });
+
+describe('按位彩种的组合渲染（数字重复也要全渲染）', () => {
+  it('同一位号重复出现时，所有号码球都要渲染出来', () => {
+    // 数字型彩种（3D / 排列3 / 排列5 / 七星彩）是按位的，不同位可能选到同一个数字
+    // （如 8 8 6）。这些号码的 key 必须带下标 —— 只用号码做 key 会撞车，
+    // React 会报「two children with the same key」并可能丢渲染。
+    const html = renderToString(createElement(PredictOutput, {
+      result: baseResult({
+        topCombinations: [
+          { combo: [8, 8, 6], partialScore: -1, penalties: [], finalScore: -1, special: [5] },
+        ],
+      }),
+      gameCode: '3d',
+    }));
+    const mainBalls = html.match(/class="ball"[^>]*>(\d+)</g) ?? [];
+    expect(mainBalls.length).toBe(3);
+    expect(html).toContain('>08<');
+    expect(html).toContain('>06<');
+  });
+});

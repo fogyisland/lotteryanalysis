@@ -48,9 +48,9 @@ function NumberBalls({
   const pad = (num: number): string => String(num).padStart(width, '0');
   return (
     <span className="model-eval-balls">
-      {numbers.map((num) => (
+      {numbers.map((num, idx) => (
         <span
-          key={`m-${num}`}
+          key={`m-${idx}-${num}`}
           className={`ball ball-sm${hitNumbers?.includes(num) ? ' ball-hit' : ''}`}
         >
           {pad(num)}
@@ -59,9 +59,9 @@ function NumberBalls({
       {specialNumbers.length > 0 && (
         <>
           <span className="combo-plus" aria-hidden="true">+</span>
-          {specialNumbers.map((num) => (
+          {specialNumbers.map((num, idx) => (
             <span
-              key={`s-${num}`}
+              key={`s-${idx}-${num}`}
               className={`ball ball-sm special${hitSpecial?.includes(num) ? ' ball-hit' : ''}`}
             >
               {pad(num)}

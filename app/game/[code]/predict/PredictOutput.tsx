@@ -146,8 +146,12 @@ export default function PredictOutput({
             <div key={i} className="combo-card">
               <div className="combo-rank">{i + 1}</div>
               <div className="combo-numbers">
-                {c.combo.map((n) => (
-                  <span className="ball" key={n}>{pad(n)}</span>
+                {c.combo.map((n, idx) => (
+                  // ⚠ key 必须带下标：数字型彩种（3D / 排列3 / 排列5 / 七星彩）
+                  //   是**按位**的，不同位可能选到同一个数字（如 8 8 6），
+                  //   只用号码做 key 会撞车 → React 报「two children with the same key」
+                  //   并可能丢渲染。
+                  <span className="ball" key={`${idx}-${n}`}>{pad(n)}</span>
                 ))}
                 {c.special && c.special.length > 0 && (
                   <>
@@ -188,14 +192,14 @@ export default function PredictOutput({
                   <span className="compound-bets">{t.betCount} 注</span>
                 </div>
                 <div className="combo-balls compound-balls">
-                  {t.main.map((n) => (
-                    <span className="ball" key={`m-${n}`}>{pad(n)}</span>
+                  {t.main.map((n, idx) => (
+                    <span className="ball" key={`m-${idx}-${n}`}>{pad(n)}</span>
                   ))}
                   {t.special.length > 0 && (
                     <>
                       <span className="combo-plus" aria-hidden="true">+</span>
-                      {t.special.map((n) => (
-                        <span className="ball special" key={`s-${n}`}>{pad(n)}</span>
+                      {t.special.map((n, idx) => (
+                        <span className="ball special" key={`s-${idx}-${n}`}>{pad(n)}</span>
                       ))}
                     </>
                   )}
@@ -218,14 +222,14 @@ export default function PredictOutput({
                       {t.expanded.map((bet, index) => (
                         <div className="compound-bet" key={index}>
                           <span className="compound-bet-index">{index + 1}</span>
-                          {bet.main.map((n) => (
-                            <span className="ball ball-sm" key={`m-${n}`}>{pad(n)}</span>
+                          {bet.main.map((n, idx) => (
+                            <span className="ball ball-sm" key={`m-${idx}-${n}`}>{pad(n)}</span>
                           ))}
                           {bet.special.length > 0 && (
                             <>
                               <span className="combo-plus" aria-hidden="true">+</span>
-                              {bet.special.map((n) => (
-                                <span className="ball ball-sm special" key={`s-${n}`}>{pad(n)}</span>
+                              {bet.special.map((n, idx) => (
+                                <span className="ball ball-sm special" key={`s-${idx}-${n}`}>{pad(n)}</span>
                               ))}
                             </>
                           )}
@@ -267,8 +271,8 @@ export default function PredictOutput({
             <span className="predict-chip">
               推荐{special.label}
               <strong>
-                {special.topPicks.map((n) => (
-                  <span className="ball special chip-ball" key={n}>{pad(n)}</span>
+                {special.topPicks.map((n, idx) => (
+                  <span className="ball special chip-ball" key={`${idx}-${n}`}>{pad(n)}</span>
                 ))}
               </strong>
             </span>
