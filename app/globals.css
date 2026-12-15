@@ -1356,6 +1356,15 @@ code, pre {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+/* 实测栏里的号码球：与左侧组合列表用同一套红球/特别号球 */
+.model-eval-balls {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px;
+}
+.model-eval-balls .ball { margin: 0; }
+.model-eval-balls .combo-plus { margin: 0 1px; }
 .model-eval-combos { display: flex; flex-direction: column; }
 .model-eval-combo {
   display: grid;
@@ -1374,6 +1383,7 @@ code, pre {
   white-space: nowrap;
 }
 .model-eval-combo .model-eval-numbers { grid-column: 1 / -1; }
+.model-eval-combo .model-eval-balls { grid-column: 1 / -1; }
 .model-eval-hits {
   grid-column: 1 / -1;
   color: var(--muted);

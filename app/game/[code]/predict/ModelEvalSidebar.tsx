@@ -18,11 +18,59 @@ function formatTime(value: string | null): string {
     : date.toLocaleString('zh-CN', { hour12: false });
 }
 
-/** 号码补齐宽度：两位数彩种补到 2 位，0 起算的数字型彩种保持 1 位。 */
-function formatNumbers(numbers: number[]): string {
-  if (numbers.length === 0) return '—';
-  const width = numbers.some((num) => num >= 10) ? 2 : 1;
-  return numbers.map((num) => String(num).padStart(width, '0')).join(' ');
+/**
+ * 号码球。
+ *
+ * 为什么不能用纯文本：预测页左侧的「排序靠前的组合」用红球 + 蓝球展示，
+ * 右侧实测栏却是「10 13 14 18 19 30」这样的纯文本 —— 同一屏里两种写法，
+ * 号码大小、是否命中都得靠眼睛比对文本，很容易看错。
+ *
+ * 这里统一成球：主号红球、特别号（蓝球 / 后区）小球；
+ * 命中的号码加 `ball-hit` 描边（描边而不是改底色，避免和红/蓝配色打架）。
+ */
+function NumberBalls({
+  numbers,
+  special,
+  hitNumbers,
+  hitSpecial,
+}: {
+  numbers: number[];
+  special?: number[];
+  /** 需要描边高亮的号码（通常是当期实际开出的号码）。 */
+  hitNumbers?: number[];
+  hitSpecial?: number[];
+}) {
+  const specialNumbers = special ?? [];
+  if (numbers.length === 0 && specialNumbers.length === 0) {
+    return <span className="model-eval-numbers">—</span>;
+  }
+  const width = numbers.some((num) => num >= 10) || specialNumbers.some((num) => num >= 10) ? 2 : 1;
+  const pad = (num: number): string => String(num).padStart(width, '0');
+  return (
+    <span className="model-eval-balls">
+      {numbers.map((num) => (
+        <span
+          key={`m-${num}`}
+          className={`ball ball-sm${hitNumbers?.includes(num) ? ' ball-hit' : ''}`}
+        >
+          {pad(num)}
+        </span>
+      ))}
+      {specialNumbers.length > 0 && (
+        <>
+          <span className="combo-plus" aria-hidden="true">+</span>
+          {specialNumbers.map((num) => (
+            <span
+              key={`s-${num}`}
+              className={`ball ball-sm special${hitSpecial?.includes(num) ? ' ball-hit' : ''}`}
+            >
+              {pad(num)}
+            </span>
+          ))}
+        </>
+      )}
+    </span>
+  );
 }
 
 interface ModelEvalSidebarProps {
@@ -115,13 +163,10 @@ export default function ModelEvalSidebar({
               {latest.actualMain.length > 0 ? (
                 <>
                   · 实际开奖
-                  <span className="model-eval-numbers"> {formatNumbers(latest.actualMain)}</span>
-                  {latest.actualSpecial.length > 0 && (
-                    <span className="model-eval-numbers">
-                      {' + '}
-                      {formatNumbers(latest.actualSpecial)}
-                    </span>
-                  )}
+                  <NumberBalls
+                    numbers={latest.actualMain}
+                    special={latest.actualSpecial}
+                  />
                 </>
               ) : (
                 ' · 这一期还没开奖'
@@ -134,7 +179,12 @@ export default function ModelEvalSidebar({
                   className={`model-eval-combo${selected === cell.version ? ' selected' : ''}`}
                 >
                   <span className="model-eval-combo-label">{cell.label}</span>
-                  <span className="model-eval-numbers">{formatNumbers(cell.numbers)}</span>
+                  <NumberBalls
+                    numbers={cell.numbers}
+                    special={cell.special}
+                    hitNumbers={latest.actualMain}
+                    hitSpecial={latest.actualSpecial}
+                  />
                   <span
                     className={
                       cell.hits !== null && cell.hits >= 2
@@ -169,7 +219,12 @@ export default function ModelEvalSidebar({
                   第 {row.issue} 期
                   {row.actualMain.length === 0 ? ' · 待开奖' : ''}
                 </span>
-                <span className="model-eval-numbers">{formatNumbers(cell.numbers)}</span>
+                <NumberBalls
+                  numbers={cell.numbers}
+                  special={cell.special}
+                  hitNumbers={row.actualMain}
+                  hitSpecial={row.actualSpecial}
+                />
                 <span
                   className={
                     cell.hits !== null && cell.hits >= 2
