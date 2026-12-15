@@ -43,12 +43,25 @@ python scripts/copy-to-up.py --with-build
 python scripts/make-tar.py lottery-up-20261213-758fe02.tar.gz
 
 scp lottery-up-*.tar.gz user@server:/opt/
-# 服务器
-cd /opt/lottery && sudo -u lottery npm ci --omit=optional && sudo -u lottery npm run build
-sudo -u lottery cp -r .next/static .next/standalone/.next/
-sudo -u lottery bash scripts/verify-standalone.sh   # 部署自检：static 有没有真的拷进去
-sudo systemctl restart lottery
+# 服务器 —— 推荐用部署脚本（解包→构建→拷 static→自检→重启→复检，带回滚）
+sudo bash /www/lottery/scripts/deploy.sh /www/lottery/lottery-up-20261215.tar.gz
 ```
+
+> 🤖 **以后就用 `scripts/deploy.sh` 吧** —— 手工步骤漏一行就会整站白屏
+> （现场漏过两次：漏拷 static → ChunkLoadError；漏 `rm -rf .next` → 新旧 chunk 混用）。
+> 脚本把正确顺序固化下来，每步都有检查，任何一步不过就**自动回滚**到上一个构建。
+>
+> 手工步骤（脚本内部就是这些，别再漏）：
+>
+> ```bash
+> cd /www/lottery
+> tar -xzf lottery-up-*.tar.gz && cp -a Up/. . && rm -rf Up
+> rm -rf .next
+> sudo -u lottery npm run build
+> sudo -u lottery cp -r .next/static .next/standalone/.next/
+> sudo -u lottery bash scripts/verify-standalone.sh
+> sudo systemctl restart lottery
+> ```
 
 > 📦 **交付包是自包含的**：开奖历史数据包（`data/backups/lottery-backup*.zip`，
 > 3.8 万期）就在包里 —— 解包即到位，初始化向导第 ④ 页会自动找到并导入，
@@ -500,6 +513,10 @@ sudo -u lottery npm run build
 sudo -u lottery cp -r .next/static .next/standalone/.next/
 sudo -u lottery bash scripts/verify-standalone.sh   # 部署自检（见下方说明）
 ```
+
+> 🤖 不想手敲这四行就用 `sudo bash scripts/deploy.sh <包路径>`：它会自己
+> 停服务 → 备份旧构建 → 解包 → 构建 → 拷 static → 自检 → 启动 → 复检，
+> **任何一步不过就自动回滚**到上一个构建（`.next.prev`）。
 
 产物在 `.next/standalone/`，自带 `server.js`。
 

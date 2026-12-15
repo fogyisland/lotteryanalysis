@@ -86,3 +86,32 @@ describe('部署自检脚本（verify-standalone.sh）', () => {
     expect(verifyScript).toContain('200');
   });
 });
+
+describe('部署脚本（deploy.sh）', () => {
+  const deployScript = readFileSync(join(process.cwd(), 'scripts', 'deploy.sh'), 'utf8');
+
+  it('行尾是 LF', () => {
+    expect(deployScript).not.toMatch(/\r\n/);
+  });
+
+  it('固定顺序：构建 → 拷 static → 自检 → 重启 → 复检', () => {
+    const build = deployScript.indexOf('npm run build');
+    const copyStatic = deployScript.indexOf('cp -r "$APP_DIR/.next/static"');
+    const verify = deployScript.indexOf('verify-standalone.sh');
+    // 回滚函数里也有一次 systemctl start，取最后一次（正常路径上的重启）
+    const restart = deployScript.lastIndexOf('systemctl start "$SERVICE"');
+    expect(build).toBeGreaterThan(-1);
+    expect(copyStatic).toBeGreaterThan(build);
+    expect(verify).toBeGreaterThan(copyStatic);
+    expect(restart).toBeGreaterThan(verify);
+  });
+
+  it('构建前备份 .next，失败自动回滚', () => {
+    expect(deployScript).toContain('.next.prev');
+    expect(deployScript).toContain('rollback');
+  });
+
+  it('提醒纯 JS 后端要放行训练开关', () => {
+    expect(deployScript).toContain('LOTTERY_ALLOW_SLOW_TRAINING');
+  });
+});
