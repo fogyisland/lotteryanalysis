@@ -1,16 +1,11 @@
 import * as fs from 'node:fs';
-import { GAMES, type GameCode } from '../../../lib/games';
+import Link from 'next/link';
+import { GAMES } from '../../../lib/games';
 import { modelPath, weightsPath, zoneModelPath, zoneWeightsPath } from '../../../../src/lib/predict/model-paths';
 import {
   countTrainJobsByStatus, listRecentTrainJobs, listRunningTrainJobs, reapDeadTrainJobs,
 } from '../../../../src/lib/train/db';
 import { listTrainPlans } from '../../../../src/lib/train/plans';
-import {
-  getModelLeaderboard,
-  getIssueComparison,
-  isLeaderboardSort,
-  PREDICTION_KEEP_ISSUES,
-} from '../../../../src/lib/predict/version-eval';
 import { pool } from '../../../../src/lib/db/client';
 import { TrainPanel, type TrainGameView, type TrainPlanView, type TrainBackendView } from './TrainPanel';
 import { TrainPlanEditor, type TrainPlanEditView, type TrainPlanGameOption } from './TrainPlanEditor';
@@ -71,13 +66,9 @@ export default async function TrainPage({ searchParams }: TrainPageProps) {
   // 先修复僵尸任务，避免已崩溃的进程一直显示「训练中」并挡住再次训练。
   await reapDeadTrainJobs();
 
-  const params = await searchParams;
-  // 排行可以按彩种和排序键切换；非法参数回退到默认值，不报错。
-  // GAMES 里的 code 全部来自彩票目录，校验通过即可当作 LotteryGameCode 用。
-  const gameCode = (
-    GAMES.some((game) => game.code === params.game) ? params.game : 'ssq'
-  ) as GameCode;
-  const sort = isLeaderboardSort(params.sort) ? params.sort : 'brier';
+  // 这一页**只做训练**：预测参数与模型验证（版本排行 / 逐期对比）在
+  // 「模型验证」页（/admin/validate）—— 训练与验证是两件事，分开更清楚。
+  await searchParams;
 
   const [runningJobs, recentJobs, stats, trainPlans] = await Promise.all([
     listRunningTrainJobs(),
@@ -85,13 +76,6 @@ export default async function TrainPage({ searchParams }: TrainPageProps) {
     countTrainJobsByStatus(),
     listTrainPlans(pool),
   ]);
-
-  // 模型版本排行：哪个版本在真实开奖上表现更好（可切彩种、可切排序键）。
-  const leaderboard = await getModelLeaderboard(pool, gameCode, sort);
-  const leaderboardGame = GAMES.find((game) => game.code === gameCode) ?? GAMES[0]!;
-
-  // 最近 N 期（PREDICTION_KEEP_ISSUES）的逐期对比：每一期各模型分别猜了什么、命中几个。
-  const issueCompare = await getIssueComparison(pool, gameCode);
 
   const plans: TrainPlanView[] = trainPlans
     .filter((plan) => plan.enabled)
@@ -182,6 +166,10 @@ export default async function TrainPage({ searchParams }: TrainPageProps) {
             为每个彩种训练 LSTM 预测模型。训练在独立后台进程中执行，不会阻塞网页请求；
             完成后下一次「生成号码分析」会自动加载新模型。同一彩种同时只能有一个训练任务。
           </p>
+          <p className="page-lede">
+            这一页<strong>只做训练</strong>。预测参数设置与「哪个模型更准」的验证
+            （版本排行、逐期对比）在<Link href="/admin/validate">模型验证</Link>页。
+          </p>
         </div>
       </header>
 
@@ -226,172 +214,6 @@ export default async function TrainPage({ searchParams }: TrainPageProps) {
       </div>
 
       <TrainPlanEditor plans={editablePlans} games={planGameOptions} />
-
-      <div className="section-heading">
-        <div>
-          <h2>模型版本排行</h2>
-          <p>
-            每次生成号码分析时，历史版本也会各跑一遍；开奖后按真实号码回填。
-            主排序是 <strong>Brier 校准分</strong>（预测概率与实际号码的偏差，越小越准）——
-            它是连续量，几十期样本就能看出模型差异；「平均命中」是 0/1 事件的离散统计，
-            样本少时基本是噪声排序。两个指标都只说明这批样本上的表现，
-            <strong>不代表中奖概率</strong>——每期开奖独立随机。
-          </p>
-        </div>
-      </div>
-
-      <div className="admin-filter-bar">
-        <form method="get" className="admin-filter-actions">
-          <label className="admin-filter-field">
-            <span>彩种</span>
-            <select name="game" defaultValue={gameCode}>
-              {GAMES.map((game) => (
-                <option key={game.code} value={game.code}>{game.name}</option>
-              ))}
-            </select>
-          </label>
-          <label className="admin-filter-field">
-            <span>排序</span>
-            <select name="sort" defaultValue={sort}>
-              <option value="brier">校准分 Brier（越小越准）</option>
-              <option value="hits">主号平均命中（越大越好）</option>
-              <option value="samples">样本数（越多越可信）</option>
-            </select>
-          </label>
-          <button type="submit" className="btn">应用</button>
-        </form>
-      </div>
-
-      {leaderboard.length === 0 ? (
-        <div className="empty">
-          {leaderboardGame.name}还没有可比较的记录。生成一次号码分析、且对应期开奖后，
-          这里会出现各版本的评测结果。
-        </div>
-      ) : (
-        <div className="table-wrap">
-          <table className="draws draws-detail">
-            <caption className="sr-only">各模型版本的校准分与命中排行</caption>
-            <thead>
-              <tr>
-                <th>版本</th>
-                <th className="num">样本数</th>
-                <th className="num">校准分 (Brier)</th>
-                <th className="num">主号平均命中</th>
-                <th className="num">特别号命中</th>
-              </tr>
-            </thead>
-            <tbody>
-              {leaderboard.map((row) => (
-                <tr key={row.version}>
-                  <td>
-                    <span className="issue-cell">{row.label}</span>
-                    {row.isCurrent && <span className="latest-pill">当前</span>}
-                  </td>
-                  <td className="num">{row.samples}</td>
-                  <td className="num">{row.avgBrier === null ? '—' : row.avgBrier.toFixed(4)}</td>
-                  <td className="num">{row.avgHits === null ? '—' : row.avgHits.toFixed(2)}</td>
-                  <td className="num">{row.specialHits}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-
-      <div className="section-heading">
-        <div>
-          <h2>最近 {PREDICTION_KEEP_ISSUES} 期逐期对比</h2>
-          <p>
-            排行是「按版本聚合」的结论，这里是<strong>逐期摊开</strong>：每一期一行，
-            每个模型版本一格 —— 该版本当时给出的 Top1 组合，以及实际命中了几个主号。
-            能直观看出「哪一期谁猜对了」，而不只是平均分。
-            记录只保留最近 {PREDICTION_KEEP_ISSUES} 期（更早的样本对判断模型差异没有额外信息量）。
-          </p>
-        </div>
-      </div>
-
-      {issueCompare.length === 0 ? (
-        <div className="empty">
-          {leaderboardGame.name}还没有可逐期对比的记录。生成号码分析、且对应期开奖后，
-          这里会出现每一期各模型的预测对照。
-        </div>
-      ) : (
-        <div className="table-wrap">
-          <table className="draws draws-detail issue-compare-table">
-            <caption className="sr-only">最近 {PREDICTION_KEEP_ISSUES} 期各模型版本的逐期预测对比</caption>
-            <thead>
-              <tr>
-                <th>期号</th>
-                <th>实际开奖</th>
-                {issueCompare[0]!.cells.map((cell) => (
-                  <th key={cell.version}>
-                    {cell.label}
-                    {cell.isCurrent && <span className="latest-pill">当前</span>}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {issueCompare.map((row) => (
-                <tr key={row.issue}>
-                  <td>
-                    <span className="issue-cell">第 {row.issue} 期</span>
-                    <small className="issue-compare-date">{row.drawDate}</small>
-                  </td>
-                  <td>
-                    {row.actualMain.length > 0 ? (
-                      <span className="combo-balls">
-                        {row.actualMain.map((num, index) => (
-                          <span className="ball ball-sm" key={`a-${row.issue}-${index}`}>
-                            {String(num).padStart(2, '0')}
-                          </span>
-                        ))}
-                        {row.actualSpecial.length > 0 && (
-                          <>
-                            <span className="combo-plus" aria-hidden="true">+</span>
-                            {row.actualSpecial.map((num, index) => (
-                              <span className="ball ball-sm special" key={`as-${row.issue}-${index}`}>
-                                {String(num).padStart(2, '0')}
-                              </span>
-                            ))}
-                          </>
-                        )}
-                      </span>
-                    ) : (
-                      <span className="muted">待开奖</span>
-                    )}
-                  </td>
-                  {row.cells.map((cell) => (
-                    <td key={cell.version}>
-                      <span className="issue-compare-cell">
-                        <span className="combo-balls">
-                          {cell.numbers.map((num, index) => (
-                            <span
-                              className={`ball ball-sm${
-                                cell.hits !== null && row.actualMain.includes(num) ? ' ball-hit' : ''
-                              }`}
-                              key={`p-${row.issue}-${cell.version}-${index}`}
-                            >
-                              {String(num).padStart(2, '0')}
-                            </span>
-                          ))}
-                        </span>
-                        <small className="issue-compare-hits">
-                          {cell.hits === null
-                            ? '未打分'
-                            : `命中 ${cell.hits}${
-                                cell.specialHit === null ? '' : cell.specialHit ? ' · 特别号✓' : ' · 特别号✗'
-                              }`}
-                        </small>
-                      </span>
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
 
       <div className="section-heading">
         <div>

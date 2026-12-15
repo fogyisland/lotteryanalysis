@@ -57,6 +57,7 @@ const SECTIONS: NavSection[] = [
       { href: '/admin/audit', label: '审计日志', icon: 'audit' },
       { href: '/admin/backup', label: '备份与迁移', icon: 'backup' },
       { href: '/admin/train', label: '模型训练', icon: 'train' },
+      { href: '/admin/validate', label: '模型验证', icon: 'validate' },
       { href: '/admin/settings', label: '通知与调度', icon: 'settings' },
       { href: '/admin/system', label: '系统状态', icon: 'system' },
     ],

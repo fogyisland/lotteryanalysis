@@ -19,6 +19,7 @@ export type AdminIconName =
   | 'audit'
   | 'backup'
   | 'train'
+  | 'validate'
   | 'settings'
   | 'system'
   | 'menu'
@@ -98,6 +99,14 @@ const PATHS: Record<AdminIconName, ReactNode> = {
       <rect x="7" y="7" width="10" height="10" rx="2" />
       <path d="M10 3.2v3.8M14 3.2v3.8M10 17v3.8M14 17v3.8" />
       <path d="M3.2 10h3.8M3.2 14h3.8M17 10h3.8M17 14h3.8" />
+    </>
+  ),
+  // 模型验证：柱状图 + 对勾
+  validate: (
+    <>
+      <path d="M4 19.2v-6.4M9 19.2V9.6M14 19.2v-4" />
+      <path d="M9.5 4.8l2.2 2.2 4-4.4" />
+      <path d="M3 21h18" />
     </>
   ),
   // 通知与调度：滑杆
