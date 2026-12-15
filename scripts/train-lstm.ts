@@ -328,7 +328,10 @@ async function modelHoldoutBrier(
       sum += brierScoreShaped(probs, actual, shape);
       counted += 1;
     }
-    return counted > 0 ? sum / counted : null;
+    if (counted === 0) return null;
+    const average = sum / counted;
+    // NaN/Inf 说明模型发散（权重损坏）—— 不能当成「评估通过」。
+    return Number.isFinite(average) ? average : null;
   } finally {
     tensor.dispose();
   }
@@ -377,7 +380,24 @@ interface PromoteParams {
  * 三种情况直接晋升：没有当前模型、当前模型编码方式不匹配（旧袋模型不能给
  * 按位流水线用）、当前模型评估失败。
  */
-async function shouldPromote(params: PromoteParams): Promise<boolean> {
+export async function shouldPromote(params: PromoteParams): Promise<boolean> {
+  // ⚠ **先看候选模型自己的评估结果**，再看有没有当前模型。
+  //
+  // 顺序很重要：老逻辑里「没有当前模型 → 无条件晋升」排在最前，于是
+  // 「第一次训练 + 候选模型评估失败/发散」会把坏模型挂成 current ——
+  // 推理端输出 NaN → 融合全 NaN → 组合生成器吐出「01 02 03 04 05」
+  // 这种假预测（现场：大乐透页预测永远是 1 2 3 4 5）。
+  //
+  // 宁可这个彩种没有模型（深度学习分支按均匀分布兜底、两路融合照常工作），
+  // 也不能挂一个坏模型 —— 后者会毁掉**整个**彩种的预测。
+  if (params.candidateBrier === null) {
+    console.log('[train-lstm] 候选模型留出集评估失败，不晋升（宁可没有模型，也不要坏模型）');
+    return false;
+  }
+  if (!Number.isFinite(params.candidateBrier)) {
+    console.warn('[train-lstm] 候选模型留出集 Brier 非有限值（训练发散/权重损坏），不晋升');
+    return false;
+  }
   if (!fs.existsSync(params.currentModelPath)) {
     console.log('[train-lstm] 没有当前模型，候选模型直接晋升');
     return true;
@@ -412,10 +432,6 @@ async function shouldPromote(params: PromoteParams): Promise<boolean> {
   }
 
   const candidateBrier = params.candidateBrier;
-  if (candidateBrier === null) {
-    console.log('[train-lstm] 候选模型留出集评估失败，保留当前模型');
-    return false;
-  }
   if (currentBrier === null) {
     console.log('[train-lstm] 当前模型留出集评估无结果，晋升候选模型');
     return true;

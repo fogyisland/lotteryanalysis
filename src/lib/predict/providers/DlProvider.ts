@@ -69,6 +69,37 @@ function evictIfNeeded(): void {
  */
 const MAX_LOAD_ATTEMPTS = 3;
 
+/**
+ * 校验模型输出能不能用（宽度对不对、有没有 NaN/Inf）。
+ *
+ * 为什么要单独抽成纯函数：这两个失败模式都不会让 predict() 抛错，
+ * 只会安静地吐出一串坏数据，然后**污染整个融合分数** ——
+ * 组合生成器按分数排序，NaN 比较恒为 false → 排序保持原顺序 →
+ * 页面显示「01 02 03 04 05 + 07 09」这种看起来正常、其实是兜底的结果。
+ * 抽出来是为了能直接单测（现场就是靠这个查出来的）。
+ *
+ * @param values  模型输出（已按位置裁剪过的扁平向量）
+ * @param expectedLength 期望长度（positions × 号码池大小）
+ */
+export function validateModelOutput(
+  values: number[],
+  expectedLength: number,
+): { ok: boolean; reason: string | null } {
+  if (values.length !== expectedLength) {
+    return {
+      ok: false,
+      reason: `模型输出宽度 ${values.length} ≠ 期望 ${expectedLength}（模型与该彩种不匹配？）`,
+    };
+  }
+  if (!values.every((value) => Number.isFinite(value))) {
+    return {
+      ok: false,
+      reason: '模型输出包含 NaN/Inf（训练发散或权重损坏）',
+    };
+  }
+  return { ok: true, reason: null };
+}
+
 export class DlProvider implements ScoringProvider {
   readonly name = 'dl' as const;
   private model: LoadedModel | null = null;
@@ -76,6 +107,14 @@ export class DlProvider implements ScoringProvider {
   private meta: ModelTrainingMeta | null = null;
   private shared: SharedModel | null = null;
   private loadAttempts = 0;
+  /**
+   * 模型「加载成功但用不了」（输出 NaN / 形状不对）。
+   *
+   * 这种模型比没有模型更糟：NaN 会污染整个融合分数，组合生成器会吐出
+   * 「01 02 03 04 05」这种假结果。降级后按「没有模型」处理 ——
+   * 该分支按均匀分布参与融合，页面显示「深度学习模型：未加载」。
+   */
+  private degraded = false;
 
   constructor(
     private readonly gameCode: string,
@@ -135,13 +174,29 @@ export class DlProvider implements ScoringProvider {
         while (matrix.length < L) matrix.unshift(new Array(width).fill(0));
 
         const logits = await this.model.predict(matrix);
-        if (positions > 1) {
-          const out = logits[0]!.slice(0, flatSize);
-          return out;
+        // ⚠ **必须校验输出的有限性与长度**。
+        //
+        // 训练发散（权重变成 NaN）或模型形状不对（拿了别的彩种的模型）时，
+        // predict() 不会抛错，只会吐出一串 NaN / 长度不对的向量。
+        // 这些值一路传到融合：NaN 会把**整个融合分数**变成 NaN，
+        // 而组合生成器按分数排序，NaN 比较恒为 false → 排序保持原顺序 →
+        // 于是吐出「01 02 03 04 05 + 07 09」这种**看起来像预测、其实是兜底**
+        // 的结果（现场就是这么发现的：大乐透页的预测永远是 1 2 3 4 5）。
+        //
+        // 这里把「坏掉的模型」降级成「没有模型」：按均匀分布参与融合，
+        // 并把版本标记成 fallback，页面会如实显示「深度学习模型：未加载」。
+        const raw = positions > 1
+          ? logits[0]!.slice(0, flatSize)
+          : logits[0]!.slice(1, N + 1);
+        const check = validateModelOutput(raw, flatSize);
+        if (!check.ok) {
+          console.warn(
+            `[DlProvider ${this.gameCode}] ${check.reason} —— 按均匀分布参与融合`,
+          );
+          this.degrade();
+          return this.uniformFallback(flatSize);
         }
-        // Bag: output is [1, N+1]，0 号位是占位，返回 1..N。
-        const out = logits[0]!.slice(1, N + 1);
-        return out;
+        return raw;
       } catch (e) {
         console.warn(`[DlProvider ${this.gameCode}] inference failed, using uniform fallback:`, e);
       }
@@ -155,17 +210,24 @@ export class DlProvider implements ScoringProvider {
   }
 
   version(): string {
-    return this.modelVersion;
+    return this.degraded ? 'fallback' : this.modelVersion;
   }
 
   /**
    * 当前加载的模型自带的训练元数据。
    *
-   * 模型没加载成功（文件缺失 / 推理报错）时返回 null —— 前端据此说明
-   * 「深度学习分支按均匀分布参与」，而不是显示一个来路不明的版本号。
+   * 模型没加载成功（文件缺失 / 推理报错 / 输出损坏）时返回 null ——
+   * 前端据此说明「深度学习分支按均匀分布参与」，而不是显示一个来路不明的版本号。
    */
   trainingMeta(): ModelTrainingMeta | null {
-    return this.model ? this.meta : null;
+    return this.model && !this.degraded ? this.meta : null;
+  }
+
+  /** 把「加载成功但用不了」的模型降级成「没有模型」。 */
+  private degrade(): void {
+    this.degraded = true;
+    this.modelVersion = 'fallback';
+    this.meta = null;
   }
 
   dispose(): void {

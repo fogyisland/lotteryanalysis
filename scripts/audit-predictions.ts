@@ -134,8 +134,16 @@ for (const code of codes) {
   const mainModel = modelFilesPresent(modelPath(code));
   const specialModel = meta.specialMin !== null && modelFilesPresent(zoneModelPath(code, 'special'));
   if (!mainModel) problems.push('没有主号区模型文件（深度学习分支走均匀兜底）');
+  // 模型文件在、但分支仍然是 fallback → 模型加载失败或输出损坏（NaN / 形状不对）。
+  // 这种模型会被推理端降级成均匀分布，不会再污染预测 —— 但需要重新训练。
+  if (mainModel && resp.providerVersions.dl === 'fallback') {
+    problems.push('主号区模型文件存在但**不可用**（加载失败或输出 NaN/形状不符）—— 已降级为均匀兜底，需重新训练');
+  }
   if (meta.specialMin !== null && !specialModel) {
     problems.push('没有特别号区模型文件（该区深度学习分支走两路融合）');
+  }
+  if (specialModel && resp.special && resp.special.providerVersions.dl === 'fallback') {
+    problems.push('特别号区模型文件存在但**不可用**（加载失败或输出 NaN/形状不符）—— 已降级，需重新训练');
   }
 
   rows.push({

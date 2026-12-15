@@ -213,11 +213,37 @@ export async function runPredict(
     const dlProbs = normalizeLogits(dlLogits, shape, config.temperature);
 
     // 6. Fuse
-    const fusedScores = fuse(
+    let fusedScores = fuse(
       { bayes: bayesProbs, markov: markovProbs, dl: dlProbs },
       weights,
       config.lambdaSmooth,
     );
+
+    // ⚠ **融合结果必须是有限数**。
+    //
+    // 任何一路出现 NaN（训练发散 / 权重损坏 / 模型形状不对），
+    // 整个融合分数就会变成 NaN；而组合生成器是按分数排序的，
+    // NaN 比较恒为 false → 排序保持原顺序 → 吐出「01 02 03 04 05」这种
+    // **看起来像预测、其实是兜底**的结果（大乐透页现场就是这个现象）。
+    //
+    // 这里兜底：融合出现非有限值时，去掉深度学习那一路重融（权重按比例分给另两路）。
+    if (!fusedScores.every((value) => Number.isFinite(value))) {
+      console.warn(
+        `[predict] ${gameCode} 融合分数出现 NaN/Inf —— 去掉深度学习分支后重算`
+        + '（模型可能已损坏，请重新训练该彩种）',
+      );
+      const rest = weights.bayes + weights.markov;
+      const fallbackWeights = rest > 0
+        ? { bayes: weights.bayes / rest, markov: weights.markov / rest, dl: 0 }
+        : { bayes: 1, markov: 0, dl: 0 };
+      const uniformDl = new Array(bayesProbs.length).fill(1 / Math.max(bayesProbs.length, 1));
+      fusedScores = fuse(
+        { bayes: bayesProbs, markov: markovProbs, dl: uniformDl },
+        fallbackWeights,
+        config.lambdaSmooth,
+      );
+      weights = fallbackWeights;
+    }
 
     // 融合是全局 L1：按位时每位只分到 1/positions 的质量，逐位再归一回分布。
     const finalScores = positional ? normalizeSlices(fusedScores, shape) : fusedScores;
