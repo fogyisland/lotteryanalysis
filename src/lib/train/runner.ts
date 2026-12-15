@@ -8,7 +8,7 @@ import { closeSync, mkdirSync, openSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import {
   findRunningTrainJobForGame, finishTrainJob, insertTrainJob, updateTrainJobStatus, randomUUID,
-  listActiveTrainJobs,
+  listActiveTrainJobs, stderrLogPath,
 } from './db';
 import { rawPath } from '../paths';
 import { spawnNodeScript } from '../spawn-tool';
@@ -42,6 +42,22 @@ export class TrainRunningError extends Error {
 /** 训练日志固定在采集存档根目录下（该目录已被 .gitignore 整体忽略）。 */
 export function trainLogPath(jobUuid: string): string {
   return rawPath('train', '.log', `${jobUuid}.log`);
+}
+
+/**
+ * 训练子进程 stderr 的旁路副本（诊断用）。
+ *
+ * 为什么需要：脚本自己写的日志靠 main() 里的 teeOutput，但**脚本还没跑起来**
+ * 就崩掉的情况（tsx 没装、脚本路径不存在、模块解析失败、V8 内存耗尽）
+ * 一行日志都不会有 —— stdio 是 'ignore'，stderr 被直接丢掉，任务行最后只剩
+ * 看门狗的「进程已退出」。把 stderr 复制到旁边一个文件，事后至少能看到
+ * 「Cannot find module …」这种原始报错。
+ *
+ * 路径由 db.ts 的 `stderrLogPath` 统一派生 —— 训练日志页与 summarizeTrainLog
+ * 也按同一规则去找这份副本。
+ */
+export function trainStderrPath(jobUuid: string): string {
+  return stderrLogPath(trainLogPath(jobUuid));
 }
 
 /**
@@ -125,12 +141,17 @@ export async function spawnTrain(opts: SpawnTrainOptions): Promise<SpawnTrainRes
   }
 
   let logFd: number | null = null;
+  let errFd: number | null = null;
   try {
     mkdirSync(dirname(logPath), { recursive: true });
     // stdout/stderr 直接写文件：不经过父进程管道，避免长时间训练把管道缓冲写满。
     logFd = openSync(logPath, 'a');
 
     const args = buildTrainArgs(opts, jobUuid, logPath);
+
+    // stderr 再复制一份到旁路文件：脚本在装 tee 之前就崩掉时，主日志是 0 字节，
+    // 只有这里能留下 tsx / Node 的原始报错（见 trainStderrPath 的说明）。
+    errFd = openSync(trainStderrPath(jobUuid), 'w');
 
     const spawnOpts: NodeSpawnOptions = {
       detached: true,
@@ -142,7 +163,10 @@ export async function spawnTrain(opts: SpawnTrainOptions): Promise<SpawnTrainRes
       //
       // 改为由训练脚本自己 tee 写入 --log-file（train-lstm.ts 的 teeOutput），
       // 单一写入方，避免在能正常继承句柄的平台上产生重复日志。
-      stdio: 'ignore',
+      //
+      // stderr 例外：它复制到旁路文件（只用于诊断，不参与页面展示），
+      // 因为「脚本还没起来就崩」这一类错误永远到不了 tee。
+      stdio: ['ignore', 'ignore', errFd],
       cwd: process.cwd(),
       env: process.env,
       windowsHide: true,
@@ -170,6 +194,13 @@ export async function spawnTrain(opts: SpawnTrainOptions): Promise<SpawnTrainRes
         closeSync(logFd);
       } catch (error) {
         console.error('[train-runner] 关闭日志文件描述符失败：', error);
+      }
+    }
+    if (errFd !== null) {
+      try {
+        closeSync(errFd);
+      } catch (error) {
+        console.error('[train-runner] 关闭 stderr 文件描述符失败：', error);
       }
     }
   }

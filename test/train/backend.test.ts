@@ -4,6 +4,7 @@ import {
   checkTrainingBackend,
   slowBackendAllowed,
   SLOW_BACKEND_NOTICE,
+  SLOW_BACKEND_SUMMARY,
   trainingAllowedHere,
 } from '../../src/lib/train/backend';
 
@@ -25,6 +26,14 @@ describe('训练准入检查', () => {
 
   it('显式 --allow-slow-backend → 放行（本机冒烟验证用）', () => {
     expect(checkTrainingBackend(false, true)).toEqual({ allowed: true, message: null });
+  });
+
+  it('拒绝原因的一句话摘要：写进任务行，包含可以直接照做的开关名', () => {
+    // 后台任务的 error 字段只写这一句（完整提示在日志里），不能变成无信息量的
+    // 「训练失败」，所以这里断言它指明了环境变量。
+    expect(SLOW_BACKEND_SUMMARY).toContain('LOTTERY_ALLOW_SLOW_TRAINING=1');
+    expect(SLOW_BACKEND_SUMMARY).toContain('tfjs-node');
+    expect(SLOW_BACKEND_SUMMARY.length).toBeLessThanOrEqual(200);
   });
 });
 

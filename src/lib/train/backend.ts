@@ -20,6 +20,16 @@ export const SLOW_BACKEND_NOTICE = [
   '  在配置文件里设 LOTTERY_ALLOW_SLOW_TRAINING=1 —— 后台按钮与计划训练都会放行。',
 ].join('\n');
 
+/**
+ * 拒绝训练的一句话原因（写进 model_train_jobs.error）。
+ *
+ * 完整提示（SLOW_BACKEND_NOTICE）仍然打给训练日志 —— 那里有可以照着做的命令；
+ * 任务行只留一句能和运维对得上号的摘要，避免把 7 行提示灌进表格。
+ */
+export const SLOW_BACKEND_SUMMARY =
+  '没有 tfjs-node 原生后端，且未启用纯 JS 训练'
+  + ' —— 在服务器配置文件里设 LOTTERY_ALLOW_SLOW_TRAINING=1 后重启服务再训练（细节见训练日志）';
+
 export interface BackendCheck {
   /** 是否允许训练。 */
   allowed: boolean;

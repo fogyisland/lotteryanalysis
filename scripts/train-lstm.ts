@@ -48,7 +48,9 @@ import { normalizeLogits, scoreShape, brierScoreShaped } from '../src/lib/predic
 import { getSpecialZone } from '../src/lib/predict/special';
 import { deriveSeed, withSeededRandom } from '../src/lib/train/reproducible';
 import { CpuGuard, maxCpuRatioFromEnv } from '../src/lib/train/cpu-guard';
-import { checkTrainingBackend, slowBackendAllowed, SLOW_BACKEND_NOTICE } from '../src/lib/train/backend';
+import {
+  checkTrainingBackend, slowBackendAllowed, SLOW_BACKEND_NOTICE, SLOW_BACKEND_SUMMARY,
+} from '../src/lib/train/backend';
 import type { Db } from '../src/lib/db/client';
 import type { ModelTrainingMeta } from '../src/lib/predict/types';
 import type { LayersModel, Tensor } from '@tensorflow/tfjs';
@@ -71,6 +73,20 @@ class TrainCancelledError extends Error {
   constructor() {
     super('训练已被取消');
     this.name = 'TrainCancelledError';
+  }
+}
+
+/**
+ * 环境不放行（退出码 2）：属于**配置问题**，不是训练本身失败。
+ *
+ * 用错误而不是 `process.exit` 把进程掐掉 —— 见 refuseSlowBackend 的说明。
+ */
+class TrainRefusedError extends Error {
+  readonly exitCode = 2;
+
+  constructor(message: string) {
+    super(message);
+    this.name = 'TrainRefusedError';
   }
 }
 
@@ -418,10 +434,21 @@ async function shouldPromote(params: PromoteParams): Promise<boolean> {
  *
  * 退出码 2 表示「环境不对」而不是「训练失败」—— 后台任务 runner 会把它
  * 记成失败并写进日志，管理员一看就知道是环境问题而不是训练问题。
+ *
+ * ⚠ **不要改回 `process.exit(2)`**。
+ *
+ * 日志由进程内的 `createWriteStream` 写（teeOutput），`process.exit` 会在
+ * 缓冲区还没落盘时直接结束进程 —— 实测「打出 7 行提示」之后日志文件仍是
+ * **0 字节**。于是后台任务行只剩看门狗的「watchdog: 进程已退出」，
+ * 管理员完全看不出真正原因是「没启用纯 JS 后端」。
+ *
+ * 改成抛错误后：main() 走正常收尾 → `finishJob` 把 failed + 原因写回
+ * model_train_jobs，`shutdown()` 关闭日志流（缓冲落盘）。
+ * 退出码仍为 2（TrainRefusedError.exitCode），语义不变。
  */
 function refuseSlowBackend(): never {
   console.error(SLOW_BACKEND_NOTICE);
-  process.exit(2);
+  throw new TrainRefusedError(SLOW_BACKEND_SUMMARY);
 }
 
 /**
@@ -943,9 +970,16 @@ async function main(): Promise<void> {
         } else {
           status = 'failed';
           errorMessage = formatError(error);
-          console.error(`[train-lstm] ${gameCode} 训练失败：`, error);
+          // 拒绝训练不是崩溃：只打原因，不打栈 —— 栈会把日志尾部占满，
+          // 看门狗的摘要就变成一排无意义的 `at async main (…)`。
+          if (error instanceof TrainRefusedError) {
+            console.error(`[train-lstm] ${gameCode}：${errorMessage}`);
+          } else {
+            console.error(`[train-lstm] ${gameCode} 训练失败：`, error);
+          }
         }
-        exitCode = 1;
+        // 环境不放行（没有原生后端且未开纯 JS）仍然是退出码 2。
+        exitCode = error instanceof TrainRefusedError ? error.exitCode : 1;
       }
     }
   }

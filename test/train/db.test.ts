@@ -17,6 +17,7 @@ import {
   listRecentTrainJobs,
   listRunningTrainJobs,
   reapDeadTrainJobs,
+  stderrLogPath,
   summarizeTrainLog,
 } from '../../src/lib/train/db.js';
 
@@ -241,5 +242,23 @@ describe('model_train_jobs CRUD', () => {
     const empty = join(mkdtempSync(join(tmpdir(), 'train-empty-')), 'empty.log');
     writeFileSync(empty, '   \n\n', 'utf8');
     expect(summarizeTrainLog(empty)).toBeNull();
+  });
+
+  it('stderrLogPath：xxx.log → xxx.stderr.log（runner 与摘要都按这条规则找副本）', () => {
+    expect(stderrLogPath('/tmp/train/job-1.log')).toBe('/tmp/train/job-1.stderr.log');
+    expect(stderrLogPath('/tmp/train/没有后缀')).toBe('/tmp/train/没有后缀.stderr.log');
+  });
+
+  it('summarizeTrainLog：主日志为空 → 退回 stderr 副本', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'train-stderr-'));
+    const logPath = join(dir, 'job-1.log');
+    writeFileSync(logPath, '', 'utf8');
+    // 脚本还没装 tee 就崩掉（模块解析失败）时，报错只在这份副本里
+    writeFileSync(
+      stderrLogPath(logPath),
+      "Error: Cannot find module 'tsx'\n    at Module._resolveFilename\n",
+      'utf8',
+    );
+    expect(summarizeTrainLog(logPath)).toContain('Cannot find module');
   });
 });

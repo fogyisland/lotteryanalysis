@@ -1,6 +1,6 @@
 import { notFound } from 'next/navigation';
 import { readFile, stat } from 'node:fs/promises';
-import { getTrainJob } from '../../../../../src/lib/train/db';
+import { getTrainJob, stderrLogPath } from '../../../../../src/lib/train/db';
 import { jobDuration } from '../../../../../src/lib/jobs/status';
 import { trainStatusBadge } from '../status';
 import { AutoRefresh } from './AutoRefresh';
@@ -56,6 +56,10 @@ export default async function TrainLogPage({
   const badge = trainStatusBadge(job.status);
   const isActive = job.status === 'running' || job.status === 'pending';
   const log = await readLogSnapshot(job.logPath);
+  // 主日志为空时退回 stderr 副本：脚本在装 tee 之前就崩掉（tsx 没装 /
+  // 模块解析失败）时，报错只会出现在这里，页面上必须能看见。
+  const stderrLog = log.size === 0 ? await readLogSnapshot(stderrLogPath(job.logPath)) : null;
+  const shown = stderrLog && stderrLog.size > 0 ? stderrLog : log;
 
   return (
     <section className="admin-main log-page">
@@ -96,30 +100,36 @@ export default async function TrainLogPage({
 
       <AutoRefresh enabled={isActive} />
 
-      {!log.exists ? (
+      {!shown.exists ? (
         <div className="empty">
           <strong className="empty-title">日志文件尚不存在</strong>
           <span className="empty-text">
             任务刚启动时日志可能还未写入；运行中的任务会自动刷新。
           </span>
         </div>
-      ) : log.size === 0 ? (
+      ) : shown.size === 0 ? (
         <div className="empty">
           <strong className="empty-title">日志为空</strong>
-          <span className="empty-text">训练进程还没有输出内容。</span>
+          <span className="empty-text">
+            训练进程还没有输出内容。进程若已退出，上方的「错误」与「退出码」就是全部线索。
+          </span>
         </div>
       ) : (
         <section className="admin-log-viewer" aria-labelledby="train-log-heading">
           <div className="section-heading">
             <div>
-              <h2 id="train-log-heading">{job.gameCode} / 训练输出</h2>
+              <h2 id="train-log-heading">
+                {job.gameCode} / {shown === stderrLog ? '进程 stderr（启动阶段报错）' : '训练输出'}
+              </h2>
               <p>
-                {log.truncated ? '文件较大，仅显示最后 200 KB。' : '完整日志。'}
+                {shown === stderrLog
+                  ? '主日志为空，这里显示的是子进程 stderr 副本（通常是脚本启动阶段的报错）。'
+                  : (shown.truncated ? '文件较大，仅显示最后 200 KB。' : '完整日志。')}
                 {isActive ? ' 训练进行中，每 3 秒刷新。' : ''}
               </p>
             </div>
           </div>
-          <pre className="admin-log-content">{log.text}</pre>
+          <pre className="admin-log-content">{shown.text}</pre>
         </section>
       )}
     </section>

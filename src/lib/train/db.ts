@@ -523,8 +523,33 @@ export { randomUUID };
  */
 export function summarizeTrainLog(logPath: string | null | undefined): string | null {
   if (!logPath) return null;
+  const fromMain = summarizeLogText(logPath);
+  if (fromMain !== null) return fromMain;
+  // 主日志为空 → 看 stderr 旁路文件（runner 用 trainStderrPath 建的）：
+  // 脚本在装 tee 之前就崩了（tsx 没装 / 模块解析失败 / 内存耗尽）时，
+  // 只有那份副本里有原始报错。
+  return summarizeLogText(stderrLogPath(logPath));
+}
+
+/**
+ * `xxx.log` → `xxx.stderr.log`（训练子进程 stderr 的旁路副本）。
+ *
+ * runner.ts 建这份副本（spawn 时把 stderr 复制的文件描述符传下去），
+ * summarizeTrainLog 与训练日志页在**主日志为空**时读它 ——
+ * 脚本还没装 tee 就崩掉（tsx 没装 / 模块解析失败 / 内存耗尽）时，
+ * 这是唯一能看到原始报错的地方。
+ */
+export function stderrLogPath(logPath: string): string {
+  const LOG_SUFFIX = '.log';
+  return logPath.endsWith(LOG_SUFFIX)
+    ? `${logPath.slice(0, -LOG_SUFFIX.length)}.stderr.log`
+    : `${logPath}.stderr.log`;
+}
+
+/** 读一个日志文件并摘出关键行；文件不存在 / 全空 → null（不编造原因）。 */
+function summarizeLogText(filePath: string): string | null {
   try {
-    const text = readFileSync(logPath, 'utf8');
+    const text = readFileSync(filePath, 'utf8');
     const lines = text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l !== '');
     if (lines.length === 0) return null;
     // 取最后 3 行：只看最后一行常常只拿到「[!] 训练失败」这种没信息量的，
