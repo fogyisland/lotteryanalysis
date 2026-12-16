@@ -3832,6 +3832,41 @@ fieldset.admin-filter-field legend {
   font-weight: 600;
 }
 
+/* 个人空间：选彩种开始预测 */
+.game-picker {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px;
+  margin-bottom: 26px;
+}
+.game-picker-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px 14px;
+  color: var(--fg);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  transition: border-color .15s, transform .12s, box-shadow .15s;
+}
+.game-picker-item:hover {
+  border-color: var(--jade);
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, .18);
+}
+.game-picker-item strong { font-size: .95rem; }
+.game-picker-item small {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: .68rem;
+}
+.game-picker-count { margin-top: 4px; color: var(--dim); font-size: .74rem; }
+
+@media (max-width: 640px) {
+  .game-picker { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
+}
+
 /* 彩种各模块的同级导航：吸顶在站点导航下方，长页面上滚到哪都能切换模块。 */
 .game-subnav {
   position: sticky;
@@ -3845,12 +3880,44 @@ fieldset.admin-filter-field legend {
 }
 .game-subnav-inner {
   display: flex;
-  gap: 4px;
-  overflow-x: auto;
-  scrollbar-width: none;
+  align-items: center;
+  gap: 10px;
   padding-block: 6px;
 }
-.game-subnav-inner::-webkit-scrollbar { display: none; }
+/* 模块标签行：可横向滚动；彩种切换器在它外面，滚动时不会滚走 */
+.game-subnav-tabs {
+  display: flex;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.game-subnav-tabs::-webkit-scrollbar { display: none; }
+/* 彩种切换器 */
+.game-subnav-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  padding-left: 4px;
+}
+.game-subnav-switch label {
+  color: var(--muted);
+  font-size: .76rem;
+  white-space: nowrap;
+}
+.game-subnav-switch select {
+  min-height: 32px;
+  padding: 4px 8px;
+  color: var(--fg);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  font-size: .84rem;
+  cursor: pointer;
+}
+.game-subnav-switch select:hover { border-color: var(--jade); }
 .game-subnav-link {
   flex: 0 0 auto;
   white-space: nowrap;

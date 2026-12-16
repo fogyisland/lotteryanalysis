@@ -82,10 +82,38 @@ export default async function AppHome({ searchParams }: { searchParams: Promise<
           </span>
           <span className="quick-link-text">
             <strong>模型预测实验</strong>
-            <small>贝叶斯 + 马尔可夫 + LSTM 融合</small>
+            <small>贝叶斯 + 马尔可夫 + LSTM 融合（也可在下面直接选彩种）</small>
           </span>
           <span className="quick-link-arrow" aria-hidden="true">→</span>
         </Link>
+      </nav>
+
+      {/* 选彩种再预测：原来「模型预测实验」的快捷入口写死成双色球，
+          想预测别的彩种只能退回数据中心重选 —— 这里给出直接的选择入口。 */}
+      <div className="section-heading" id="predict-picker">
+        <div>
+          <h2>选择彩种开始预测</h2>
+          <p>
+            点一个彩种直接进入它的模型实验；进去之后页面顶部还能随时切换彩种
+            （切换时停留在同一个模块）。
+          </p>
+        </div>
+      </div>
+
+      <nav className="game-picker" aria-label="选择彩种开始预测">
+        {rows.map(({ meta, summary }) => (
+          <Link
+            key={meta.code}
+            href={`/app/games/${meta.code}/predict`}
+            className="game-picker-item"
+          >
+            <strong>{meta.name}</strong>
+            <small>{meta.code.toUpperCase()}</small>
+            <span className="game-picker-count">
+              {summary?.count ? `${summary.count.toLocaleString('zh-CN')} 期` : '暂无数据'}
+            </span>
+          </Link>
+        ))}
       </nav>
 
       <div className="notice-card">
