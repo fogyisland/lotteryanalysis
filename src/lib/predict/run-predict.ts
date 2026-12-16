@@ -6,7 +6,7 @@
 // 把最老一期当成当前状态（旧实现的马尔可夫/DL 分支就踩过这个坑）。
 
 import type { Db } from '../db/client';
-import { GAME_META } from './game-meta';
+import { GAME_META, type GameMeta } from './game-meta';
 import { getTrustedHistoryFrom } from '../lottery/catalog';
 import { modelPath } from './model-paths';
 import { listUsableModels, modelFilesPresent } from './model-versions';
@@ -99,7 +99,27 @@ export function validateWeightConfig(config: WeightConfig): 'invalid_params' | '
     return 'invalid_params';
   }
 
+  // 一注几个号（快乐8 的玩法）：必须是该彩种允许的注数。
+  if (config.pickCount !== undefined) {
+    if (!Number.isInteger(config.pickCount) || config.pickCount < 1 || config.pickCount > 80) {
+      return 'invalid_params';
+    }
+  }
+
   return null;
+}
+
+/**
+ * 一注几个号（投注口径）。
+ *
+ * 快乐8 每期开 20 个号，但**一注**只能选 1–10 个（选十中十 500 万）——
+ * 目录里的 mainCount 是**开奖**个数，直接拿来出注会给出「选 20 个号」这种
+ * 规则上买不到的票。所以这类彩种按玩法出注，其余彩种就是 mainPick。
+ */
+export function resolveBetPickCount(meta: GameMeta, requested?: number): number {
+  if (!meta.pickOptions || meta.pickOptions.length === 0) return meta.mainPick;
+  if (requested !== undefined && meta.pickOptions.includes(requested)) return requested;
+  return meta.defaultPick;
 }
 
 /** 解析 MySQL TEXT 列里的号码数组；脏数据跳过并记一条警告。 */
@@ -184,6 +204,9 @@ export async function runPredict(
       : undefined;
     const positions = positional ? meta.mainPick : 1;
     const shape = scoreShape(maxNum, positions);
+    // 一注几个号（投注口径）：快乐8 这类「玩法可选注数」的彩种按玩法出注
+    // （默认选十），其余彩种就是目录里的注数。
+    const betPick = resolveBetPickCount(meta, config.pickCount);
 
     // 3. Provider predictions（全量历史，旧 → 新）
     providers = getProviders(gameCode, selectedModel?.modelPath);
@@ -270,7 +293,7 @@ export async function runPredict(
       )
       : generateTopCombinations(
         foldedScores,
-        meta.mainPick,
+        betPick,
         meta.ruleRanges,
         config.ruleWeights,
         config.topN,
@@ -329,7 +352,10 @@ export async function runPredict(
         gameCode,
         draws: mainDraws,
         maxNum,
-        pickCount: meta.mainPick,
+        // 记录用的组合要和**页面上给用户的组合**同一注数：
+        // 快乐8 按玩法出注（选十 = 10 个号），若这里还按开奖个数（20）记，
+        // 侧栏「各版本预测」就会显示 20 个号，和主结果对不上。
+        pickCount: betPick,
         // 传原始 logits：评测侧统一按同一温度标定成概率分布，
         // 这样各版本（含当前模型）的概率与 Brier 分数才可比。
         dlLogits: selectedModel?.isCurrent ? dlLogits : undefined,
@@ -361,7 +387,7 @@ export async function runPredict(
       : buildCompoundTickets(
         topCombos,
         foldedScores,
-        { min: meta.mainMin, max: meta.mainMax, pickCount: meta.mainPick },
+        { min: meta.mainMin, max: meta.mainMax, pickCount: betPick },
         special,
         config.compound,
       );

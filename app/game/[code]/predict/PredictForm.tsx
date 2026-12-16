@@ -29,6 +29,14 @@ export default function PredictForm({
   const hasSpecial = Boolean(meta?.specialPick && meta.specialMax !== null);
   const positional = meta?.positional === true;
   const supportsGroup = meta?.groupPlay === true;
+  /**
+   * 玩法可选注数的彩种（快乐8：选一…选十）。
+   *
+   * 快乐8 每期开 20 个号，但一注只能选 1–10 个（选十中十 500 万）——
+   * 不给玩法选择，预测就只能给出「选 20 个号」这种规则上买不到的票。
+   */
+  const pickOptions = meta?.pickOptions ?? null;
+  const maxPick = pickOptions ? pickOptions[pickOptions.length - 1]! : 0;
 
   const [mode, setMode] = useState<'manual' | 'adaptive'>('manual');
   const [bayes, setBayes] = useState(0.4);
@@ -41,6 +49,8 @@ export default function PredictForm({
   const [topN, setTopN] = useState(10);
   const [mainExtra, setMainExtra] = useState(0);
   const [specialExtra, setSpecialExtra] = useState(0);
+  // 玩法（一注几个号）：快乐8 默认「选十」（对应 500 万那一档）。
+  const [pickCount, setPickCount] = useState<number>(meta?.defaultPick ?? meta?.mainPick ?? 0);
   // 数字型彩种默认直选（位位有含义）；组选只是 3D / 排列3 的可选玩法。
   const [playMode, setPlayMode] = useState<'straight' | 'group'>('straight');
   const isStraight = !positional || playMode === 'straight';
@@ -58,7 +68,9 @@ export default function PredictForm({
         ?? selectableModels[0]?.version
         ?? null;
 
-  const mainCount = (meta?.mainPick ?? 0) + mainExtra;
+  // 一注几个号（投注口径）：快乐8 按玩法取，其余彩种就是目录里的注数。
+  const betPick = pickOptions ? pickCount : (meta?.mainPick ?? 0);
+  const mainCount = betPick + mainExtra;
   const specialCount = hasSpecial ? (meta?.specialPick ?? 0) + specialExtra : 0;
   // 直选复式是「每位多选」的笛卡尔积：(1+加号数)^位数；
   // 组选/袋模型才是 C(主号数, 取号数)。
@@ -66,12 +78,14 @@ export default function PredictForm({
     ? 0
     : positional && isStraight
       ? Math.pow(1 + mainExtra, meta.mainPick)
-      : binomial(mainCount, meta.mainPick);
+      : binomial(mainCount, betPick);
   const specialBetCount = hasSpecial ? binomial(specialCount, meta.specialPick ?? 0) : 1;
   const betCount = mainBetCount * specialBetCount;
   const shape = positional && isStraight
     ? `${meta?.mainPick ?? 0} 位直选`
     : hasSpecial ? `${mainCount}+${specialCount}` : `${mainCount}`;
+  // 复式加号的上限：一注最多 maxPick 个号（快乐8 是 10）。
+  const maxMainExtra = pickOptions ? Math.max(0, maxPick - betPick) : 4;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -86,6 +100,7 @@ export default function PredictForm({
       topN,
       compound: { mainExtra, specialExtra: hasSpecial ? specialExtra : 0 },
       ...(positional ? { playMode } : {}),
+      ...(pickOptions ? { pickCount: betPick } : {}),
       ...(effectiveModelVersion ? { modelVersion: effectiveModelVersion } : {}),
     };
     onSubmit(config);
@@ -197,16 +212,33 @@ export default function PredictForm({
         </label>
       )}
 
+      {pickOptions && (
+        <label>
+          玩法（一注几个号）
+          <select value={pickCount} onChange={(e) => setPickCount(Number(e.target.value))}>
+            {pickOptions.map((n) => (
+              <option key={n} value={n}>
+                选{n}（{n} 个号{n === 10 ? ' · 中十 500 万' : ''}）
+              </option>
+            ))}
+          </select>
+          <span className="field-hint">
+            快乐8 每注只能选 1–10 个号码（没有「选二十」这个玩法），
+            预测按玩法出注；复式最多 {maxPick} 个号。
+          </span>
+        </label>
+      )}
+
       <fieldset className="predict-fieldset">
         <legend>复式设置</legend>
         <label>
           {positional && isStraight ? '每位加号' : '主号加号'} <output>+{mainExtra}</output>
           <select value={mainExtra} onChange={(e) => setMainExtra(Number(e.target.value))}>
-            {[0, 1, 2, 3, 4].map((n) => (
+            {Array.from({ length: maxMainExtra + 1 }, (_, n) => (
               <option key={n} value={n}>
                 +{n}（{positional && isStraight
                   ? `每位 ${1 + n} 个数字`
-                  : `${(meta?.mainPick ?? 0) + n} 个主号`}）
+                  : `${betPick + n} 个主号`}）
               </option>
             ))}
           </select>
@@ -230,7 +262,7 @@ export default function PredictForm({
             ? `直选复式按位展开：每位 ${1 + mainExtra} 个数字 → (${1 + mainExtra})^${meta?.mainPick ?? 0} = ${mainBetCount} 注`
               + (hasSpecial ? ` × ${specialLabel} C(${specialCount},${meta?.specialPick ?? 0})` : '')
               + ` = ${betCount} 注。`
-            : `复式按组合数展开：主号 C(${mainCount},${meta?.mainPick ?? 0})`
+            : `复式按组合数展开：主号 C(${mainCount},${betPick})`
               + (hasSpecial ? ` × ${specialLabel} C(${specialCount},${meta?.specialPick ?? 0})` : '')
               + ` = ${betCount} 注。`}
         </p>

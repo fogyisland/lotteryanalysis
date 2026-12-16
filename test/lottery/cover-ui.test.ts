@@ -17,6 +17,8 @@ vi.mock('next/navigation', () => ({
   },
   // 选号工具页顶部挂了 GameSubNav（吸顶同级导航），它用 usePathname 高亮当前模块
   usePathname: () => '/app/games/ssq/cover',
+  // GameSubNav 的彩种切换器用 useRouter 跳到另一个彩种的同一模块
+  useRouter: () => ({ push: () => undefined, replace: () => undefined, refresh: () => undefined }),
 }));
 
 beforeEach(async () => {

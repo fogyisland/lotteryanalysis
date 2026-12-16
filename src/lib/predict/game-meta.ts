@@ -13,6 +13,15 @@ export interface GameMeta {
   mainMin: number;
   mainMax: number;
   mainPick: number;
+  /**
+   * 允许的「一注几个号」（快乐8 的选一…选十）；null = 一注固定 mainPick 个号。
+   *
+   * 快乐8 每期开 20 个号，但**一注**只能选 1–10 个（选十中十 500 万）——
+   * 预测必须按玩法出注，不能直接给 20 个号。
+   */
+  pickOptions: number[] | null;
+  /** 默认玩法（一注几个号）。 */
+  defaultPick: number;
   specialMin: number | null;
   specialMax: number | null;
   specialPick: number | null;
@@ -34,10 +43,13 @@ export interface GameMeta {
 }
 
 function toGameMeta(def: (typeof CATALOG)[number]): GameMeta {
+  const pickOptions = def.pickOptions ? [...def.pickOptions].sort((a, b) => a - b) : null;
   return {
     mainMin: def.mainMin,
     mainMax: def.mainMax,
     mainPick: def.mainCount,
+    pickOptions,
+    defaultPick: def.defaultPick ?? (pickOptions ? pickOptions[pickOptions.length - 1]! : def.mainCount),
     specialMin: def.special?.min ?? null,
     specialMax: def.special?.max ?? null,
     specialPick: def.special?.count ?? null,

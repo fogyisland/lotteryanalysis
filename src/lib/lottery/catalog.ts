@@ -82,6 +82,18 @@ export interface LotteryGameDefinition {
   ruleRanges: RuleRanges | null;
   /** 八卦推荐是否适用：仅 0–9 的数字型彩种能把号码映射到洛书九宫。 */
   baguaApplicable: boolean;
+  /**
+   * 允许的「一注几个号」（快乐8 的选一…选十）。
+   *
+   * 与 `mainCount` 的区别：`mainCount` 是**开奖**的号码个数（快乐8 每期开 20 个），
+   * `pickOptions` 是**投注**时一注的号码个数（快乐8 只有 1–10 个）。
+   * 两者混用会生成买不到的票 —— 现场就出现过：快乐8 预测给出「选 20 个号」。
+   *
+   * 缺省 = 一注就是 mainCount 个号（双色球 6、大乐透 5、七乐彩 7…）。
+   */
+  pickOptions?: number[];
+  /** 默认玩法（一注几个号）；缺省 = pickOptions 的最大值。 */
+  defaultPick?: number;
   /** 开奖时间表：用来判断「今天这一期开没开」。 */
   drawSchedule: LotteryDrawSchedule;
   /**
@@ -207,6 +219,14 @@ export const CATALOG: LotteryGameDefinition[] = [
     ruleRanges: null,
     baguaApplicable: false,
     drawSchedule: { drawTime: '21:30', drawDays: null },
+    // 快乐8 每期开 20 个号（mainCount=20 是**开奖**口径），
+    // 但**投注**时每注只能选 1–10 个号码（选一…选十，选十中十 500 万）。
+    //
+    // 之前直接把 mainCount=20 当成一注的号码个数 → 预测给出「选 20 个号」的票，
+    // 这在规则上是**买不到的**（没有「选二十」这个玩法），复式更离谱。
+    // 所以这里单独给出「一注几个号」的玩法选项，预测按玩法生成注。
+    pickOptions: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+    defaultPick: 10,
   },
   {
     code: 'dlt',
