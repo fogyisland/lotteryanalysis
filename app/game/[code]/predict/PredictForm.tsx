@@ -47,6 +47,12 @@ export default function PredictForm({
   const [gamma, setGamma] = useState(2.0);
   const [K, setK] = useState(200);
   const [topN, setTopN] = useState(10);
+  // 回测奖惩：默认开启；只影响号码评分，不改变中奖概率。
+  const [rewardEnabled, setRewardEnabled] = useState(true);
+  const [rewardLookback, setRewardLookback] = useState(50);
+  const [rewardDecay, setRewardDecay] = useState(50);
+  const [rewardStrength, setRewardStrength] = useState(0.5);
+  const [penaltyStrength, setPenaltyStrength] = useState(0.5);
   const [mainExtra, setMainExtra] = useState(0);
   const [specialExtra, setSpecialExtra] = useState(0);
   // 玩法（一注几个号）：快乐8 默认「选十」（对应 500 万那一档）。
@@ -96,11 +102,20 @@ export default function PredictForm({
       adaptive: mode === 'adaptive' ? { gamma, K } : undefined,
       temperature,
       lambdaSmooth,
-      ruleWeights: { hotColdRatio: 1, oddEven: 1, sumRange: 1, span: 1 },
+      // 形态规则默认关闭（全部 0）：冷热/奇偶/和值/跨度不改变中奖概率，
+      // 只会把号码推向大众最常买的形态（大奖池分成时反而吃亏）。
+      ruleWeights: { hotColdRatio: 0, oddEven: 0, sumRange: 0, span: 0 },
       topN,
       compound: { mainExtra, specialExtra: hasSpecial ? specialExtra : 0 },
       ...(positional ? { playMode } : {}),
       ...(pickOptions ? { pickCount: betPick } : {}),
+      rewardPenalty: {
+        enabled: rewardEnabled,
+        lookback: rewardLookback,
+        decay: rewardDecay,
+        reward: rewardStrength,
+        penalty: penaltyStrength,
+      },
       ...(effectiveModelVersion ? { modelVersion: effectiveModelVersion } : {}),
     };
     onSubmit(config);
@@ -195,6 +210,58 @@ export default function PredictForm({
           </label>
         </fieldset>
       )}
+
+      <fieldset className="predict-fieldset">
+        <legend>回测奖惩</legend>
+        <label>
+          <input
+            type="checkbox"
+            checked={rewardEnabled}
+            onChange={(e) => setRewardEnabled(e.target.checked)}
+          />
+          启用奖惩调整
+        </label>
+        <label>
+          回看期数 <output>{rewardLookback}</output>
+          <input
+            type="range" min="10" max="200" step="10" value={rewardLookback}
+            aria-label="奖惩回看期数" aria-valuetext={`${rewardLookback} 期`}
+            disabled={!rewardEnabled}
+            onChange={(e) => setRewardLookback(Number(e.target.value))}
+          />
+        </label>
+        <label>
+          衰减常数 <output>{rewardDecay}</output>
+          <input
+            type="range" min="10" max="200" step="10" value={rewardDecay}
+            aria-label="奖惩衰减常数" aria-valuetext={`${rewardDecay} 期`}
+            disabled={!rewardEnabled}
+            onChange={(e) => setRewardDecay(Number(e.target.value))}
+          />
+        </label>
+        <label>
+          奖励强度 <output>{rewardStrength.toFixed(2)}</output>
+          <input
+            type="range" min="0" max="1" step="0.05" value={rewardStrength}
+            aria-label="奖励强度" aria-valuetext={rewardStrength.toFixed(2)}
+            disabled={!rewardEnabled}
+            onChange={(e) => setRewardStrength(Number(e.target.value))}
+          />
+        </label>
+        <label>
+          惩罚强度 <output>{penaltyStrength.toFixed(2)}</output>
+          <input
+            type="range" min="0" max="1" step="0.05" value={penaltyStrength}
+            aria-label="惩罚强度" aria-valuetext={penaltyStrength.toFixed(2)}
+            disabled={!rewardEnabled}
+            onChange={(e) => setPenaltyStrength(Number(e.target.value))}
+          />
+        </label>
+        <p className="field-hint">
+          用最近若干期「只用历史」的滚动回测残差（实际开出 − 贝叶斯基线预测）给号码加减分：
+          历史低估的号奖励加分、高估的号惩罚扣分。调整后保持原概率量级。
+        </p>
+      </fieldset>
 
       {positional && supportsGroup && (
         <label>

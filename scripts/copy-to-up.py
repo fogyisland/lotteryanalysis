@@ -83,6 +83,7 @@ SCRIPTS = [
     'install-systemd.sh',        # systemd 单元安装脚本
     'install-tfjs-node.sh',      # 原生训练后端（tfjs-node）安装脚本（国内网络不通也能装）
     'audit-predictions.ts',      # 预测体检：逐彩种核对「有没有真算」（服务器上可直接跑）
+    'backtest-predict.ts',       # 预测滚动回测：对比基线融合与回测奖惩（服务器上可直接跑）
     'verify-standalone.sh',      # 部署后自检：static 有没有拷进 standalone（漏了会整站白屏）
     'deploy.sh',                # 服务器部署一条龙：解包→构建→拷 static→自检→重启→复检（带回滚）
 ]

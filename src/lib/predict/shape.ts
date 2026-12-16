@@ -205,6 +205,24 @@ export function straightHitCount(predicted: readonly number[], actual: readonly 
  * @param shape      分数向量的形状
  * @param mainMin    号码下界（数字型彩种为 0）
  */
+/**
+ * 随机选一注的**期望命中**基准（与 expectedHitsForCombo 同口径）。
+ *
+ *   · 袋模型：一注号数 × 每期开号数 / 号码池大小
+ *     （快乐8 选十 = 10 × 20/80 = 2.50，双色球 = 6 × 6/33 ≈ 1.09）；
+ *   · 按位模型：位数 / 号码池大小 —— expectedHitsForCombo 对按位形状算的是
+ *     「各位命中概率之和」，均匀模型下每一位命中概率都是 1/N，所以基准是
+ *     positions/N（3D = 3/10 = 0.30；直选全中概率 (1/N)^positions 是另一回事）。
+ */
+export function randomExpectedHitsBaseline(
+  shape: ScoreShape,
+  betPick: number,
+  drawPickCount: number,
+): number {
+  if (isPositional(shape)) return shape.positions / shape.poolSize;
+  return betPick * (drawPickCount / shape.poolSize);
+}
+
 export function expectedHitsForCombo(
   combo: readonly number[],
   scores: readonly number[],

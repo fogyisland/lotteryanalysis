@@ -13,7 +13,12 @@ import { DlProvider } from './providers/DlProvider';
 import { listUsableModels, modelFilesPresent } from './model-versions';
 import { l1Normalize } from './normalize';
 import { normalizeLogits, scoreShape } from './shape';
-import { brierScore, threeWayWeightsFromBrier, twoWayWeightsFromBrier } from './weight';
+import { brierScore, evidenceWeights } from './weight';
+import {
+  applyRewardPenalty,
+  computeRewardPenaltyResiduals,
+  DEFAULT_REWARD_PENALTY,
+} from './reward-penalty';
 import type { GameCode } from '../../../app/lib/games';
 import { getSpecialLabel } from '../../../app/lib/games';
 import type {
@@ -65,26 +70,31 @@ function clamp01(value: number): number {
   return Math.max(0, Math.min(1, value));
 }
 
-/** 特别号区模型的自适应权重：回看 K 期，用 Brier Score 反向映射。 */
+/** 特别号区自适应权重：回看 K 期，两路按样本外 Brier 分，DL 给固定先验份额。 */
 async function adaptiveSpecialWeights(
   normalizedDraws: number[][],
   zone: SpecialZone,
   gameCode: GameCode,
   config: WeightConfig,
-  dlFullPred: number[] | null,
+  hasDlModel: boolean,
 ): Promise<{ bayes: number; markov: number; dl?: number }> {
   const gamma = config.adaptive?.gamma ?? 2.0;
   const requestedK = config.adaptive?.K ?? 200;
   const K = Math.min(requestedK, normalizedDraws.length - 1);
-  if (K < 1) return { bayes: 0.5, markov: 0.5 };
+  const dlPrior = hasDlModel ? 1 / 3 : 0;
+  if (K < 1) {
+    return hasDlModel
+      ? { bayes: 1 / 3, markov: 1 / 3, dl: 1 / 3 }
+      : { bayes: 0.5, markov: 0.5 };
+  }
 
   const N = zone.max - zone.min + 1;
   const bayes = new BayesProvider();
   const markov = new MarkovProvider();
   let bayesBrier = 0;
   let markovBrier = 0;
-  let dlBrier = 0;
 
+  // DL 不参与回测：模型权重见过历史，回测必然前视（见 weight.ts 的说明）。
   for (let t = 1; t <= K; t++) {
     const history = normalizedDraws.slice(0, normalizedDraws.length - t);
     const actual = normalizedDraws[normalizedDraws.length - t]!;
@@ -100,19 +110,15 @@ async function adaptiveSpecialWeights(
     ]);
     bayesBrier += brierScore(bayesPred, actual);
     markovBrier += brierScore(markovPred, actual);
-    if (dlFullPred) {
-      const decay = Math.exp(-t / 100);
-      dlBrier += brierScore(dlFullPred.map((value) => value * decay), actual);
-    }
   }
 
-  const averages = {
-    bayes: bayesBrier / K,
-    markov: markovBrier / K,
-    dl: dlFullPred ? dlBrier / K : 0,
-  };
-  if (dlFullPred) return threeWayWeightsFromBrier(averages, gamma);
-  return twoWayWeightsFromBrier(averages, gamma);
+  const weights = evidenceWeights(
+    { bayes: bayesBrier / K, markov: markovBrier / K },
+    gamma,
+    dlPrior,
+  );
+  if (hasDlModel) return weights;
+  return { bayes: weights.bayes, markov: weights.markov };
 }
 
 /**
@@ -267,7 +273,7 @@ export async function predictSpecial(
           ? { bayes: 1 / 3, markov: 1 / 3, dl: 1 / 3 }
           : { bayes: 0.5, markov: 0.5 });
     } else {
-      weights = await adaptiveSpecialWeights(normalizedDraws, zone, gameCode, config, dlProbs);
+      weights = await adaptiveSpecialWeights(normalizedDraws, zone, gameCode, config, dlProbs !== null);
     }
 
     const bayes = new BayesProvider();
@@ -279,7 +285,9 @@ export async function predictSpecial(
     ]);
 
     const lambda = clamp01(config.lambdaSmooth);
-    const uniform = 1 / N;
+    // 均匀项的基准要与三路同量级（「每号开出来的概率」= 一期开号数 / 号码池大小），
+    // 不能写成份额 1/N：pickCount=2 的后区那样会把平滑项额外缩小 2 倍。
+    const uniform = zone.pickCount / N;
     const dlWeight = dlProbs ? (weights.dl ?? 0) : 0;
     const fused = bayesProbs.map((p, i) => {
       const ensemble = weights.bayes * p
@@ -287,7 +295,29 @@ export async function predictSpecial(
         + (dlProbs ? dlWeight * dlProbs[i]! : 0);
       return (1 - lambda) * ensemble + lambda * uniform;
     });
-    const scores = l1Normalize(fused);
+
+    // 回测奖惩（特别号区独立计算）：残差只用历史期次，调整后仍是概率量级，
+    // 之后 l1Normalize 成「份额」展示。
+    const rewardPenaltyConfig = config.rewardPenalty ?? DEFAULT_REWARD_PENALTY;
+    let rewardPenaltyApplied = false;
+    let adjusted = fused;
+    if (rewardPenaltyConfig.enabled) {
+      try {
+        const residuals = await computeRewardPenaltyResiduals(normalizedDraws, {
+          gameCode,
+          maxNum: N,
+          positions: 1,
+          drawPickCount: zone.pickCount,
+          lookback: rewardPenaltyConfig.lookback,
+          decay: rewardPenaltyConfig.decay,
+        });
+        adjusted = applyRewardPenalty(fused, residuals, rewardPenaltyConfig, scoreShape(N));
+        rewardPenaltyApplied = true;
+      } catch (e) {
+        console.warn(`[predict] ${gameCode} 特别号回测奖惩计算失败，已跳过：`, e);
+      }
+    }
+    const scores = l1Normalize(adjusted);
 
     const perNumberScores: PerNumberScore[] = scores.map((score, i) => ({
       num: zone.min + i,
@@ -311,6 +341,7 @@ export async function predictSpecial(
       },
       correlation: computeSpecialCorrelation(rawSpecial, rawMain, zone),
       dlModel: dlProvider ? dlProvider.trainingMeta?.() ?? null : null,
+      rewardPenaltyApplied,
     };
   } finally {
     dlProvider?.dispose();
@@ -377,6 +408,21 @@ function selectSpecialTopPicks(
   return beam[0]!.picks
     .map((value) => zone.min + value - 1)
     .sort((a, b) => a - b);
+}
+
+/**
+ * 特别号区的期望命中：Σ 推荐号码在该区**每号开出的概率**。
+ *
+ * `perNumberScores` 存的是「份额」（和为 1），换算成每号开出概率要乘该区
+ * 每期开号数：蓝球 1 个 ×1，大乐透后区 2 个 ×2（否则期望命中恒偏小 2 倍）。
+ */
+export function specialExpectedHits(
+  result: Pick<SpecialResult, 'topPicks' | 'perNumberScores' | 'pickCount'>,
+): number {
+  return result.topPicks.reduce((sum, num) => {
+    const found = result.perNumberScores.find((item) => item.num === num);
+    return sum + (found && Number.isFinite(found.score) ? found.score * result.pickCount : 0);
+  }, 0);
 }
 
 /**

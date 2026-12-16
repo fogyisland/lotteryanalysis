@@ -307,7 +307,65 @@ interface HoldoutMetrics {
   brier: number | null;
   expectedHits: number | null;
   actualHits: number | null;
+  /** 同口径均匀（随机）基准的 Brier：用来检验「模型是不是比随机还差」。 */
+  uniformBrier: number | null;
+  /** 逐样本值（非重叠留出窗口，步长 = 序列长度）：配对显著性检验用。 */
+  brierSeries: number[];
+  expectedSeries: number[];
+  uniformSeries: number[];
   samples: number;
+}
+
+function emptyHoldoutMetrics(): HoldoutMetrics {
+  return {
+    brier: null,
+    expectedHits: null,
+    actualHits: null,
+    uniformBrier: null,
+    brierSeries: [],
+    expectedSeries: [],
+    uniformSeries: [],
+    samples: 0,
+  };
+}
+
+/**
+ * 配对差值统计量：d_i = candidate_i - baseline_i。
+ *
+ * 用配对（同一期留出样本上算差）而不是两组均值相减：期与期之间波动巨大，
+ * 配对后公共波动被消掉，才能判断「差异是不是超过噪声」。
+ * z 的绝对值 > 1.96 约等于双侧 95% 显著。
+ */
+export interface PairedDiffStats {
+  mean: number;
+  se: number;
+  z: number;
+  n: number;
+}
+
+export function pairedDiffStats(
+  candidate: readonly number[],
+  baseline: readonly number[],
+): PairedDiffStats | null {
+  const n = Math.min(candidate.length, baseline.length);
+  if (n < 2) return null;
+  const diffs: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const a = candidate[i];
+    const b = baseline[i];
+    if (
+      typeof a !== 'number' || typeof b !== 'number'
+      || !Number.isFinite(a) || !Number.isFinite(b)
+    ) {
+      return null;
+    }
+    diffs.push(a - b);
+  }
+  const mean = diffs.reduce((sum, value) => sum + value, 0) / n;
+  const variance = diffs.reduce((sum, value) => sum + (value - mean) ** 2, 0) / (n - 1);
+  const se = Math.sqrt(variance / n);
+  const z = se > 0 ? mean / se : mean === 0 ? 0 : Math.sign(mean) * Number.POSITIVE_INFINITY;
+  return { mean, se, z, n };
 }
 
 /**
@@ -325,35 +383,50 @@ async function modelHoldoutMetrics(
   maxNum: number,
   positions: number,
   betPick: number,
+  drawPickCount: number,
 ): Promise<HoldoutMetrics> {
   const shape = scoreShape(maxNum, positions);
   const raw = model.predict(xVal);
   const tensor = Array.isArray(raw) ? raw[0] : raw;
-  if (!tensor) return { brier: null, expectedHits: null, actualHits: null, samples: 0 };
+  if (!tensor) return emptyHoldoutMetrics();
 
   try {
     const rows = (await tensor.array()) as number[][];
-    if (!Array.isArray(rows) || rows.length === 0) {
-      return { brier: null, expectedHits: null, actualHits: null, samples: 0 };
-    }
+    if (!Array.isArray(rows) || rows.length === 0) return emptyHoldoutMetrics();
     let brierSum = 0;
     let expectedSum = 0;
     let actualSum = 0;
+    let uniformSum = 0;
     let counted = 0;
-    for (let i = 0; i < rows.length; i++) {
+    const brierSeries: number[] = [];
+    const expectedSeries: number[] = [];
+    const uniformSeries: number[] = [];
+
+    // ⚠ 相邻窗口共享 SEQUENCE_LENGTH-1 期输入，不是独立样本。
+    // 按「序列长度」做步长采样，只用非重叠窗口算均值与显著性 ——
+    // 否则有效样本量会被虚报 20 倍，噪声也会被当成「显著提升」。
+    for (let i = 0; i < rows.length; i += SEQUENCE_LENGTH) {
       const actual = draws[firstLabelIndex + i];
       if (!actual) break;
       const slice = positions > 1
         ? rows[i]!.slice(0, shape.flatSize)
         : rows[i]!.slice(1, maxNum + 1);
       const probs = normalizeLogits(slice, shape, 1.0);
-      brierSum += brierScoreShaped(probs, actual, shape);
+      const brier = brierScoreShaped(probs, actual, shape);
+      // 同口径的均匀（随机）基准：袋模型每号概率 = 开号数 / 号码池大小，
+      // 按位模型每位一份均匀分布。
+      const uniformProbs = positions > 1
+        ? new Array<number>(shape.flatSize).fill(1 / maxNum)
+        : new Array<number>(shape.flatSize).fill(drawPickCount / maxNum);
+      const uniformBrier = brierScoreShaped(uniformProbs, actual, shape);
+      brierSum += brier;
+      uniformSum += uniformBrier;
       counted += 1;
 
+      let expected = 0;
+      let hits = 0;
       if (positions > 1) {
         // 按位直选：每位取概率最大的那个数字
-        let expected = 0;
-        let hits = 0;
         for (let position = 0; position < positions; position++) {
           const start = position * shape.poolSize;
           const sliceProbs = probs.slice(start, start + shape.poolSize);
@@ -364,34 +437,36 @@ async function modelHoldoutMetrics(
           expected += sliceProbs[bestIndex]!;
           if (actual[position] === bestIndex + 1) hits += 1;
         }
-        expectedSum += expected;
-        actualSum += hits;
       } else {
         // 袋模型：取概率最高的一注（k 个号）
         const order = probs
           .map((score, index) => ({ score, index }))
           .sort((a, b) => b.score - a.score)
           .slice(0, Math.max(1, betPick));
-        let expected = 0;
-        let hits = 0;
         const actualSet = new Set(actual);
         for (const item of order) {
           expected += item.score;
           if (actualSet.has(item.index + 1)) hits += 1;
         }
-        expectedSum += expected;
-        actualSum += hits;
       }
+      expectedSum += expected;
+      actualSum += hits;
+      brierSeries.push(brier);
+      expectedSeries.push(expected);
+      uniformSeries.push(uniformBrier);
     }
-    if (counted === 0) {
-      return { brier: null, expectedHits: null, actualHits: null, samples: 0 };
-    }
+    if (counted === 0) return emptyHoldoutMetrics();
     const brier = brierSum / counted;
+    const uniformBrier = uniformSum / counted;
     return {
       // NaN/Inf 说明模型发散（权重损坏）—— 不能当成「评估通过」。
       brier: Number.isFinite(brier) ? brier : null,
       expectedHits: expectedSum / counted,
       actualHits: actualSum / counted,
+      uniformBrier: Number.isFinite(uniformBrier) ? uniformBrier : null,
+      brierSeries,
+      expectedSeries,
+      uniformSeries,
       samples: counted,
     };
   } finally {
@@ -429,6 +504,10 @@ interface PromoteParams {
   candidateBrier: number | null;
   /** 候选模型在留出集上的期望命中（一注平均能中几个号）。 */
   candidateExpectedHits?: number | null;
+  /** 候选模型的完整留出集指标（含逐样本序列，用于配对显著性检验）。 */
+  candidateMetrics?: HoldoutMetrics;
+  /** 一期开几个号（开奖口径，均匀基准用）；缺省 = positions。 */
+  drawPickCount?: number;
   /** 一注几个号（玩法口径；快乐8 按选几来）。缺省 = 目录里的注数。 */
   betPick?: number;
   xValTensor: Tensor;
@@ -443,7 +522,12 @@ interface PromoteParams {
  *
  * 判据是**留出集 Brier**（与线上融合同一套口径），不是训练损失：
  * 训练损失会奖励过拟合，留出集才能真正回答「这个模型在新数据上准不准」。
- * 三种情况直接晋升：没有当前模型、当前模型编码方式不匹配（旧袋模型不能给
+ * 两道硬门 + 一个显著性门：
+ *   1. 候选 Brier 必须有限（训练发散/权重损坏 → 不晋升）；
+ *   2. 候选不能显著差于同口径均匀分布（比随机还差的模型宁可不要）；
+ *   3. 和当前模型比：只有**配对检验显著更好**（Brier 更低或期望命中更高，
+ *      且另一项没有显著变差）才替换；差异在噪声里就保留当前模型。
+ * 三种情况可直接晋升：没有当前模型、当前模型编码方式不匹配（旧袋模型不能给
  * 按位流水线用）、当前模型评估失败。
  */
 export async function shouldPromote(params: PromoteParams): Promise<boolean> {
@@ -464,8 +548,25 @@ export async function shouldPromote(params: PromoteParams): Promise<boolean> {
     console.warn('[train-lstm] 候选模型留出集 Brier 非有限值（训练发散/权重损坏），不晋升');
     return false;
   }
+
+  const candidateMetrics = params.candidateMetrics ?? null;
+  const drawPickCount = params.drawPickCount ?? params.positions;
+  const betPick = params.betPick ?? 1;
+
+  // 均匀基准门：模型若显著差于随机，说明它学到的只有噪声（过拟合）。
+  if (candidateMetrics && candidateMetrics.uniformSeries.length >= 2) {
+    const vsUniform = pairedDiffStats(candidateMetrics.brierSeries, candidateMetrics.uniformSeries);
+    if (vsUniform && vsUniform.mean > 0 && vsUniform.z > 1.96) {
+      console.warn(
+        `[train-lstm] 候选模型留出集 Brier 显著差于均匀基准`
+        + `（差 ${vsUniform.mean.toFixed(6)}，z=${vsUniform.z.toFixed(2)}，n=${vsUniform.n}），不晋升`,
+      );
+      return false;
+    }
+  }
+
   if (!fs.existsSync(params.currentModelPath)) {
-    console.log('[train-lstm] 没有当前模型，候选模型直接晋升');
+    console.log('[train-lstm] 没有当前模型，候选模型通过均匀基准检验后晋升');
     return true;
   }
 
@@ -488,7 +589,8 @@ export async function shouldPromote(params: PromoteParams): Promise<boolean> {
         params.firstValLabelIndex,
         params.maxNum,
         params.positions,
-        params.betPick ?? 1,
+        betPick,
+        drawPickCount,
       );
     } finally {
       currentModel.dispose();
@@ -505,29 +607,50 @@ export async function shouldPromote(params: PromoteParams): Promise<boolean> {
     return true;
   }
 
-  // 晋升判据：**先看玩法口径的期望命中**，再看 Brier。
-  //
-  // 为什么以期望命中为主：用户要的是「选 k 个号能中几个」，
-  // 期望命中正是这个口径（按模型概率算，样本噪声小）；
-  // Brier 衡量的是概率校准，作为并列时的取舍依据。
   const diff = candidateBrier - currentBrier;
-  const candidateExpected = params.candidateExpectedHits;
+  const candidateExpected = candidateMetrics?.expectedHits ?? params.candidateExpectedHits ?? null;
   const currentExpected = currentMetrics?.expectedHits ?? null;
   console.log(
     `[train-lstm] 留出集 Brier：候选 ${candidateBrier.toFixed(6)}`
     + ` / 当前 ${currentBrier.toFixed(6)}（差 ${diff.toFixed(6)}）`,
   );
-  if (candidateExpected !== undefined && candidateExpected !== null && currentExpected !== null) {
+  if (candidateExpected !== null && currentExpected !== null) {
     console.log(
       `[train-lstm] 留出集期望命中：候选 ${candidateExpected.toFixed(3)} 个`
       + ` / 当前 ${currentExpected.toFixed(3)} 个`,
     );
-    // 期望命中明显更好 → 晋升（哪怕 Brier 略差一点）；
-    // 明显更差 → 不晋升；持平 → 看 Brier。
-    if (candidateExpected > currentExpected + 1e-6) return true;
-    if (candidateExpected < currentExpected - 1e-6) return false;
   }
-  return diff <= 0;
+
+  // 显著性门：留出样本按非重叠窗口采样（有效独立样本），配对检验。
+  if (candidateMetrics && currentMetrics && currentMetrics.brierSeries.length >= 2) {
+    const brierStats = pairedDiffStats(candidateMetrics.brierSeries, currentMetrics.brierSeries);
+    const expectedStats = pairedDiffStats(candidateMetrics.expectedSeries, currentMetrics.expectedSeries);
+    if (brierStats && expectedStats) {
+      console.log(
+        `[train-lstm] 配对检验（${brierStats.n} 个非重叠留出样本）：`
+        + ` Brier 差 ${brierStats.mean.toFixed(6)}（z=${brierStats.z.toFixed(2)}）`
+        + ` / 期望命中差 ${expectedStats.mean.toFixed(3)}（z=${expectedStats.z.toFixed(2)}）`,
+      );
+      const brierWorse = brierStats.z > 1.96;
+      const brierBetter = brierStats.z < -1.96;
+      const expectedWorse = expectedStats.z < -1.96;
+      const expectedBetter = expectedStats.z > 1.96;
+      if (brierWorse || expectedWorse) {
+        console.log('[train-lstm] 候选模型在留出集上显著更差，不晋升');
+        return false;
+      }
+      if (brierBetter || expectedBetter) {
+        console.log('[train-lstm] 候选模型在留出集上显著更好，晋升');
+        return true;
+      }
+      console.log('[train-lstm] 候选与当前差异不显著（噪声范围内），保留当前模型');
+      return false;
+    }
+  }
+  // 没有逐样本序列时（老调用方/极少样本）：退回点估计比较。
+  if (!candidateMetrics) return diff <= 0;
+  console.log('[train-lstm] 留出样本不足以做显著性检验，保留当前模型');
+  return false;
 }
 
 /**
@@ -714,29 +837,35 @@ export async function trainOne(
   // 留出集：最后 10% 的窗口（不超过 500 个）不参与训练，只用来算 Brier。
   // 没有留出集就无法比较「新模型是否真的比当前模型更准」—— 只看训练损失
   // 会奖励过拟合，最后推上去的是一个记住历史的模型。
+  //
+  // 窗口之间重叠 SEQUENCE_LENGTH-1 期，训练区与留出集之间再空出
+  // SEQUENCE_LENGTH 个窗口（purge gap）：否则训练最后几期的标签正是
+  // 留出集前几期的输入，模型「见过答案」，评估会系统性偏乐观。
   const holdoutWindows = Math.min(
     500,
     Math.max(20, Math.floor(dataset.windowSize * 0.1)),
   );
-  const trainWindows = dataset.windowSize - holdoutWindows;
+  const purgeGap = SEQUENCE_LENGTH;
+  const trainWindows = dataset.windowSize - holdoutWindows - purgeGap;
   if (trainWindows < 50) {
     throw new Error(
       `可用训练窗口太少：${trainWindows}（总窗口 ${dataset.windowSize}）—— 历史数据不足`,
     );
   }
 
+  const valStart = trainWindows + purgeGap;
   const featureWidth = dataset.featureWidth;
   const trainXData = dataset.xData.subarray(0, trainWindows * SEQUENCE_LENGTH * featureWidth);
   const trainYData = dataset.yData.subarray(0, trainWindows * featureWidth);
-  const valXData = dataset.xData.subarray(trainWindows * SEQUENCE_LENGTH * featureWidth);
-  const valYData = dataset.yData.subarray(trainWindows * featureWidth);
+  const valXData = dataset.xData.subarray(valStart * SEQUENCE_LENGTH * featureWidth);
+  const valYData = dataset.yData.subarray(valStart * featureWidth);
 
   const xTensor = tf.tensor3d(trainXData, [trainWindows, SEQUENCE_LENGTH, featureWidth]);
   const yTensor = tf.tensor2d(trainYData, [trainWindows, featureWidth]);
   const xValTensor = tf.tensor3d(valXData, [holdoutWindows, SEQUENCE_LENGTH, featureWidth]);
   // 留出集的标签张量不参与训练，只在需要 tf.evaluate 时用；Brier 由真实号码算。
   const yValTensor = tf.tensor2d(valYData, [holdoutWindows, featureWidth]);
-  const firstValLabelIndex = trainWindows + SEQUENCE_LENGTH;
+  const firstValLabelIndex = valStart + SEQUENCE_LENGTH;
 
   // 固定随机源，让训练**可复现**。
   //
@@ -874,24 +1003,28 @@ export async function trainOne(
       // 候选模型的留出集校准分：与线上推理同一套口径（归一化后逐号 Brier）。
       // 留出集评估：校准分（Brier）+ 玩法口径的期望命中/实际命中。
       const candidateMetrics = await modelHoldoutMetrics(
-        model, xValTensor, draws, firstValLabelIndex, maxNum, positions, betPick,
+        model, xValTensor, draws, firstValLabelIndex, maxNum, positions, betPick, spec.pick,
       );
       const candidateBrier = candidateMetrics.brier;
       if (candidateMetrics.expectedHits !== null) {
         console.log(
-          `[train-lstm] 留出集（一注 ${betPick} 个号）：期望命中 `
+          `[train-lstm] 留出集（一注 ${betPick} 个号，${candidateMetrics.samples} 个非重叠样本）：期望命中 `
           + `${candidateMetrics.expectedHits.toFixed(3)} 个 / 实际命中 `
           + `${candidateMetrics.actualHits?.toFixed(3) ?? '—'} 个`
-          + `（${candidateMetrics.samples} 期）`,
+          + (candidateMetrics.uniformBrier !== null
+            ? ` / Brier ${candidateMetrics.brier?.toFixed(6) ?? '—'}（均匀基准 ${candidateMetrics.uniformBrier.toFixed(6)}）`
+            : ''),
         );
       }
 
-      // 晋升判定：留出集上不比当前模型差才替换 current。
+      // 晋升判定：留出集上与当前模型配对比较，显著更好才替换 current。
       const promote = await shouldPromote({
         currentModelPath,
         candidateArch: positions > 1 ? 'positional' : 'bag',
         candidateBrier,
         candidateExpectedHits: candidateMetrics.expectedHits,
+        candidateMetrics,
+        drawPickCount: spec.pick,
         betPick,
         xValTensor,
         draws,

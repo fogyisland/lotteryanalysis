@@ -120,6 +120,13 @@ export default function PredictOutput({
               && `（随机基准 ${result.expectedHitsBaseline.toFixed(2)}）`}
           </span>
         )}
+        {result.rewardPenaltyUsed && (
+          <span title="只用历史数据的滚动回测残差（实际开出 − 基线预测）给号码加减分">
+            回测奖惩：{result.rewardPenaltyUsed.applied
+              ? `已启用（回看 ${result.rewardPenaltyUsed.lookback} 期 · 奖励 ${result.rewardPenaltyUsed.reward.toFixed(2)} / 惩罚 ${result.rewardPenaltyUsed.penalty.toFixed(2)}）`
+              : '未生效'}
+          </span>
+        )}
         {result.playMode && (
           <span>
             玩法：{result.playMode === 'straight' ? '直选（按位，排列一致才算中）' : '组选（不分位）'}
@@ -146,7 +153,8 @@ export default function PredictOutput({
             {result.expectedHits !== undefined && (
               <>
                 {' '}「期望命中」按模型给的每号概率算这一注平均能中几个号 ——
-                随机选的基准是「一注号数 × 每期开号数 / 号码池大小」。
+                随机基准：袋模型 = 一注号数 × 每期开号数 / 号码池大小；
+                按位模型 = 位数 / 号码池大小（各位命中概率之和）。
               </>
             )}
           </p>

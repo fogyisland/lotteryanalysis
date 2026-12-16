@@ -7,6 +7,8 @@ export type {
   WeightConfig,
   WeightMode,
   RuleWeights,
+  RewardPenaltyConfig,
+  RewardPenaltyUsage,
   TopCombination,
   RulePenalty,
   PerNumberScore,

@@ -10,7 +10,12 @@
 import { describe, it, expect } from 'vitest';
 import { BayesProvider } from '../../src/lib/predict/providers/BayesProvider';
 import { MarkovProvider } from '../../src/lib/predict/providers/MarkovProvider';
-import { normalizeLogits, scoreShape, expectedHitsForCombo } from '../../src/lib/predict/shape';
+import {
+  normalizeLogits,
+  randomExpectedHitsBaseline,
+  scoreShape,
+  expectedHitsForCombo,
+} from '../../src/lib/predict/shape';
 import { fuse } from '../../src/lib/predict/fuse';
 
 function fakeDraws(periods: number, perDraw: number, poolSize: number): number[][] {
@@ -95,5 +100,11 @@ describe('期望命中（选 k 个号平均能中几个）', () => {
   it('随机基准：快乐8 选十 = 10 × 20/80 = 2.5', () => {
     const baseline = 10 * (20 / 80);
     expect(baseline).toBeCloseTo(2.5, 6);
+  });
+
+  it('随机基准：按位模型 = 位数 / 号码池大小（3D = 0.3，不再是 0.001）', () => {
+    expect(randomExpectedHitsBaseline(scoreShape(10, 3), 1, 3)).toBeCloseTo(0.3, 10);
+    expect(randomExpectedHitsBaseline(scoreShape(80, 1), 10, 20)).toBeCloseTo(2.5, 10);
+    expect(randomExpectedHitsBaseline(scoreShape(33, 1), 6, 6)).toBeCloseTo(6 * 6 / 33, 10);
   });
 });

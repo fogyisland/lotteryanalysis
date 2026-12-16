@@ -2,8 +2,9 @@
 // Manual: validates sum=1, non-negative, returns as-is.
 // Adaptive: walks back K draws, computes Brier Score per provider, then softmax inverse mapping.
 
-import type { ManualWeights, ScoringProvider } from './types';
-import { brierScoreShaped, normalizeLogits } from './shape';
+import type { GameCode } from '../../../app/lib/games';
+import type { ManualWeights, ScoringInput, ScoringProvider } from './types';
+import { brierScoreShaped, scoreShape } from './shape';
 
 export function manualWeights(cfg: ManualWeights): ManualWeights {
   const EPS = 1e-6;
@@ -45,7 +46,51 @@ export function brierScore(
   return sum / predictions.length;
 }
 
-// Adaptive weights: w_m = exp(-γ · BS_m) / Σ_k exp(-γ · BS_k)
+/**
+ * 两路可回测分支的证据权重 + 深度学习分支的固定先验份额。
+ *
+ *   w_m ∝ exp(-γ·BS_m)（其中 m ∈ {bayes, markov}），两者合计 1 - dlPrior；
+ *   DL 固定占 dlPrior（没有模型时传 0）。
+ *
+ * 为什么 DL 不参与回测：它的权重是在训练数据上学出来的，模型已经「见过」
+ * 历史每一期 —— 拿它去回测过去，不管输入怎么截断都是前视偏差（in-sample）。
+ * 与其还原一个虚假的「自适应」，不如给它一个中性的先验份额（三路等权时的 1/3），
+ * 让另外两路无训练分支自己按样本外表现竞争。
+ */
+export function evidenceWeights(
+  bs: { bayes: number; markov: number },
+  gamma: number,
+  dlPrior: number,
+): ManualWeights {
+  const prior = Math.max(0, Math.min(1, dlPrior));
+  const remaining = 1 - prior;
+  const minBs = Math.min(bs.bayes, bs.markov);
+  const eb = Math.exp(-gamma * (bs.bayes - minBs));
+  const em = Math.exp(-gamma * (bs.markov - minBs));
+  const total = eb + em;
+  if (!(total > 0) || !Number.isFinite(total)) {
+    return { bayes: remaining / 2, markov: remaining / 2, dl: prior };
+  }
+  return {
+    bayes: (remaining * eb) / total,
+    markov: (remaining * em) / total,
+    dl: prior,
+  };
+}
+
+/**
+ * 自适应权重。
+ *
+ * · 只有**不依赖训练权重**的分支（贝叶斯、马尔可夫）参与滚动回测：
+ *   逐期只用第 t 期之前的历史打分，再与第 t 期真实号码比 Brier，没有前视。
+ * · 深度学习分支**不参与回测**（模型权重见过历史，回测必然前视）：
+ *   有模型时给固定先验份额 1/3，没有模型时 0；其余份额由贝叶斯与马尔可夫
+ *   按回测 Brier 分配（见 evidenceWeights）。公平开奖下两路证据差异是噪声，
+ *   结果自然接近等权 —— 这正是期望意义下的最优选择。
+ * · 三路输出统一用「每号开出来的概率」口径（袋模型和 ≈ 一期开号数）。
+ *   回测时 bayes/markov 也必须传 pickCount —— 早先这里漏传，袋模型三路的
+ *   Brier 量级不可比，融合权重实际是被口径差异而非准确度决定的。
+ */
 export async function adaptiveWeights(
   providers: { bayes: ScoringProvider; markov: ScoringProvider; dl: ScoringProvider },
   gameCode: string,
@@ -61,58 +106,35 @@ export async function adaptiveWeights(
   if (K < 50) throw new Error('adaptiveWeights: K must be >= 50');
 
   const N = Math.min(K, draws.length - 1);
-  const shape = { positions: positions > 1 ? positions : 1, poolSize: maxNum, flatSize: (positions > 1 ? positions : 1) * maxNum };
-
-  // For each provider, compute predictions for t = 1..N
-  // Bayesian and Markov are cheap; compute individually.
-  // For DL, use the full-history prediction + time decay (single inference).
-  const providerNames = ['bayes', 'markov', 'dl'] as const;
-  const brierSums: Record<typeof providerNames[number], number> = { bayes: 0, markov: 0, dl: 0 };
-
-  // DL: single inference on full history，先按统一温度标定成概率分布再算 Brier。
-  // 模型输出是 logits，直接拿 logits 算 Brier 会得到无意义的负数误差。
-  const dlFullRaw = await providers.dl.score({
-    gameCode: gameCode as any, draws, maxNum, positions, pickCount,
-  });
-  const dlFullPred = normalizeLogits(dlFullRaw, shape, 1.0);
+  const shape = scoreShape(maxNum, positions);
+  const brierSums = { bayes: 0, markov: 0 };
 
   for (let t = 1; t <= N; t++) {
     const history = draws.slice(0, draws.length - t);
     const actualDraw = draws[draws.length - t]!;
-
-    const bayesPred = await providers.bayes.score({ gameCode: gameCode as any, draws: history, maxNum, positions });
-    const markovPred = await providers.markov.score({ gameCode: gameCode as any, draws: history, maxNum, positions });
-
-    // DL: apply time decay to full-history prediction
-    const tau = 100;
-    const decay = Math.exp(-t / tau);
-    const dlPred = dlFullPred.map((s) => s * decay);
-
+    const input: ScoringInput = {
+      gameCode: gameCode as GameCode,
+      draws: history,
+      maxNum,
+      positions,
+      pickCount,
+    };
+    const [bayesPred, markovPred] = await Promise.all([
+      providers.bayes.score(input),
+      providers.markov.score(input),
+    ]);
     brierSums.bayes += brierScore(bayesPred, actualDraw, shape.positions);
     brierSums.markov += brierScore(markovPred, actualDraw, shape.positions);
-    brierSums.dl += brierScore(dlPred, actualDraw, shape.positions);
   }
 
   const bsAvg = {
     bayes: brierSums.bayes / N,
     markov: brierSums.markov / N,
-    dl: brierSums.dl / N,
   };
-
-  // Softmax inverse mapping
-  const expVals = {
-    bayes: Math.exp(-gamma * bsAvg.bayes),
-    markov: Math.exp(-gamma * bsAvg.markov),
-    dl: Math.exp(-gamma * bsAvg.dl),
-  };
-  const total = expVals.bayes + expVals.markov + expVals.dl;
-  if (total === 0) return { bayes: 1 / 3, markov: 1 / 3, dl: 1 / 3 };
-
-  return {
-    bayes: expVals.bayes / total,
-    markov: expVals.markov / total,
-    dl: expVals.dl / total,
-  };
+  // DL 是否有可用模型：只在 score() 成功加载过模型时 trainingMeta() 才非空
+  // （run-predict 在第 3 步已经并行调用过三路 score）。
+  const hasDlModel = Boolean(providers.dl.trainingMeta?.());
+  return evidenceWeights(bsAvg, gamma, hasDlModel ? 1 / 3 : 0);
 }
 
 /**
@@ -123,8 +145,9 @@ export function twoWayWeightsFromBrier(
   bs: { bayes: number; markov: number },
   gamma: number,
 ): { bayes: number; markov: number } {
-  const eb = Math.exp(-gamma * bs.bayes);
-  const em = Math.exp(-gamma * bs.markov);
+  const minBs = Math.min(bs.bayes, bs.markov);
+  const eb = Math.exp(-gamma * (bs.bayes - minBs));
+  const em = Math.exp(-gamma * (bs.markov - minBs));
   const total = eb + em;
   if (!(total > 0) || !Number.isFinite(total)) {
     return { bayes: 0.5, markov: 0.5 };
@@ -133,15 +156,17 @@ export function twoWayWeightsFromBrier(
 }
 
 /**
- * 三路模型的 Brier 自适应权重（特别号区接入独立 DL 模型后用）。
+ * 三路模型的 Brier 自适应权重（保留给老调用方 / 对比实验）。
+ * 注意：新代码请用 evidenceWeights —— DL 的 Brier 不应来自样本内回测。
  */
 export function threeWayWeightsFromBrier(
   bs: { bayes: number; markov: number; dl: number },
   gamma: number,
 ): { bayes: number; markov: number; dl: number } {
-  const eb = Math.exp(-gamma * bs.bayes);
-  const em = Math.exp(-gamma * bs.markov);
-  const ed = Math.exp(-gamma * bs.dl);
+  const minBs = Math.min(bs.bayes, bs.markov, bs.dl);
+  const eb = Math.exp(-gamma * (bs.bayes - minBs));
+  const em = Math.exp(-gamma * (bs.markov - minBs));
+  const ed = Math.exp(-gamma * (bs.dl - minBs));
   const total = eb + em + ed;
   if (!(total > 0) || !Number.isFinite(total)) {
     return { bayes: 1 / 3, markov: 1 / 3, dl: 1 / 3 };

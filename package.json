@@ -25,7 +25,8 @@
     "migrate:schema": "tsx --env-file-if-exists=.env.local scripts/migrate-schema.ts",
     "train:lstm": "tsx scripts/train-lstm.ts",
     "model:bundle": "tsx scripts/bundle-model.ts",
-    "backup:export": "tsx --env-file-if-exists=.env.local scripts/export-backup.ts"
+    "backup:export": "tsx --env-file-if-exists=.env.local scripts/export-backup.ts",
+    "backtest:predict": "tsx scripts/backtest-predict.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

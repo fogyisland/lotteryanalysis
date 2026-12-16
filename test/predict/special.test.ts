@@ -4,6 +4,7 @@ import {
   getSpecialZone,
   pickSpecialForMain,
   predictSpecial,
+  specialExpectedHits,
 } from '../../src/lib/predict/special';
 import type { SpecialZone } from '../../src/lib/predict/special';
 import type { SpecialResult, WeightConfig } from '../../src/lib/predict/types';
@@ -152,5 +153,32 @@ describe('pickSpecialForMain', () => {
     expect(pickSpecialForMain([1, 5, 6], result, true)).toEqual([2]);
     // 主号用了 1 和 2 → 顺延到 4（评分 0.2 > 0.1）。
     expect(pickSpecialForMain([1, 2], result, true)).toEqual([4]);
+  });
+});
+
+describe('specialExpectedHits', () => {
+  it('蓝球（pickCount=1）：份额 × 1 = 开出概率', () => {
+    const result = {
+      pickCount: 1,
+      topPicks: [1],
+      perNumberScores: [
+        { num: 1, score: 0.25 },
+        { num: 2, score: 0.15 },
+      ],
+    };
+    expect(specialExpectedHits(result)).toBeCloseTo(0.25, 10);
+  });
+
+  it('大乐透后区（pickCount=2）：份额 × 2 才是每号开出概率', () => {
+    const result = {
+      pickCount: 2,
+      topPicks: [1, 2],
+      perNumberScores: [
+        { num: 1, score: 0.2 },
+        { num: 2, score: 0.1 },
+      ],
+    };
+    // 两个号各自开出的概率 = 0.2 × 2 和 0.1 × 2，合计 0.6。
+    expect(specialExpectedHits(result)).toBeCloseTo(0.6, 10);
   });
 });

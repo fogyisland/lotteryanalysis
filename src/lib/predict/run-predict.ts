@@ -19,13 +19,20 @@ import {
   generatePositionalCombinations,
 } from './combinator';
 import { buildCompoundTickets, buildPositionalCompoundTickets } from './compound';
-import { predictSpecial, pickSpecialForMain } from './special';
+import { predictSpecial, pickSpecialForMain, specialExpectedHits } from './special';
 import { manualWeights, adaptiveWeights } from './weight';
+import {
+  applyRewardPenalty,
+  computeRewardPenaltyResiduals,
+  DEFAULT_REWARD_PENALTY,
+  validateRewardPenalty,
+} from './reward-penalty';
 import {
   collapseToBag,
   expectedHitsForCombo,
   normalizeLogits,
   normalizeSlices,
+  randomExpectedHitsBaseline,
   scoreShape,
 } from './shape';
 import type { GameCode } from '../../../app/lib/games';
@@ -47,8 +54,9 @@ export const DEFAULT_WEIGHT_CONFIG: WeightConfig = {
   adaptive: { gamma: 2.0, K: 200 },
   temperature: 1.0,
   lambdaSmooth: 0.05,
-  ruleWeights: { hotColdRatio: 1, oddEven: 1, sumRange: 1, span: 1 },
+  ruleWeights: { hotColdRatio: 0, oddEven: 0, sumRange: 0, span: 0 },
   topN: 10,
+  rewardPenalty: DEFAULT_REWARD_PENALTY,
 };
 
 function getProviders(gameCode: string, dlModelPath: string = modelPath(gameCode)) {
@@ -106,6 +114,9 @@ export function validateWeightConfig(config: WeightConfig): 'invalid_params' | '
       return 'invalid_params';
     }
   }
+
+  const rewardPenaltyError = validateRewardPenalty(config.rewardPenalty);
+  if (rewardPenaltyError) return rewardPenaltyError;
 
   return null;
 }
@@ -228,6 +239,7 @@ export async function runPredict(
         config.adaptive!.gamma,
         config.adaptive!.K,
         positions,
+        meta.mainPick,
       );
     }
 
@@ -279,7 +291,29 @@ export async function runPredict(
     }
 
     // 融合是全局 L1：按位时每位只分到 1/positions 的质量，逐位再归一回分布。
-    const finalScores = positional ? normalizeSlices(fusedScores, shape) : fusedScores;
+    let finalScores = positional ? normalizeSlices(fusedScores, shape) : fusedScores;
+
+    // 6.5 回测奖惩：只用历史数据滚动回测出的残差给号码加减分（不碰目标期）。
+    // 残差 = 加权 (实际开出 − 贝叶斯基线预测)：历史低估的号奖励加分，
+    // 历史高估的号惩罚扣分；调整后保持原概率量级（袋模型按原总和缩放）。
+    const rewardPenaltyConfig = config.rewardPenalty ?? DEFAULT_REWARD_PENALTY;
+    let rewardPenaltyApplied = false;
+    if (rewardPenaltyConfig.enabled) {
+      try {
+        const residuals = await computeRewardPenaltyResiduals(mainDraws, {
+          gameCode,
+          maxNum,
+          positions,
+          drawPickCount: meta.mainPick,
+          lookback: rewardPenaltyConfig.lookback,
+          decay: rewardPenaltyConfig.decay,
+        });
+        finalScores = applyRewardPenalty(finalScores, residuals, rewardPenaltyConfig, shape);
+        rewardPenaltyApplied = true;
+      } catch (e) {
+        console.warn(`[predict] ${gameCode} 回测奖惩计算失败，已跳过：`, e);
+      }
+    }
 
     // 组选（不分位）把分位分布折叠成整体号码热度；直选保留位置。
     const foldedScores = positional ? collapseToBag(finalScores, shape) : finalScores;
@@ -336,12 +370,10 @@ export async function runPredict(
           meta.specialExcludesMain,
         );
       }
-      // 特别号区的期望命中：Σ 推荐号码在该区的开出概率
-      // （蓝球 1 个号 = 它的概率；大乐透后区 2 个号 = 两个概率之和）。
-      special.expectedHits = special.topPicks.reduce((sum, num) => {
-        const found = special.perNumberScores.find((item) => item.num === num);
-        return sum + (found && Number.isFinite(found.score) ? found.score : 0);
-      }, 0);
+      // 特别号区的期望命中：Σ 推荐号码在该区**每号开出的概率**。
+      // special 的 scores 是「份额」（和为 1），换算成每号开出概率要乘
+      // 该区每期开号数（蓝球 1 个 ×1、大乐透后区 2 个 ×2）。
+      special.expectedHits = specialExpectedHits(special);
     }
 
     // 9. 目标期号：这次预测针对的是哪一期（开奖后拿哪一期来对比）。
@@ -460,9 +492,8 @@ export async function runPredict(
       ...(topCombos[0]?.expectedHits !== undefined
         ? { expectedHits: topCombos[0].expectedHits }
         : {}),
-      expectedHitsBaseline: bagShape
-        ? betPick * (meta.mainPick / maxNum)
-        : Math.pow(1 / maxNum, positions),
+      expectedHitsBaseline: randomExpectedHitsBaseline(shape, betPick, meta.mainPick),
+      rewardPenaltyUsed: { ...rewardPenaltyConfig, applied: rewardPenaltyApplied },
     };
   } catch (e) {
     console.error('runPredict error:', e);

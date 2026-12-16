@@ -30,14 +30,14 @@ describe('BayesProvider', () => {
     expect(out[6]!).toBeGreaterThan(out[15]!); // 7 (idx 6) > 16 (idx 15)
   });
 
-  it('weights recent draws higher than older ones (draws are oldest → newest)', async () => {
-    // 前 20 期只出 1–6，后 30 期只出 20–25。出现次数上旧号码更多，
-    // 但时间衰减应让最近更活跃的号码拿到更高后验。
+  it('只看长期频次，不再给最近期额外加权（旧期/新期同权）', async () => {
+    // 前 20 期只出 1–6，后 20 期只出 20–25：两组号码出现次数相同 →
+    // 全历史平滑频率应给出相同的概率（旧实现的时间衰减会把后出现的抬高）。
     const draws: number[][] = [];
     for (let i = 0; i < 20; i++) draws.push([1, 2, 3, 4, 5, 6]);
-    for (let i = 0; i < 30; i++) draws.push([20, 21, 22, 23, 24, 25]);
+    for (let i = 0; i < 20; i++) draws.push([20, 21, 22, 23, 24, 25]);
     const out = await provider.score({ gameCode: 'ssq', draws, maxNum: 33 });
-    expect(out[19]!).toBeGreaterThan(out[0]!); // 20 (idx 19) > 1 (idx 0)
+    expect(out[0]!).toBeCloseTo(out[19]!, 10); // 1 (idx 0) 与 20 (idx 19)
   });
 
   it('output sums to 1 for any input', async () => {
@@ -70,7 +70,7 @@ describe('BayesProvider', () => {
       expect(sum).toBeCloseTo(1, 8);
     }
 
-    // 第 1 位：1 出现两次、4 只出现一次 → 1 更高（频次 + 时间衰减都占优）。
+    // 第 1 位：1 出现两次、4 只出现一次 → 1 更高（全历史平滑频率）。
     expect(out[0]!).toBeGreaterThan(out[3]!);
     // 第 2 位历史上只出现过 2：最高分必须是 2（idx 1），不能被第 1 位的 1 串味。
     const second = out.slice(10, 20);

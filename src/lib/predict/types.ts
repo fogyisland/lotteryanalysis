@@ -123,6 +123,32 @@ export interface RuleWeights {
 }
 
 /**
+ * 回测奖惩配置。
+ *
+ * 预测前对最近 `lookback` 期做一次「只用历史」的回测，按号码累积
+ * 校正残差（实际开出 − 模型预测，指数衰减加权）：
+ *   · 残差 > 0（模型历史上低估/漏报）→ 按 `reward` 给该号加分（奖励）；
+ *   · 残差 < 0（模型历史上高估/错报）→ 按 `penalty` 扣分（惩罚）。
+ * 整套调整只用历史数据，可在 `scripts/backtest-predict.ts` 里滚动回测验证。
+ */
+export interface RewardPenaltyConfig {
+  enabled: boolean;
+  /** 回看多少期统计残差（2..1000）。 */
+  lookback: number;
+  /** 指数衰减时间常数（期）：最近一期权重 1，往前 e^(-age/decay)。 */
+  decay: number;
+  /** 奖励强度（0..1）：残差 > 0 时的加分系数。 */
+  reward: number;
+  /** 惩罚强度（0..1）：残差 < 0 时的扣分系数。 */
+  penalty: number;
+}
+
+/** 本次预测实际使用的奖惩配置与是否生效。 */
+export interface RewardPenaltyUsage extends RewardPenaltyConfig {
+  applied: boolean;
+}
+
+/**
  * 复式加号：在基准注数之外多选几个号。
  *   - ssq 基准 6+1，`{ mainExtra: 1, specialExtra: 1 }` → 7+2（14 注）
  *   - dlt 基准 5+2，`{ mainExtra: 1, specialExtra: 1 }` → 6+3（18 注）
@@ -166,6 +192,8 @@ export interface WeightConfig {
    * 不区分「开奖个数」和「一注个数」就会给出「选 20 个号」这种买不到的票。
    */
   pickCount?: number;
+  /** 回测奖惩参数；缺省使用 DEFAULT_REWARD_PENALTY。 */
+  rewardPenalty?: RewardPenaltyConfig;
 }
 
 // 组合规则区间的定义归彩票目录所有（src/lib/lottery/catalog.ts），
@@ -269,6 +297,8 @@ export interface SpecialResult {
    * 蓝球是 1 个号 → 就是「这个号开出来的概率」；大乐透后区是 2 个号 → 两个概率之和。
    */
   expectedHits?: number;
+  /** 特别号区回测奖惩是否生效。 */
+  rewardPenaltyApplied?: boolean;
 }
 
 export interface CompoundBet {
@@ -356,9 +386,11 @@ export interface PredictResult {
   /**
    * 随机选的期望命中基准（一注号数 × 每期开号数 / 号码池大小）。
    * 快乐8 选十 = 2.5；双色球 = 6 × 6/33 ≈ 1.09。
-   * 按位彩种（3D / 排列3 / 排列5 / 七星彩）是 (1/号码池大小)^位数。
+   * 按位彩种（3D / 排列3 / 排列5 / 七星彩）是 位数 / 号码池大小（各位命中概率之和）。
    */
   expectedHitsBaseline?: number;
+  /** 回测奖惩是否生效（未传配置时默认开启）。 */
+  rewardPenaltyUsed?: RewardPenaltyUsage;
 }
 
 export type PredictError =
