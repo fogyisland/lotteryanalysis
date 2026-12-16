@@ -25,11 +25,20 @@ import type {
   ModelIssueRow,
   PredictModelOption,
 } from '../../../game/[code]/predict/model-eval-types';
+import ForwardEvalPanel from './ForwardEvalPanel';
+import {
+  isForwardModelBetter,
+  loadOrComputeForwardEvaluation,
+  type ForwardDraw,
+  type ForwardModelEvaluation,
+} from '../../../../src/lib/predict/forward-model-eval';
+import { GAME_META } from '../../../../src/lib/predict/game-meta';
+import { modelPath } from '../../../../src/lib/predict/model-paths';
 
 export const dynamic = 'force-dynamic';
 
 interface ValidatePageProps {
-  searchParams: Promise<{ game?: string; sort?: string }>;
+  searchParams: Promise<{ game?: string; sort?: string; tab?: string }>;
 }
 
 export default async function ValidatePage({ searchParams }: ValidatePageProps) {
@@ -39,11 +48,12 @@ export default async function ValidatePage({ searchParams }: ValidatePageProps) 
     GAMES.some((game) => game.code === params.game) ? params.game : 'ssq'
   ) as GameCode;
   const sort = isLeaderboardSort(params.sort) ? params.sort : 'brier';
+  const activeTab = params.tab === 'lstm' && gameCode === 'kl8' ? 'lstm' : 'models';
 
-  const [leaderboard, issueCompare] = await Promise.all([
+  const [leaderboard, issueCompare] = activeTab === 'models' ? await Promise.all([
     getModelLeaderboard(pool, gameCode, sort),
     getIssueComparison(pool, gameCode),
-  ]);
+  ]) : [[], []];
   const game = GAMES.find((item) => item.code === gameCode) ?? GAMES[0]!;
 
   // 可选模型（当前 + 历史版本）及其实测表现。
@@ -85,6 +95,56 @@ export default async function ValidatePage({ searchParams }: ValidatePageProps) 
   }));
 
   const status = getModelStatus(gameCode);
+  const meta = GAME_META[gameCode];
+  let forwardEvaluation: ForwardModelEvaluation | null = null;
+  if (activeTab === 'lstm' && status.present && status.meta && gameCode === 'kl8') {
+    const evalOptions = {
+      gameCode,
+      modelPath: modelPath(gameCode),
+      meta: status.meta,
+      poolSize: meta.mainMax - meta.mainMin + 1,
+      drawPickCount: meta.mainPick,
+      betPick: 10,
+    };
+    try {
+      const [drawRows] = await pool.query(
+        `SELECT issue, DATE_FORMAT(draw_date, '%Y-%m-%d') AS draw_date, numbers_main
+           FROM (
+             SELECT issue, draw_date, numbers_main
+               FROM draws
+              WHERE game_code = ?
+              ORDER BY draw_date DESC
+              LIMIT 5000
+           ) recent_draws
+          ORDER BY draw_date ASC`,
+        [gameCode],
+      );
+      const draws: ForwardDraw[] = (drawRows as Array<{
+        issue: string;
+        draw_date: string;
+        numbers_main: string;
+      }>).map((row) => {
+        let parsed: unknown = [];
+        try {
+          parsed = JSON.parse(row.numbers_main);
+        } catch (error) {
+          console.warn(`[validate] 快乐8期 ${row.issue} 开奖号码解析失败`, error);
+        }
+        return {
+          issue: row.issue,
+          drawDate: row.draw_date,
+          numbers: Array.isArray(parsed)
+            ? parsed.map(Number).filter((number) => Number.isInteger(number) && number >= 1 && number <= 80)
+            : [],
+        };
+      });
+      // 存档优先：同版本 + 同训练快照直接复用，不重复跑 100 次推理。
+      forwardEvaluation = await loadOrComputeForwardEvaluation(pool, { ...evalOptions, draws });
+    } catch (error) {
+      console.error('[validate] 快乐8 LSTM 前瞻评估失败：', error);
+      forwardEvaluation = await loadOrComputeForwardEvaluation(pool, { ...evalOptions, draws: [] });
+    }
+  }
 
   return (
     <section className="admin-main">
@@ -122,6 +182,21 @@ export default async function ValidatePage({ searchParams }: ValidatePageProps) 
           <button type="submit" className="btn">应用</button>
         </form>
       </div>
+
+      <nav className="admin-filter-tabs" aria-label="验证视图">
+        <Link className={`admin-filter-chip${activeTab === 'models' ? ' active' : ''}`} href={`/admin/validate?game=${gameCode}&sort=${sort}&tab=models`}>模型版本评测</Link>
+        {gameCode === 'kl8' && (
+          <Link className={`admin-filter-chip${activeTab === 'lstm' ? ' active' : ''}`} href={`/admin/validate?game=${gameCode}&sort=${sort}&tab=lstm`}>快乐8 LSTM 前瞻评估</Link>
+        )}
+      </nav>
+
+      {activeTab === 'lstm' ? (
+        forwardEvaluation ? (
+          <ForwardEvalPanel evaluation={forwardEvaluation} isBetter={isForwardModelBetter(forwardEvaluation)} />
+        ) : (
+          <div className="empty">当前没有可用的快乐8 LSTM 模型。训练并部署模型后，页面会评估训练截止期之后的开奖。</div>
+        )
+      ) : <>
 
       {/* 当前生效的模型：训练页管「怎么训」，这里管「现在用的是哪一份」。 */}
       <div className="predict-model-bar">
@@ -298,6 +373,7 @@ export default async function ValidatePage({ searchParams }: ValidatePageProps) 
           </table>
         </div>
       )}
+      </>}
     </section>
   );
 }

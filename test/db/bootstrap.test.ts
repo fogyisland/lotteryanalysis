@@ -101,7 +101,12 @@ describe('全新部署启动路径', () => {
       await bootstrapSchema(pool);
 
       const [tables] = await pool.query('SHOW TABLES');
-      expect(tables).toHaveLength(16);
+      expect(tables).toHaveLength(17);
+      const [evalTables] = await pool.query(
+        `SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES
+          WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'model_forward_evaluations'`,
+      );
+      expect(evalTables).toHaveLength(1);
 
       const seed = await seedDatabase(pool);
       expect(seed.gamesInserted).toBe(8);

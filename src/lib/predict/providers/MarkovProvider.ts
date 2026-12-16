@@ -23,7 +23,8 @@ export class MarkovProvider implements ScoringProvider {
       ? input.positions
       : input.pickCount ?? meta.mainPick;
 
-    // kl8: no fixed positions — use 1-step co-occurrence
+    // 快乐8 的号码是无序袋。直接统计相邻两期共现会把「上一期号码 i」的
+    // 条件状态丢掉，最后退化成边际频率；改为逐个号码计算 P(j in next draw | i in latest draw)。
     if (gameCode === 'kl8') {
       return this.scoreCoOccurrence(draws, N, pickCount);
     }
@@ -91,24 +92,31 @@ export class MarkovProvider implements ScoringProvider {
 
   // For kl8: P(j appears next draw | i just appeared) = co-occurrence estimate
   private scoreCoOccurrence(draws: number[][], N: number, pickCount: number): number[] {
-    const coOcc = new Array(N).fill(0);
-
-    for (let t = 1; t < draws.length; t++) {
-      const prev = new Set(draws[t - 1]!);
-      const curr = new Set(draws[t]!);
-      for (const i of prev) {
-        if (i >= 1 && i <= N) {
-          for (const j of curr) {
-            if (j >= 1 && j <= N) coOcc[j - 1]!++;
-          }
+    const latest = new Set(draws[draws.length - 1]!.filter((number) => number >= 1 && number <= N));
+    const conditionalCounts = new Float64Array(N * N);
+    const conditioningCounts = new Float64Array(N);
+    for (let drawIndex = 1; drawIndex < draws.length; drawIndex++) {
+      const previous = new Set(draws[drawIndex - 1]!);
+      const current = new Set(draws[drawIndex]!);
+      for (const source of previous) {
+        if (source < 1 || source > N) continue;
+        conditioningCounts[source - 1]! += 1;
+        for (const target of current) {
+          if (target >= 1 && target <= N) conditionalCounts[(source - 1) * N + (target - 1)]! += 1;
         }
       }
     }
 
     const out = new Array(N).fill(0);
-    for (let i = 0; i < N; i++) {
-      out[i] = (coOcc[i]! + ALPHA) / (draws.length + ALPHA * N);
+    for (const source of latest) {
+      const sourceIndex = source - 1;
+      const denominator = conditioningCounts[sourceIndex]! + ALPHA * N;
+      for (let target = 0; target < N; target++) {
+        out[target]! += (conditionalCounts[sourceIndex * N + target]! + ALPHA) / denominator;
+      }
     }
+    const divisor = latest.size || 1;
+    for (let target = 0; target < N; target++) out[target]! /= divisor;
 
     const total = out.reduce((a, b) => a + b, 0);
     if (total === 0) return new Array(N).fill(1 / N);

@@ -217,6 +217,10 @@ export async function runPredict(
     // （默认选十），其余彩种就是目录里的注数。
     const betPick = resolveBetPickCount(meta, config.pickCount);
 
+    // 快乐8 与其他彩种一致：当前 LSTM 模型加载成功即参与自适应融合（固定先验份额）。
+    // 前瞻评估（forward-model-eval.ts / 后台验证页）只作参考展示，不拦截出号 ——
+    // 是否信任模型由用户依据评估结果自行决定（表单可切手动权重）。
+
     // 3. Provider predictions（全量历史，旧 → 新）
     providers = getProviders(gameCode, selectedModel?.modelPath);
     const [bayesProbs, markovProbs, dlLogits] = await Promise.all([

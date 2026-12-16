@@ -177,6 +177,15 @@ CREATE TABLE IF NOT EXISTS model_train_jobs (
     FOREIGN KEY (trigger_user_id) REFERENCES users(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS model_forward_evaluations (
+  game_code         VARCHAR(32)  NOT NULL,
+  artifact_version  VARCHAR(96)  NOT NULL,
+  training_snapshot VARCHAR(64)  NOT NULL,
+  evaluation        MEDIUMTEXT   NOT NULL,
+  created_at        DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (game_code, artifact_version)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS settings (
   \`key\`       VARCHAR(64) NOT NULL PRIMARY KEY,
   value        TEXT        NOT NULL,

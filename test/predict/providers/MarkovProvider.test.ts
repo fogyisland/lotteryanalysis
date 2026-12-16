@@ -38,7 +38,7 @@ describe('MarkovProvider', () => {
     expect(sum).toBeCloseTo(3, 8);
   });
 
-  it('kl8 uses co-occurrence (no fixed positions)', async () => {
+  it('kl8 returns a bag-model probability vector with one-step conditional co-occurrence', async () => {
     const draws: number[][] = [];
     for (let i = 0; i < 50; i++) {
       const draw = Array.from({ length: 20 }, () => Math.floor(Math.random() * 80) + 1);
@@ -50,6 +50,14 @@ describe('MarkovProvider', () => {
     const sum = out.reduce((a, b) => a + b, 0);
     // 快乐8 每期开 20 个号 → 每号概率之和 = 20
     expect(sum).toBeCloseTo(20, 8);
+  });
+
+  it('kl8 conditions next-draw rates on numbers in the most recent draw', async () => {
+    const draws = [
+      [1, 2], [1, 3], [1, 3], [2, 4], [1, 3], [2, 4], [1, 3],
+    ];
+    const out = await provider.score({ gameCode: 'kl8', draws, maxNum: 4, pickCount: 2 });
+    expect(out[3]).toBeGreaterThan(out[2]!);
   });
 
   it('uses the newest draw as the current state', async () => {
