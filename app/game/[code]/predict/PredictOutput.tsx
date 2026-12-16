@@ -207,6 +207,43 @@ export default function PredictOutput({
         })}
       </div>
 
+      {result.branchPredictions && result.branchPredictions.length > 0 && (
+        <section className="predict-section">
+          <div className="section-heading">
+            <div>
+              <h2>三路预测对比</h2>
+              <p>
+                贝叶斯 / 马尔可夫 / 深度学习各自独立推荐的号码（点击展开）。
+                命中数在目标期开奖后回填；当前未开奖显示「待开奖」。
+                三路同时入库，可在后台「模型验证」逐期对比里看长期表现。
+              </p>
+            </div>
+          </div>
+          <div className="predict-branches">
+            {result.branchPredictions.map((b) => (
+              <details className="predict-branch" key={b.provider}>
+                <summary>
+                  <span className="predict-branch-label">{b.label}</span>
+                  <span className="predict-branch-hits">
+                    {b.hits === null || b.hits === undefined ? '命中：待开奖' : `命中 ${b.hits} 个`}
+                  </span>
+                </summary>
+                <div className="combo-balls predict-branch-balls">
+                  {b.numbers.map((n, idx) => (
+                    <span className="ball ball-sm" key={`${idx}-${n}`}>{pad(n)}</span>
+                  ))}
+                </div>
+                {b.expectedHits !== undefined && (
+                  <p className="muted predict-branch-expected">
+                    期望命中 {b.expectedHits.toFixed(2)} 个（按该路每号概率）
+                  </p>
+                )}
+              </details>
+            ))}
+          </div>
+        </section>
+      )}
+
       {result.compoundTickets.length > 0 && (
         <section className="predict-section">
           <div className="section-heading">

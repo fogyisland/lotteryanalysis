@@ -43,6 +43,17 @@ import type { PlayMode } from './types';
 const RECORDED_COMBO_COUNT = 3;
 
 /**
+ * 统计基线两路的固定「伪版本」标识与展示名。
+ *
+ * 它们和 LSTM 各版本一起写进 model_predictions，开奖后同样回填命中/Brier，
+ * 于是排行榜与逐期对比里能直接看到「贝叶斯 / 马尔可夫 vs 深度学习」的对照。
+ */
+export const BRANCH_LABELS: Record<string, string> = {
+  bayes: '贝叶斯基线',
+  markov: '马尔可夫基线',
+};
+
+/**
  * 每个彩种保留最近多少期的预测记录。
  *
  * 10 期时每个版本最多 10 个样本，Brier 差 0.01 以内基本是噪声；30 期才能
@@ -84,6 +95,14 @@ export interface VersionPredictionInput {
    * logits，就留空：记录时会自己加载当前模型补算一次。
    */
   dlLogits?: number[];
+  /**
+   * 贝叶斯 / 马尔可夫两路已归一化的逐号概率（索引空间）。
+   *
+   * 传入后会把这两路作为固定「伪版本」（bayes / markov）一起记录，
+   * 与 LSTM 各版本在同一期开奖上对照命中与 Brier。缺省则不记录这两路。
+   */
+  bayesProbs?: number[];
+  markovProbs?: number[];
   /**
    * 调用方已经算好的各版本 logits（键 = 版本标识）。
    *
@@ -174,10 +193,39 @@ export async function recordVersionPredictions(
   db: Db,
   input: VersionPredictionInput,
 ): Promise<number> {
-  const models = listUsableModels(input.gameCode);
-  if (models.length === 0) return 0;
-
   let recorded = 0;
+
+  // 统计基线两路（贝叶斯 / 马尔可夫）：不依赖模型文件，只要有概率就记录。
+  for (const [version, probs] of [
+    ['bayes', input.bayesProbs],
+    ['markov', input.markovProbs],
+  ] as const) {
+    if (!probs || probs.length === 0) continue;
+    try {
+      const combos = topCombosFromScores(
+        probs, input.mainMin, input.pickCount, input.positions ?? 1, input.playMode ?? 'straight',
+      );
+      await db.query(
+        `INSERT INTO model_predictions
+           (game_code, version, is_current, top_combos, special_picks, probabilities, target_issue)
+         VALUES (?, ?, 0, ?, ?, ?, ?)`,
+        [
+          input.gameCode,
+          version,
+          JSON.stringify(combos.slice(0, RECORDED_COMBO_COUNT)),
+          JSON.stringify(input.specialPicks),
+          JSON.stringify(probs),
+          input.targetIssue ?? null,
+        ],
+      );
+      recorded++;
+    } catch (error) {
+      console.error(`[model-eval] 基线 ${version} 记录失败，跳过：`, error);
+    }
+  }
+
+  // LSTM 各版本（当前 + 历史）。
+  const models = listUsableModels(input.gameCode);
   for (const model of models) {
     try {
       let logits: number[] | undefined;
@@ -245,7 +293,7 @@ export async function recordVersionPredictions(
  * 索引空间是 1..N，真实号码 = 索引 + mainMin - 1。数字型彩种下界是 0，
  * 这里必须带上 mainMin，否则组合里的号码会整体偏移 1，评测全错。
  */
-function topCombosFromScores(
+export function topCombosFromScores(
   scores: number[],
   mainMin: number,
   pickCount: number,
@@ -558,6 +606,7 @@ export async function getModelLeaderboard(
     return {
       version,
       label: labels.get(version)
+        ?? BRANCH_LABELS[version]
         ?? (version === 'current' ? '当前模型（旧记录）' : `版本 ${version}`),
       // 「当前」必须按**现在的**当前模型算，不能信记录时的 is_current：
       // 重训后老版本的 is_current 仍是 1，用它会一直挂着「当前」徽章。
@@ -774,6 +823,7 @@ export async function getIssueComparison(
       return {
         version: pred.version,
         label: labels.get(pred.version)
+          ?? BRANCH_LABELS[pred.version]
           ?? (pred.version === 'current' ? '当前模型（旧记录）' : `版本 ${pred.version}`),
         // 逐期对比看的是「当时」：这一行记录时它确实是当前模型。
         // （排行榜才需要按现在的当前模型重算徽章，见 getModelLeaderboard。）

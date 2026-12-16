@@ -21,6 +21,7 @@ import {
 import { buildCompoundTickets, buildPositionalCompoundTickets } from './compound';
 import { predictSpecial, pickSpecialForMain, specialExpectedHits } from './special';
 import { manualWeights, adaptiveWeights } from './weight';
+import { topCombosFromScores } from './version-eval';
 import {
   applyRewardPenalty,
   computeRewardPenaltyResiduals,
@@ -44,6 +45,7 @@ import type {
   PerPositionScore,
   PlayMode,
   SpecialResult,
+  BranchPrediction,
 } from './types';
 
 const MAX_HISTORY_DRAWS = 1000;
@@ -250,6 +252,27 @@ export async function runPredict(
     // 5. Normalize DL logits（按位时每位单独 softmax）
     const dlProbs = normalizeLogits(dlLogits, shape, config.temperature);
 
+    // 5.5 三路各自独立推荐的号码（贝叶斯 / 马尔可夫 / 深度学习）。
+    // 与融合推荐并存：前端可展开对比每一路自己的号码与命中。
+    const branchPredictions: BranchPrediction[] = (
+      [
+        { provider: 'bayes', label: '贝叶斯', probs: bayesProbs },
+        { provider: 'markov', label: '马尔可夫', probs: markovProbs },
+        { provider: 'dl', label: '深度学习', probs: dlProbs },
+      ] as const
+    ).map(({ provider, label, probs }) => {
+      const combo = topCombosFromScores(
+        probs, meta.mainMin, betPick, positions, playMode ?? 'straight',
+      )[0] ?? [];
+      return {
+        provider,
+        label,
+        numbers: combo,
+        expectedHits: expectedHitsForCombo(combo, probs, shape, meta.mainMin),
+        hits: null,
+      };
+    });
+
     // 6. Fuse
     //
     // 袋模型（双色球 / 大乐透 / 七乐彩 / 快乐8）**保留概率量级**：
@@ -420,6 +443,8 @@ export async function runPredict(
         // 这样各版本（含当前模型）的概率与 Brier 分数才可比。
         dlLogits: selectedModel?.isCurrent ? dlLogits : undefined,
         precomputedLogits,
+        bayesProbs,
+        markovProbs,
         mainMin: meta.mainMin,
         positions,
         playMode,
@@ -478,6 +503,7 @@ export async function runPredict(
       perNumberScores,
       ...(perPositionScores ? { perPositionScores } : {}),
       topCombinations: topCombos,
+      branchPredictions,
       ...(positional ? { positional: true, playMode } : {}),
       special,
       compoundTickets,

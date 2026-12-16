@@ -1857,6 +1857,33 @@ code, pre {
 .compound-bets { margin-left: auto; color: var(--jade); font-family: var(--font-mono); }
 .compound-balls { margin-bottom: 10px; }
 .compound-expand summary { cursor: pointer; color: var(--muted); font-size: .78rem; }
+/* 三路预测对比：每路一个可展开面板 */
+.predict-branches { display: grid; gap: 8px; }
+.predict-branch {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  padding: 10px 14px;
+}
+.predict-branch summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  list-style: none;
+  font-size: .85rem;
+}
+.predict-branch summary::-webkit-details-marker { display: none; }
+.predict-branch summary::before {
+  content: '▸';
+  color: var(--muted);
+  transition: transform .15s ease;
+}
+.predict-branch[open] summary::before { transform: rotate(90deg); }
+.predict-branch-label { font-weight: 600; color: var(--fg); }
+.predict-branch-hits { margin-left: auto; color: var(--jade); font-family: var(--font-mono); font-size: .78rem; }
+.predict-branch-balls { margin-top: 10px; }
+.predict-branch-expected { margin: 8px 0 0; font-size: .76rem; }
 .compound-bet-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));

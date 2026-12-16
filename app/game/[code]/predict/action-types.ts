@@ -13,5 +13,6 @@ export type {
   RulePenalty,
   PerNumberScore,
   PerPositionScore,
+  BranchPrediction,
   PlayMode,
 } from '../../../../src/lib/predict/types';

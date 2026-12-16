@@ -216,6 +216,56 @@ describe('模型版本评测', () => {
     expect(board[0]!.avgBrier).not.toBeNull();
   });
 
+  it('三路（贝叶斯/马尔可夫/深度学习）都记录并回填命中，排行榜含基线标签', async () => {
+    const pool = getTestPool();
+    const { recordVersionPredictions, evaluatePendingPredictions, getModelLeaderboard } =
+      await import('../../src/lib/predict/version-eval');
+
+    // 贝叶斯偏好 1..6，马尔可夫偏好 4..9，深度学习偏好 1..6。
+    const bayesProbs = Array.from({ length: 33 }, (_, i) => (i < 6 ? 0.9 : 0.01));
+    const markovProbs = Array.from({ length: 33 }, (_, i) => (i >= 3 && i < 9 ? 0.9 : 0.01));
+    const dlLogits = Array.from({ length: 33 }, (_, i) => (i < 6 ? 10 - i : 0));
+
+    const recorded = await recordVersionPredictions(pool, {
+      gameCode: 'ssq',
+      draws: [],
+      maxNum: 33,
+      pickCount: 6,
+      drawPickCount: 6,
+      dlLogits,
+      bayesProbs,
+      markovProbs,
+      mainMin: 1,
+      specialPicks: [9],
+      targetIssue: '2026001',
+    });
+    // 贝叶斯 + 马尔可夫 + 当前模型 = 3 行
+    expect(recorded).toBe(3);
+
+    const [rows] = await pool.query(
+      `SELECT version, top_combos FROM model_predictions ORDER BY version`,
+    );
+    const versions = (rows as Array<Record<string, string>>).map((r) => r.version);
+    expect(versions).toEqual(['bayes', 'current', 'markov']);
+    const bayesRow = (rows as Array<Record<string, string>>).find((r) => r.version === 'bayes')!;
+    expect(JSON.parse(bayesRow.top_combos!)[0]).toEqual([1, 2, 3, 4, 5, 6]);
+    const markovRow = (rows as Array<Record<string, string>>).find((r) => r.version === 'markov')!;
+    expect(JSON.parse(markovRow.top_combos!)[0]).toEqual([4, 5, 6, 7, 8, 9]);
+
+    // 开奖 [1,2,3,20,21,22]：贝叶斯命中 1,2,3 → 3；马尔可夫命中 4,5,6 里的…实际只有 1,2,3 → 0
+    await insertDraw('2026001', '2026-01-01', [1, 2, 3, 20, 21, 22], [9], '2026-01-02 00:00:00');
+    await pool.query(`UPDATE model_predictions SET predicted_at = '2025-12-31 00:00:00'`);
+    expect(await evaluatePendingPredictions(pool, 'ssq')).toBe(3);
+
+    const board = await getModelLeaderboard(pool, 'ssq');
+    const bayesBoard = board.find((r) => r.version === 'bayes')!;
+    const markovBoard = board.find((r) => r.version === 'markov')!;
+    expect(bayesBoard.label).toBe('贝叶斯基线');
+    expect(markovBoard.label).toBe('马尔可夫基线');
+    expect(bayesBoard.avgHits).toBe(3);
+    expect(markovBoard.avgHits).toBe(0);
+  });
+
   it('数字型彩种的组合用真实号码（0 起算），不会整体偏移 1', async () => {
     const pool = getTestPool();
     const { recordVersionPredictions } = await import('../../src/lib/predict/version-eval');

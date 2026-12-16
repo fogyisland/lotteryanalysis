@@ -232,6 +232,23 @@ export interface PerNumberScore {
   score: number;
 }
 
+/**
+ * 单路预测方向（贝叶斯 / 马尔可夫 / 深度学习）各自独立推荐的号码。
+ *
+ * 与融合后的 topCombinations 并存：前端可展开查看每一路自己的推荐与命中，
+ * 历史记录里三路也分别入库（model_predictions 的 bayes / markov / 各 LSTM 版本）。
+ */
+export interface BranchPrediction {
+  provider: 'bayes' | 'markov' | 'dl';
+  label: string;
+  /** 该方向自己推荐的号码（真实号码；按位直选时有序）。 */
+  numbers: number[];
+  /** 该方向 Top1 的期望命中（按该路每号概率算）。 */
+  expectedHits?: number;
+  /** 实际命中个数；目标期未开奖为 null。 */
+  hits?: number | null;
+}
+
 /** 按位模型的分位评分（数字型彩种）。 */
 export interface PerPositionScore {
   /** 位置序号（1 起）。 */
@@ -355,6 +372,11 @@ export interface PredictResult {
    */
   perPositionScores?: PerPositionScore[];
   topCombinations: TopCombination[];
+  /**
+   * 三路预测方向（贝叶斯 / 马尔可夫 / 深度学习）各自独立推荐的号码。
+   * 前端可展开查看每一路的号码与命中；缺省时前端不渲染该区块。
+   */
+  branchPredictions?: BranchPrediction[];
   /** 本彩种是否按位（直选）建模。 */
   positional?: boolean;
   /** 本次实际使用的玩法口径（数字型彩种）。 */

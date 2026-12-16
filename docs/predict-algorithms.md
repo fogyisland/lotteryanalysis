@@ -166,6 +166,17 @@ npm run backtest:predict -- 3d --periods=100 --history=1000
 核心实现在 `src/lib/predict/backtest.ts` 的 `rollingBacktest`，输出成对差值
 （均值、标准误、z，n = 评估期数）；关闭奖惩时对照与基线完全一致，可当回归基准。
 
+### 4.2 三路预测对比与记录
+
+每次预测除了融合推荐，还把**贝叶斯 / 马尔可夫 / 深度学习三路各自独立推荐的号码**
+一并算出（`PredictResult.branchPredictions`），预测页结果区以可展开面板展示每一路的
+号码、期望命中与实际命中（目标期未开奖时命中显示「待开奖」）。
+
+三路同时写入 `model_predictions`：贝叶斯、马尔可夫用固定「伪版本」标识 `bayes` /
+`markov`（展示名「贝叶斯基线」「马尔可夫基线」），LSTM 仍按各模型版本记录。开奖后
+`evaluatePendingPredictions` 对每一行回填命中数与 Brier，于是后台「模型验证」的排行榜
+与逐期对比里能直接看到「基线 vs 深度学习」在同一期开奖上的对照，长期积累样本外证据。
+
 ## 5. 组合搜索（`combinator.ts`）
 
 ### 直选（数字型彩种默认）
