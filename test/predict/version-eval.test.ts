@@ -191,8 +191,9 @@ describe('模型版本评测', () => {
     const row = (rows as Array<Record<string, string>>)[0]!;
     const probs = JSON.parse(row.probabilities!) as number[];
     expect(probs).toHaveLength(33);
-    // 概率之和为 1（softmax 归一化）
-    expect(probs.reduce((a, b) => a + b, 0)).toBeCloseTo(1, 6);
+    // 概率之和 ≈ 一期开号数（双色球 6 个红球）——
+    // 这是「每号开出来的概率」口径，不是「和为 1 的份额」。
+    expect(probs.reduce((a, b) => a + b, 0)).toBeCloseTo(6, 4);
     // 推荐组合是真实号码（1..33）
     expect(JSON.parse(row.top_combos!)[0]).toEqual([1, 2, 3, 4, 5, 6]);
 

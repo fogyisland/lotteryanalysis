@@ -10,7 +10,7 @@ describe('MarkovProvider', () => {
     out.forEach((v) => expect(v).toBeCloseTo(1 / 33, 10));
   });
 
-  it('output sums to 1', async () => {
+  it('output sums to 一期开号数（每号开出来的概率口径）', async () => {
     const draws: number[][] = [];
     for (let i = 0; i < 100; i++) {
       const draw = Array.from({ length: 6 }, () => Math.floor(Math.random() * 33) + 1);
@@ -18,7 +18,8 @@ describe('MarkovProvider', () => {
     }
     const out = await provider.score({ gameCode: 'ssq', draws, maxNum: 33 });
     const sum = out.reduce((a, b) => a + b, 0);
-    expect(sum).toBeCloseTo(1, 10);
+    // 双色球每期开 6 个红球 → 每号概率之和 = 6（不是 1）
+    expect(sum).toBeCloseTo(6, 8);
   });
 
   it('output length matches maxNum', async () => {
@@ -33,7 +34,8 @@ describe('MarkovProvider', () => {
     const out = await provider.score({ gameCode: '3d', draws, maxNum: 10 });
     expect(out).toHaveLength(10);
     const sum = out.reduce((a, b) => a + b, 0);
-    expect(sum).toBeCloseTo(1, 10);
+    // 3D 每期开 3 个号 → 每号概率之和 = 3
+    expect(sum).toBeCloseTo(3, 8);
   });
 
   it('kl8 uses co-occurrence (no fixed positions)', async () => {
@@ -46,7 +48,8 @@ describe('MarkovProvider', () => {
     const out = await provider.score({ gameCode: 'kl8', draws, maxNum: 80 });
     expect(out).toHaveLength(80);
     const sum = out.reduce((a, b) => a + b, 0);
-    expect(sum).toBeCloseTo(1, 10);
+    // 快乐8 每期开 20 个号 → 每号概率之和 = 20
+    expect(sum).toBeCloseTo(20, 8);
   });
 
   it('uses the newest draw as the current state', async () => {
