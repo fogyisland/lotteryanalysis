@@ -1734,6 +1734,15 @@ code, pre {
 .rank-mark { color: var(--gold); font-family: var(--font-mono); }
 .combo-balls { display: inline-flex; flex-wrap: wrap; gap: 2px; }
 .combo-balls .ball { width: 27px; height: 27px; margin: 0 2px 0 0; }
+/* 每注的期望命中（「选 k 个号平均能中几个」） */
+.combo-score-hits {
+  display: block;
+  margin-top: 2px;
+  color: var(--jade);
+  font-family: var(--font-mono);
+  font-size: .68rem;
+  white-space: nowrap;
+}
 .score-cell { color: var(--jade); font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .predict-heatmap { grid-template-columns: repeat(auto-fill, minmax(46px, 1fr)); gap: 7px; }
 .predict-heatmap-cell {

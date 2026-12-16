@@ -25,7 +25,7 @@ export class MarkovProvider implements ScoringProvider {
 
     // kl8: no fixed positions — use 1-step co-occurrence
     if (gameCode === 'kl8') {
-      return this.scoreCoOccurrence(draws, N);
+      return this.scoreCoOccurrence(draws, N, pickCount);
     }
 
     // Position-based: for each position k (0..pickCount-1), build N×N transition matrix
@@ -80,14 +80,17 @@ export class MarkovProvider implements ScoringProvider {
       out[i] = sum / pickCount;
     }
 
-    // L1 normalize
+    // 换算成「这个号开出来的概率」口径（份额 × 一期号码个数），同贝叶斯分支：
+    // 份额分布的「和为 1」是「抽中的那个号是谁」，而我们要的是
+    // 「这个号会不会出现在这一期的 k 个号里」≈ k × 份额。
     const total = out.reduce((a, b) => a + b, 0);
     if (total === 0) return new Array(N).fill(1 / N);
-    return out.map((s) => s / total);
+    const pick = Math.max(1, pickCount);
+    return out.map((s) => (s / total) * pick);
   }
 
   // For kl8: P(j appears next draw | i just appeared) = co-occurrence estimate
-  private scoreCoOccurrence(draws: number[][], N: number): number[] {
+  private scoreCoOccurrence(draws: number[][], N: number, pickCount: number): number[] {
     const coOcc = new Array(N).fill(0);
 
     for (let t = 1; t < draws.length; t++) {
@@ -109,6 +112,7 @@ export class MarkovProvider implements ScoringProvider {
 
     const total = out.reduce((a, b) => a + b, 0);
     if (total === 0) return new Array(N).fill(1 / N);
-    return out.map((s) => s / total);
+    const pick = Math.max(1, pickCount);
+    return out.map((s) => (s / total) * pick);
   }
 }

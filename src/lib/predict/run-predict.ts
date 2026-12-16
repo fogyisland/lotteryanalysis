@@ -6,7 +6,7 @@
 // 把最老一期当成当前状态（旧实现的马尔可夫/DL 分支就踩过这个坑）。
 
 import type { Db } from '../db/client';
-import { GAME_META, type GameMeta } from './game-meta';
+import { GAME_META, type GameMeta, resolveBetPickCount } from './game-meta';
 import { getTrustedHistoryFrom } from '../lottery/catalog';
 import { modelPath } from './model-paths';
 import { listUsableModels, modelFilesPresent } from './model-versions';
@@ -23,6 +23,7 @@ import { predictSpecial, pickSpecialForMain } from './special';
 import { manualWeights, adaptiveWeights } from './weight';
 import {
   collapseToBag,
+  expectedHitsForCombo,
   normalizeLogits,
   normalizeSlices,
   scoreShape,
@@ -116,11 +117,8 @@ export function validateWeightConfig(config: WeightConfig): 'invalid_params' | '
  * 目录里的 mainCount 是**开奖**个数，直接拿来出注会给出「选 20 个号」这种
  * 规则上买不到的票。所以这类彩种按玩法出注，其余彩种就是 mainPick。
  */
-export function resolveBetPickCount(meta: GameMeta, requested?: number): number {
-  if (!meta.pickOptions || meta.pickOptions.length === 0) return meta.mainPick;
-  if (requested !== undefined && meta.pickOptions.includes(requested)) return requested;
-  return meta.defaultPick;
-}
+// 一注几个号（投注口径）由 game-meta 提供（训练脚本也要用，不该拖数据库依赖）。
+export { resolveBetPickCount };
 
 /** 解析 MySQL TEXT 列里的号码数组；脏数据跳过并记一条警告。 */
 function parseNumbers(value: unknown, gameCode: string): number[] {
@@ -213,7 +211,8 @@ export async function runPredict(
     const [bayesProbs, markovProbs, dlLogits] = await Promise.all([
       providers.bayes.score({ gameCode, draws: mainDraws, maxNum, pickCount: meta.mainPick, positions }),
       providers.markov.score({ gameCode, draws: mainDraws, maxNum, pickCount: meta.mainPick, positions }),
-      providers.dl.score({ gameCode, draws: mainDraws, maxNum, positions }),
+      // pickCount = 一期开几个号（袋模型的概率量级靠它换算）
+      providers.dl.score({ gameCode, draws: mainDraws, maxNum, positions, pickCount: meta.mainPick }),
     ]);
 
     // 4. Compute weights
@@ -236,10 +235,18 @@ export async function runPredict(
     const dlProbs = normalizeLogits(dlLogits, shape, config.temperature);
 
     // 6. Fuse
+    //
+    // 袋模型（双色球 / 大乐透 / 七乐彩 / 快乐8）**保留概率量级**：
+    // 各路输出的是「这个号开出来的概率」（和 ≈ 一期号码个数），
+    // 归一到 1 的话「选 k 个号的期望命中」会小 k 倍、Brier 也完全失真。
+    // 按位模型维持原样（后面由 normalizeSlices 逐位归一）。
+    const bagShape = !positional;
+    const baseRate = bagShape ? meta.mainPick / maxNum : undefined;
     let fusedScores = fuse(
       { bayes: bayesProbs, markov: markovProbs, dl: dlProbs },
       weights,
       config.lambdaSmooth,
+      { preserveScale: bagShape, baseRate },
     );
 
     // ⚠ **融合结果必须是有限数**。
@@ -259,11 +266,14 @@ export async function runPredict(
       const fallbackWeights = rest > 0
         ? { bayes: weights.bayes / rest, markov: weights.markov / rest, dl: 0 }
         : { bayes: 1, markov: 0, dl: 0 };
-      const uniformDl = new Array(bayesProbs.length).fill(1 / Math.max(bayesProbs.length, 1));
+      const uniformDl = new Array(bayesProbs.length).fill(
+        baseRate ?? 1 / Math.max(bayesProbs.length, 1),
+      );
       fusedScores = fuse(
         { bayes: bayesProbs, markov: markovProbs, dl: uniformDl },
         fallbackWeights,
         config.lambdaSmooth,
+        { preserveScale: bagShape, baseRate },
       );
       weights = fallbackWeights;
     }
@@ -303,6 +313,12 @@ export async function runPredict(
         meta.allowRepeats,
       );
 
+    // 7.5 每注的期望命中（按模型给的每号概率算）——
+    //     这就是「选 k 个号能中几个」的量化答案。
+    for (const combo of topCombos) {
+      combo.expectedHits = expectedHitsForCombo(combo.combo, finalScores, shape, meta.mainMin);
+    }
+
     // 8. 特别号：独立池的预测 + 关联分析。
     // 特别号是附加功能，数据异常或分区元数据缺失时不应拖垮主号预测，
     // 因此这里单独兜底并记录告警。
@@ -320,6 +336,12 @@ export async function runPredict(
           meta.specialExcludesMain,
         );
       }
+      // 特别号区的期望命中：Σ 推荐号码在该区的开出概率
+      // （蓝球 1 个号 = 它的概率；大乐透后区 2 个号 = 两个概率之和）。
+      special.expectedHits = special.topPicks.reduce((sum, num) => {
+        const found = special.perNumberScores.find((item) => item.num === num);
+        return sum + (found && Number.isFinite(found.score) ? found.score : 0);
+      }, 0);
     }
 
     // 9. 目标期号：这次预测针对的是哪一期（开奖后拿哪一期来对比）。
@@ -352,6 +374,8 @@ export async function runPredict(
         gameCode,
         draws: mainDraws,
         maxNum,
+        // 一期开几个号（概率量级）；与「一注几个号」（pickCount）是两回事
+        drawPickCount: meta.mainPick,
         // 记录用的组合要和**页面上给用户的组合**同一注数：
         // 快乐8 按玩法出注（选十 = 10 个号），若这里还按开奖个数（20）记，
         // 侧栏「各版本预测」就会显示 20 个号，和主结果对不上。
@@ -432,6 +456,13 @@ export async function runPredict(
       target,
       // 模型没加载成功时为 null —— 前端据此说明 DL 分支是均匀分布替补。
       dlModel: providers.dl.trainingMeta?.() ?? null,
+      // Top1 的期望命中 + 随机基准（见 types 里的说明）。
+      ...(topCombos[0]?.expectedHits !== undefined
+        ? { expectedHits: topCombos[0].expectedHits }
+        : {}),
+      expectedHitsBaseline: bagShape
+        ? betPick * (meta.mainPick / maxNum)
+        : Math.pow(1 / maxNum, positions),
     };
   } catch (e) {
     console.error('runPredict error:', e);

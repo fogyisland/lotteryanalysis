@@ -52,20 +52,36 @@ export function slicePosition(values: number[], position: number, shape: ScoreSh
 }
 
 /**
- * 按位归一化：每个位置单独 softmax。
+ * 把模型的原始输出归一化成「每个号码开出来的概率」。
  *
- * DL 分支输出的是原始 logits（长度 = positions × poolSize）。袋模型下整段做一个
- * softmax；按位模型下必须**逐位**做 —— 对 3 位 × 10 个数字的扁平向量整体
- * softmax，会把「三位之和为 1」当成约束，每位只分到约 1/3 的概率质量。
+ * 两种形状，两种口径：
+ *
+ * · **袋模型**（双色球 6/33、大乐透 5/35、七乐彩 7/30、快乐8 20/80）：
+ *   模型最后一层是 `Dense(n, 'sigmoid')` + BCE —— 每个号码**独立**的
+ *   「这个号会不会开出来」的概率，全部加起来 ≈ 一期的号码个数（快乐8 ≈ 20）。
+ *   所以这里**保留概率口径**（只按温度做一次 logit 标定）。
+ *
+ *   ⚠ 早先这里做的是 softmax：把 80 个概率压成一个「和为 1 的份额分布」，
+ *   后果是三个：
+ *     · 「选 10 个号的期望命中」= Σp 算出来只有 0.14（真实期望 2.5）；
+ *     · Brier 比的是「和为 1 的分布」与「20 个 1 的 multi-hot」，完全失真 ——
+ *       留出集晋升门禁与自适应回测权重都在比无意义的数；
+ *     · 深度学习分支的量级被压到 1/20，融合时它的有效权重被严重低估。
+ *
+ * · **按位模型**（3D / 排列3 / 排列5 / 七星彩）：每一位是一个**类别分布**
+ *   （该位开出哪个数字），所以逐位 softmax；再由 `normalizeSlices` 逐位 L1。
  */
 export function normalizeLogits(logits: number[], shape: ScoreShape, temperature: number): number[] {
   const temp = Math.max(temperature, 1e-5);
   if (!isPositional(shape)) {
-    const maxLogit = Math.max(...logits);
-    const scaled = logits.map((value) => value / temp);
-    const expVals = scaled.map((value) => Math.exp(value - maxLogit));
-    const sumExp = expVals.reduce((a, b) => a + b, 0);
-    return expVals.map((value) => value / sumExp);
+    // 袋模型：模型输出已经是概率；温度作用在 logit 上再压回 sigmoid，
+    // 口径与按位路径「logits → softmax」一致（T=1 时恒等）。
+    const eps = 1e-6;
+    return logits.map((p) => {
+      const clamped = Math.min(1 - eps, Math.max(eps, p));
+      const logit = Math.log(clamped / (1 - clamped));
+      return 1 / (1 + Math.exp(-logit / temp));
+    });
   }
 
   const out = new Array(shape.flatSize).fill(0);
@@ -172,4 +188,43 @@ export function straightHitCount(predicted: readonly number[], actual: readonly 
     if (predicted[index] === actual[index]) hits += 1;
   }
   return hits;
+}
+
+/**
+ * 一注的**期望命中个数**（按模型给的每号概率算）。
+ *
+ * 这就是「80 选 10，命中 20 个号里的几个」的量化答案：
+ *   · 袋模型（快乐8 / 双色球 / 大乐透 / 七乐彩）：
+ *     Σ 这一注号码各自的开出概率 —— 概率之和 ≈ 一期号码个数，
+ *     所以选 10 个号的期望命中大约在 2.5 上下（随机基准）。
+ *   · 按位模型（3D / 排列3 / 排列5 / 七星彩）：
+ *     Σ 每一位该位数字的概率（各位是类别分布，和为 1）。
+ *
+ * @param combo      这一注的号码（按位时有序）
+ * @param scores     分数向量（袋模型：长度 = 号码池；按位：positions × 号码池）
+ * @param shape      分数向量的形状
+ * @param mainMin    号码下界（数字型彩种为 0）
+ */
+export function expectedHitsForCombo(
+  combo: readonly number[],
+  scores: readonly number[],
+  shape: ScoreShape,
+  mainMin: number,
+): number {
+  if (combo.length === 0 || scores.length === 0) return 0;
+  let total = 0;
+  if (isPositional(shape)) {
+    for (let position = 0; position < combo.length; position++) {
+      const number = combo[position]!;
+      const index = flatIndexOf(position + 1, number - mainMin + 1, shape);
+      const value = scores[index];
+      total += typeof value === 'number' && Number.isFinite(value) ? value : 0;
+    }
+    return total;
+  }
+  for (const number of combo) {
+    const value = scores[number - mainMin];
+    total += typeof value === 'number' && Number.isFinite(value) ? value : 0;
+  }
+  return total;
 }

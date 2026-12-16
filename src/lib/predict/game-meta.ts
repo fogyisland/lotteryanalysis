@@ -71,6 +71,19 @@ function metaOf(code: LotteryGameCode): GameMeta {
 }
 
 /** 8 个彩种的预测元数据。键与彩票目录一一对应。 */
+/**
+ * 一注几个号（投注口径）。
+ *
+ * 快乐8 每期开 20 个号，但**一注**只能选 1–10 个（选十中十 500 万）——
+ * 目录里的 mainPick 是**开奖**个数，直接拿来出注会给出「选 20 个号」这种
+ * 规则上买不到的票。所以这类彩种按玩法出注，其余彩种就是 mainPick。
+ */
+export function resolveBetPickCount(meta: GameMeta, requested?: number): number {
+  if (!meta.pickOptions || meta.pickOptions.length === 0) return meta.mainPick;
+  if (requested !== undefined && meta.pickOptions.includes(requested)) return requested;
+  return meta.defaultPick;
+}
+
 export const GAME_META: Record<LotteryGameCode, GameMeta> = {
   ssq: metaOf('ssq'),
   '3d': metaOf('3d'),

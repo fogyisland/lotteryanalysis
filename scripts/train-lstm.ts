@@ -23,7 +23,7 @@ import { createWriteStream, type WriteStream } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { setPriority } from 'node:os';
 import { loadEnvFiles, PLATFORM_ENV_FILE } from '../src/lib/mcp/load-env';
-import { GAME_META } from '../src/lib/predict/game-meta';
+import { GAME_META, resolveBetPickCount } from '../src/lib/predict/game-meta';
 import { getTrustedHistoryFrom } from '../src/lib/lottery/catalog';
 import {
   MODELS_DIR,
@@ -294,29 +294,51 @@ function buildWindows(draws: number[][], maxNum: number, positions: number): Win
 }
 
 /**
- * 用模型在留出集上算 Brier 校准分（越小越好）。
+ * 留出集上的评估结果。
  *
- * 与线上推理同一套口径：模型输出是 logits，先按形状归一化（按位模型逐位
- * softmax）再与真实号码比对，这样「训练时的取舍」和「用户看到的融合」
- * 衡量的是同一件事。
+ * · `brier`：逐号概率与真实号码的均方误差（越小越准，衡量**校准**）。
+ * · `expectedHits`：按模型概率选一注，**期望能命中几个号** ——
+ *   这就是「快乐8 选 10 个号、命中 20 个里的几个」的量化口径，
+ *   随机选的基准是 k × (一期开号数 / 号码池大小)（快乐8 选十 = 2.5）。
+ * · `actualHits`：同样这一注在留出集上**实际**命中了几个号（噪声大，
+ *   但能看出模型是不是真的比随机好）。
  */
-async function modelHoldoutBrier(
+interface HoldoutMetrics {
+  brier: number | null;
+  expectedHits: number | null;
+  actualHits: number | null;
+  samples: number;
+}
+
+/**
+ * 用模型在留出集上算 Brier 校准分 + 玩法口径的命中指标。
+ *
+ * 与线上推理同一套口径：模型输出先按形状归一化（按位模型逐位 softmax，
+ * 袋模型保留每号概率）再与真实号码比对，这样「训练时的取舍」和
+ * 「用户看到的融合」衡量的是同一件事。
+ */
+async function modelHoldoutMetrics(
   model: LayersModel,
   xVal: Tensor,
   draws: number[][],
   firstLabelIndex: number,
   maxNum: number,
   positions: number,
-): Promise<number | null> {
+  betPick: number,
+): Promise<HoldoutMetrics> {
   const shape = scoreShape(maxNum, positions);
   const raw = model.predict(xVal);
   const tensor = Array.isArray(raw) ? raw[0] : raw;
-  if (!tensor) return null;
+  if (!tensor) return { brier: null, expectedHits: null, actualHits: null, samples: 0 };
 
   try {
     const rows = (await tensor.array()) as number[][];
-    if (!Array.isArray(rows) || rows.length === 0) return null;
-    let sum = 0;
+    if (!Array.isArray(rows) || rows.length === 0) {
+      return { brier: null, expectedHits: null, actualHits: null, samples: 0 };
+    }
+    let brierSum = 0;
+    let expectedSum = 0;
+    let actualSum = 0;
     let counted = 0;
     for (let i = 0; i < rows.length; i++) {
       const actual = draws[firstLabelIndex + i];
@@ -325,13 +347,53 @@ async function modelHoldoutBrier(
         ? rows[i]!.slice(0, shape.flatSize)
         : rows[i]!.slice(1, maxNum + 1);
       const probs = normalizeLogits(slice, shape, 1.0);
-      sum += brierScoreShaped(probs, actual, shape);
+      brierSum += brierScoreShaped(probs, actual, shape);
       counted += 1;
+
+      if (positions > 1) {
+        // 按位直选：每位取概率最大的那个数字
+        let expected = 0;
+        let hits = 0;
+        for (let position = 0; position < positions; position++) {
+          const start = position * shape.poolSize;
+          const sliceProbs = probs.slice(start, start + shape.poolSize);
+          let bestIndex = 0;
+          for (let j = 1; j < sliceProbs.length; j++) {
+            if (sliceProbs[j]! > sliceProbs[bestIndex]!) bestIndex = j;
+          }
+          expected += sliceProbs[bestIndex]!;
+          if (actual[position] === bestIndex + 1) hits += 1;
+        }
+        expectedSum += expected;
+        actualSum += hits;
+      } else {
+        // 袋模型：取概率最高的一注（k 个号）
+        const order = probs
+          .map((score, index) => ({ score, index }))
+          .sort((a, b) => b.score - a.score)
+          .slice(0, Math.max(1, betPick));
+        let expected = 0;
+        let hits = 0;
+        const actualSet = new Set(actual);
+        for (const item of order) {
+          expected += item.score;
+          if (actualSet.has(item.index + 1)) hits += 1;
+        }
+        expectedSum += expected;
+        actualSum += hits;
+      }
     }
-    if (counted === 0) return null;
-    const average = sum / counted;
-    // NaN/Inf 说明模型发散（权重损坏）—— 不能当成「评估通过」。
-    return Number.isFinite(average) ? average : null;
+    if (counted === 0) {
+      return { brier: null, expectedHits: null, actualHits: null, samples: 0 };
+    }
+    const brier = brierSum / counted;
+    return {
+      // NaN/Inf 说明模型发散（权重损坏）—— 不能当成「评估通过」。
+      brier: Number.isFinite(brier) ? brier : null,
+      expectedHits: expectedSum / counted,
+      actualHits: actualSum / counted,
+      samples: counted,
+    };
   } finally {
     tensor.dispose();
   }
@@ -365,6 +427,10 @@ interface PromoteParams {
   currentModelPath: string;
   candidateArch: 'bag' | 'positional';
   candidateBrier: number | null;
+  /** 候选模型在留出集上的期望命中（一注平均能中几个号）。 */
+  candidateExpectedHits?: number | null;
+  /** 一注几个号（玩法口径；快乐8 按选几来）。缺省 = 目录里的注数。 */
+  betPick?: number;
   xValTensor: Tensor;
   draws: number[][];
   firstValLabelIndex: number;
@@ -411,17 +477,18 @@ export async function shouldPromote(params: PromoteParams): Promise<boolean> {
     return true;
   }
 
-  let currentBrier: number | null = null;
+  let currentMetrics: HoldoutMetrics | null = null;
   try {
     const currentModel = await loadLayersModelFromFile(params.currentModelPath);
     try {
-      currentBrier = await modelHoldoutBrier(
+      currentMetrics = await modelHoldoutMetrics(
         currentModel,
         params.xValTensor,
         params.draws,
         params.firstValLabelIndex,
         params.maxNum,
         params.positions,
+        params.betPick ?? 1,
       );
     } finally {
       currentModel.dispose();
@@ -432,16 +499,34 @@ export async function shouldPromote(params: PromoteParams): Promise<boolean> {
   }
 
   const candidateBrier = params.candidateBrier;
+  const currentBrier = currentMetrics?.brier ?? null;
   if (currentBrier === null) {
     console.log('[train-lstm] 当前模型留出集评估无结果，晋升候选模型');
     return true;
   }
 
+  // 晋升判据：**先看玩法口径的期望命中**，再看 Brier。
+  //
+  // 为什么以期望命中为主：用户要的是「选 k 个号能中几个」，
+  // 期望命中正是这个口径（按模型概率算，样本噪声小）；
+  // Brier 衡量的是概率校准，作为并列时的取舍依据。
   const diff = candidateBrier - currentBrier;
+  const candidateExpected = params.candidateExpectedHits;
+  const currentExpected = currentMetrics?.expectedHits ?? null;
   console.log(
     `[train-lstm] 留出集 Brier：候选 ${candidateBrier.toFixed(6)}`
     + ` / 当前 ${currentBrier.toFixed(6)}（差 ${diff.toFixed(6)}）`,
   );
+  if (candidateExpected !== undefined && candidateExpected !== null && currentExpected !== null) {
+    console.log(
+      `[train-lstm] 留出集期望命中：候选 ${candidateExpected.toFixed(3)} 个`
+      + ` / 当前 ${currentExpected.toFixed(3)} 个`,
+    );
+    // 期望命中明显更好 → 晋升（哪怕 Brier 略差一点）；
+    // 明显更差 → 不晋升；持平 → 看 Brier。
+    if (candidateExpected > currentExpected + 1e-6) return true;
+    if (candidateExpected < currentExpected - 1e-6) return false;
+  }
   return diff <= 0;
 }
 
@@ -514,6 +599,10 @@ export async function trainOne(
   const epochs = options.epochs ?? DEFAULT_EPOCHS;
   const batchSize = options.batchSize ?? DEFAULT_BATCH_SIZE;
   const spec = resolveTrainZone(gameCode, options.zone ?? 'main');
+  // 一注几个号（玩法口径）：快乐8 按选几来（默认选十），特别号区就是该区的注数。
+  const betPick = spec.zone === 'special'
+    ? (getSpecialZone(gameCode)?.pickCount ?? 1)
+    : resolveBetPickCount(GAME_META[gameCode]);
 
   // 与推理端保持同一套索引空间：真实号码先映射到 1..N；
   // 数字型彩种（3D/排列3/排列5/七星彩）的 0 也必须保留。
@@ -783,15 +872,27 @@ export async function trainOne(
       fs.copyFileSync(tmpWeightsPath, historyWeightsPath(gameCode, version, spec.zone));
 
       // 候选模型的留出集校准分：与线上推理同一套口径（归一化后逐号 Brier）。
-      const candidateBrier = await modelHoldoutBrier(
-        model, xValTensor, draws, firstValLabelIndex, maxNum, positions,
+      // 留出集评估：校准分（Brier）+ 玩法口径的期望命中/实际命中。
+      const candidateMetrics = await modelHoldoutMetrics(
+        model, xValTensor, draws, firstValLabelIndex, maxNum, positions, betPick,
       );
+      const candidateBrier = candidateMetrics.brier;
+      if (candidateMetrics.expectedHits !== null) {
+        console.log(
+          `[train-lstm] 留出集（一注 ${betPick} 个号）：期望命中 `
+          + `${candidateMetrics.expectedHits.toFixed(3)} 个 / 实际命中 `
+          + `${candidateMetrics.actualHits?.toFixed(3) ?? '—'} 个`
+          + `（${candidateMetrics.samples} 期）`,
+        );
+      }
 
       // 晋升判定：留出集上不比当前模型差才替换 current。
       const promote = await shouldPromote({
         currentModelPath,
         candidateArch: positions > 1 ? 'positional' : 'bag',
         candidateBrier,
+        candidateExpectedHits: candidateMetrics.expectedHits,
+        betPick,
         xValTensor,
         draws,
         firstValLabelIndex,

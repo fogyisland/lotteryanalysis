@@ -126,6 +126,8 @@ export class DlProvider implements ScoringProvider {
     const N = maxNum;
     const positions = input.positions && input.positions > 1 ? input.positions : 1;
     const flatSize = positions * N;
+    // 一期开几个号（袋模型用它换算「每号开出来的概率」口径）。
+    const pickCount = Math.max(1, input.pickCount ?? 1);
 
     // Try lazy-load model
     if (!this.model && this.loadAttempts < MAX_LOAD_ATTEMPTS) {
@@ -151,7 +153,7 @@ export class DlProvider implements ScoringProvider {
         // 页面若还显示「深度学习模型 <版本号> 已加载」，用户会以为这一路在算 ——
         // 实际它是均匀分布（现场：数字型彩种的老袋模型）。
         this.degrade();
-        return this.uniformFallback(flatSize);
+        return this.uniformFallback(flatSize, positions, N, pickCount);
       }
 
       try {
@@ -198,7 +200,7 @@ export class DlProvider implements ScoringProvider {
             `[DlProvider ${this.gameCode}] ${check.reason} —— 按均匀分布参与融合`,
           );
           this.degrade();
-          return this.uniformFallback(flatSize);
+          return this.uniformFallback(flatSize, positions, N, pickCount);
         }
         return raw;
       } catch (e) {
@@ -210,7 +212,7 @@ export class DlProvider implements ScoringProvider {
     // 之前用随机 Dirichlet 采样，会让每次点击「生成号码分析」得到不同结果，
     // 在 30% 权重下相当于给推荐组合注入随机噪声。均匀分布代表「无信息」，
     // 至少保证同一份数据、同一套参数得到可复现的输出。
-    return this.uniformFallback(flatSize);
+    return this.uniformFallback(flatSize, positions, N, pickCount);
   }
 
   version(): string {
@@ -245,8 +247,21 @@ export class DlProvider implements ScoringProvider {
     this.model = null;
   }
 
-  private uniformFallback(N: number): number[] {
-    return new Array(N).fill(1 / N);
+  /**
+   * 「没有模型」时的替补分布。
+   *
+   * ⚠ 口径必须和其它分支一致，否则这一路的量级会差 k 倍
+   * （融合时被当成几乎没有信息 —— 训练了模型也看不出变化）：
+   *   · 袋模型：每个号码**开出来的概率** = 一期号码个数 / 号码池大小
+   *     （快乐8 = 20/80 = 0.25，合计 20；双色球 = 6/33，合计 6）。
+   *   · 按位模型：每位一个类别分布 → 该位内每号 1/号码池大小
+   *     （每位合计 1，后面 normalizeSlices 逐位归一时才是对的）。
+   */
+  private uniformFallback(flatSize: number, positions: number, poolSize: number, pickCount: number): number[] {
+    if (positions > 1) {
+      return new Array(flatSize).fill(1 / poolSize);
+    }
+    return new Array(flatSize).fill(pickCount / poolSize);
   }
 
   /** 缓存 key：路径 + 模型文件的 mtime/大小（重新训练后自然失效）。 */

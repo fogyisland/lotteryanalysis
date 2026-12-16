@@ -54,6 +54,8 @@ export async function adaptiveWeights(
   gamma: number,
   K: number,
   positions: number = 1,
+  /** 一期开几个号（袋模型的概率量级）；缺省 1。 */
+  pickCount: number = 1,
 ): Promise<ManualWeights> {
   if (gamma <= 0) throw new Error('adaptiveWeights: gamma must be > 0');
   if (K < 50) throw new Error('adaptiveWeights: K must be >= 50');
@@ -69,7 +71,9 @@ export async function adaptiveWeights(
 
   // DL: single inference on full history，先按统一温度标定成概率分布再算 Brier。
   // 模型输出是 logits，直接拿 logits 算 Brier 会得到无意义的负数误差。
-  const dlFullRaw = await providers.dl.score({ gameCode: gameCode as any, draws, maxNum, positions });
+  const dlFullRaw = await providers.dl.score({
+    gameCode: gameCode as any, draws, maxNum, positions, pickCount,
+  });
   const dlFullPred = normalizeLogits(dlFullRaw, shape, 1.0);
 
   for (let t = 1; t <= N; t++) {

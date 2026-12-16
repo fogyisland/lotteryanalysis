@@ -113,6 +113,13 @@ export default function PredictOutput({
               : '（该区尚无独立模型，两路融合）'}
           </span>
         )}
+        {result.expectedHits !== undefined && (
+          <span title="按模型给的每号概率算，这一注平均能命中几个号（括号里是随机选的基准）">
+            期望命中 {result.expectedHits.toFixed(2)} 个
+            {result.expectedHitsBaseline !== undefined
+              && `（随机基准 ${result.expectedHitsBaseline.toFixed(2)}）`}
+          </span>
+        )}
         {result.playMode && (
           <span>
             玩法：{result.playMode === 'straight' ? '直选（按位，排列一致才算中）' : '组选（不分位）'}
@@ -132,7 +139,18 @@ export default function PredictOutput({
       </div>
 
       <div className="section-heading">
-        <div><h2>排序靠前的组合</h2><p>根据当前配置的统计分数排序，不是中奖概率。</p></div>
+        <div>
+          <h2>排序靠前的组合</h2>
+          <p>
+            根据当前配置的统计分数排序，<strong>不是中奖概率</strong>。
+            {result.expectedHits !== undefined && (
+              <>
+                {' '}「期望命中」按模型给的每号概率算这一注平均能中几个号 ——
+                随机选的基准是「一注号数 × 每期开号数 / 号码池大小」。
+              </>
+            )}
+          </p>
+        </div>
         <button type="button" className="btn" onClick={copyText}>
           {copied ? '✓ 已复制' : '复制组合'}
         </button>
@@ -164,6 +182,14 @@ export default function PredictOutput({
               </div>
               <div className="combo-score">
                 <span className="combo-score-value">{c.finalScore.toFixed(3)}</span>
+                {c.expectedHits !== undefined && (
+                  <span
+                    className="combo-score-hits"
+                    title="按模型给的每号概率算，这一注期望能命中几个号（随机基准见下方说明）"
+                  >
+                    期望命中 {c.expectedHits.toFixed(2)} 个
+                  </span>
+                )}
                 <div className="combo-score-bar" aria-hidden="true">
                   <div className="combo-score-fill" style={{ width: `${scorePct}%` }} />
                 </div>
@@ -275,6 +301,11 @@ export default function PredictOutput({
                   <span className="ball special chip-ball" key={`${idx}-${n}`}>{pad(n)}</span>
                 ))}
               </strong>
+              {special.expectedHits !== undefined && (
+                <small title="按该区每号概率算，推荐的这注期望能命中几个号">
+                  期望命中 {special.expectedHits.toFixed(2)} 个
+                </small>
+              )}
             </span>
             <span className="predict-chip">样本 {special.correlation.totalDraws} 期</span>
             <span className="predict-chip">奇偶 {special.correlation.odd}:{special.correlation.even}</span>

@@ -49,7 +49,14 @@ export class BayesProvider implements ScoringProvider {
     const posterior = prior.map((p, i) => p * condPerI[i]);
     const sum = posterior.reduce((a, b) => a + b, 0);
     if (sum === 0) return new Array(N).fill(1 / N);
-    return posterior.map((p) => p / sum);
+    // 换算成「这个号开出来的概率」口径：份额 × 一期号码个数。
+    //
+    // 为什么：posterior 是「抽中的那个号是 i」的分布（和为 1）；
+    // 而我们要的是「i 出现在这一期的 k 个号里」的概率 ≈ k × 份额
+    // （不放回抽样的一阶近似，也是「选 k 个号」的期望命中 = k × 份额 的来源）。
+    // 不换算的话，后面算「选 10 个号期望命中几个」会小 k 倍（快乐8 差 20 倍）。
+    const pick = Math.max(1, input.pickCount ?? 1);
+    return posterior.map((p) => (p / sum) * pick);
   }
 
   /**

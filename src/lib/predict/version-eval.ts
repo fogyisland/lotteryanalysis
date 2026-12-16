@@ -67,7 +67,16 @@ export interface VersionPredictionInput {
   gameCode: GameCode;
   draws: number[][];
   maxNum: number;
+  /** 一注几个号（记录组合用）：快乐8 按玩法（选十 = 10）。 */
   pickCount: number;
+  /**
+   * 一期**开**几个号（概率量级用）：快乐8 每期开 20 个。
+   *
+   * 与 pickCount 是两回事 —— 记录里的组合按「一注几个号」，
+   * 而 provider 的概率口径按「一期开几个号」。
+   * 缺省 = pickCount。
+   */
+  drawPickCount?: number;
   /**
    * 当前模型的原始 logits —— 用来算当前模型的概率分布，避免重复推理。
    *
@@ -185,7 +194,8 @@ export async function recordVersionPredictions(
             gameCode: input.gameCode,
             draws: input.draws,
             maxNum: input.maxNum,
-            pickCount: input.pickCount,
+            // provider 用「一期开几个号」（概率量级），组合用「一注几个号」
+            pickCount: input.drawPickCount ?? input.pickCount,
             positions: input.positions,
           });
         } finally {

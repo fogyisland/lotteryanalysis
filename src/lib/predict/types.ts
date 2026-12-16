@@ -187,6 +187,16 @@ export interface TopCombination {
   finalScore: number;
   /** 与主号组合搭配的特别号（双色球蓝球 / 大乐透后区）。无特别号彩种缺省。 */
   special?: number[];
+  /**
+   * 这一注的**期望命中个数**（按模型给的每号概率算）。
+   *
+   * 袋模型：Σ 该注号码的开出概率（快乐8 选十 → 期望命中几个 20 个号里的号）。
+   * 按位模型：Σ 各位该位数字的概率。
+   *
+   * 这是「选 k 个号能中几个」这个口径的量化答案 —— 随机选的基准是
+   * k × (一期号码个数 / 号码池大小)（快乐8 选十 = 2.5）。
+   */
+  expectedHits?: number;
 }
 
 export interface PerNumberScore {
@@ -254,6 +264,11 @@ export interface SpecialResult {
   correlation: SpecialCorrelation;
   /** 特别号区独立训练出来的深度学习模型元数据；没有独立模型时为 null。 */
   dlModel?: ModelTrainingMeta | null;
+  /**
+   * 推荐的这注特别号的**期望命中个数**（按该区每号概率算）。
+   * 蓝球是 1 个号 → 就是「这个号开出来的概率」；大乐透后区是 2 个号 → 两个概率之和。
+   */
+  expectedHits?: number;
 }
 
 export interface CompoundBet {
@@ -331,6 +346,19 @@ export interface PredictResult {
    * 前端据此说明「结果来自哪次训练、那模型收敛到什么程度、数据到哪一期」。
    */
   dlModel: ModelTrainingMeta | null;
+  /**
+   * Top1 这一注的**期望命中个数**（按模型给的每号概率算）。
+   *
+   * 「80 选 10，命中 20 个号里的几个」的量化答案：
+   * 快乐8 选十随机选的基准是 2.5，模型给 2.8 就说明比随机好。
+   */
+  expectedHits?: number;
+  /**
+   * 随机选的期望命中基准（一注号数 × 每期开号数 / 号码池大小）。
+   * 快乐8 选十 = 2.5；双色球 = 6 × 6/33 ≈ 1.09。
+   * 按位彩种（3D / 排列3 / 排列5 / 七星彩）是 (1/号码池大小)^位数。
+   */
+  expectedHitsBaseline?: number;
 }
 
 export type PredictError =
