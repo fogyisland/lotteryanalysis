@@ -40,7 +40,28 @@ vi.mock('../../src/lib/auth/session', async (importOriginal) => {
   return { ...actual, createSession: vi.fn(async () => {}) };
 });
 
-const FRESH_DB = 'lottery_fresh_setup_test';
+// 每个用例用**自己的**库名 —— 不能固定名。
+//
+// 为什么：这个文件每个用例都会「DROP 掉同名库 → 再 CREATE 一个同名库」。
+// MySQL 5.7 在同名库被 DROP 后立刻重建时，服务端的数据字典缓存
+// （schema → share 的映射）不会马上失效 —— 表现是**新连接握手**时报
+// ER_BAD_DB_ERROR「Unknown database 'xxx'」，而同一时刻 SHOW DATABASES
+// 又能查到这个库（两个数据源互相矛盾），INFORMATION_SCHEMA.SCHEMATA 与
+// SHOW DATABASES 甚至会给出相反的答案。
+//
+// 实测（MySQL 5.7.44，本机）：第 1 轮连接正常，第 2、3 轮直接
+// 「Unknown database」；换成一个从未用过的库名就一切正常。
+// 同名 DROP+CREATE 之所以还能「看起来正常」，是因为轮次之间恰好有别的
+// 库操作把缓存刷掉了 —— 这就是它随机挂、且挂法各异的根本原因。
+//
+// 修法：库名带时间戳 + 随机后缀，跟 globalSetup 给共享库起名的做法一致
+// （那里本来就是为了「两个 vitest 实例并行不互相删库」才这么做的）。
+let FRESH_DB = '';
+
+function freshDbName(): string {
+  const rand = Math.floor(Math.random() * 1_000_000).toString(36).padStart(6, '0');
+  return `lottery_fresh_setup_${Date.now()}_${rand}`;
+}
 
 function fd(fields: Record<string, string>): FormData {
   const f = new FormData();
@@ -62,7 +83,11 @@ beforeEach(async () => {
     user: cfg.user ?? '',
     password: cfg.password ?? '',
   });
-  await adminPool.query(`DROP DATABASE IF EXISTS \`${FRESH_DB}\``);
+  // 兜底清理上一个用例留下的库（名字唯一，正常不会重名）
+  if (FRESH_DB) {
+    await adminPool.query(`DROP DATABASE IF EXISTS \`${FRESH_DB}\``).catch(() => undefined);
+  }
+  FRESH_DB = freshDbName();
   await adminPool.query(
     `CREATE DATABASE \`${FRESH_DB}\` DEFAULT CHARSET utf8mb4 COLLATE utf8mb4_unicode_ci`,
   );
