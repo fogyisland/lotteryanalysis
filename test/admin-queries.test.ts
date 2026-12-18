@@ -3,7 +3,9 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { getTestPool } from './setup.js';
 import { truncateAllTables } from './_lib/truncate.js';
 import { upsertGame } from '../src/lib/db/upsert.js';
-import { queryAdminListGames, queryRecentFetchTimes } from '../app/lib/admin-queries.js';
+import {
+  queryAdminListGames, queryRecentFetchTimes, queryRecentFetchTimesByGame,
+} from '../app/lib/admin-queries.js';
 
 beforeEach(async () => {
   await truncateAllTables(getTestPool());
@@ -72,5 +74,43 @@ describe('queryRecentFetchTimes', () => {
     // 第一行 fetched_at 必须最大（latest）
     const maxFetched = rows.map(r => r.fetched_at).reduce((a, b) => (a > b ? a : b));
     expect(rows[0]!.fetched_at).toBe(maxFetched);
+  });
+});
+
+describe('queryRecentFetchTimesByGame', () => {
+  beforeEach(async () => {
+    await truncateAllTables(getTestPool());
+    const pool = getTestPool();
+    await upsertGame(pool, { code: 'ssq', name: '双色球', source: 'cwl' });
+    await upsertGame(pool, { code: '3d', name: '福彩3D', source: 'zhcw' });
+  });
+
+  it('一次查询取回多个彩种：各自按 fetched_at 降序并截到 limit', async () => {
+    const pool = getTestPool();
+    await pool.query(
+      `INSERT INTO draws(game_code, issue, draw_date, numbers_main, numbers_special, fetched_at)
+       VALUES
+         ('ssq','2024001','2024-01-01','["01"]','["02"]','2024-01-01T10:00:00Z'),
+         ('ssq','2024002','2024-01-02','["03"]','["04"]','2024-01-01T10:00:00Z'),
+         ('ssq','2024003','2024-01-03','["05"]','["06"]','2024-01-03T10:00:00Z'),
+         ('ssq','2024004','2024-01-04','["07"]','["08"]','2024-01-04T10:00:00Z'),
+         ('3d','2024001','2024-01-01','["1"]','[]','2024-01-01T08:00:00Z')`,
+    );
+
+    const map = await queryRecentFetchTimesByGame(pool, ['ssq', '3d'], 2);
+    expect([...map.keys()].sort()).toEqual(['3d', 'ssq']);
+    expect(map.get('ssq')).toEqual([
+      { fetched_at: '2024-01-04T10:00:00Z', issues: 1 },
+      { fetched_at: '2024-01-03T10:00:00Z', issues: 1 },
+    ]);
+    expect(map.get('3d')).toEqual([{ fetched_at: '2024-01-01T08:00:00Z', issues: 1 }]);
+    // 与单彩种口径一致
+    expect(map.get('ssq')).toEqual(await queryRecentFetchTimes(pool, 'ssq', 2));
+  });
+
+  it('空彩种列表返回空 Map；没有开奖记录的彩种不出现在结果里', async () => {
+    const pool = getTestPool();
+    expect((await queryRecentFetchTimesByGame(pool, [])).size).toBe(0);
+    expect((await queryRecentFetchTimesByGame(pool, ['ssq', '3d'])).size).toBe(0);
   });
 });

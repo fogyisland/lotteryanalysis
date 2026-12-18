@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
-import { getActiveSession } from '@/src/lib/auth/session';
+import { getActiveSessionCached } from '@/app/lib/session';
 import { pool } from '@/src/lib/db/client';
 import { getPredictRun } from '@/src/lib/predict/history';
 import {
@@ -28,7 +28,7 @@ export default async function PredictRunDetailPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const session = await getActiveSession();
+  const session = await getActiveSessionCached();
   if (!session) redirect('/admin/login');
 
   const runId = Number(id);

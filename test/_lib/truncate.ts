@@ -20,6 +20,7 @@ const TABLES = [
   'games',
   'collect_plans',
   'train_plans',
+  'train_queue',
   'model_predictions',
   // predict_runs 早先漏了：predictAction 的测试会写它，行会漏到别的文件里
   // （清库是全库共享的，漏清 = 跨文件串数据）。

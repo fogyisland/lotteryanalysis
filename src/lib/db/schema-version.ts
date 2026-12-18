@@ -28,7 +28,7 @@ import type { Db } from './client';
  * 没抬号的话，结构虽然被自动补上了，但版本页显示的仍是旧版本 ——
  * 运营看不出「这个库已经被更新过了」。
  */
-export const APP_SCHEMA_VERSION = '2026-12-13';
+export const APP_SCHEMA_VERSION = '2026-12-18';
 
 /** 记录结构版本的表（由 SCHEMA 建出来）。 */
 export const SCHEMA_MIGRATIONS_TABLE = 'schema_migrations';

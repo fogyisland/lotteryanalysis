@@ -1,10 +1,13 @@
 import '../_lib/mock-client.js';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as session from '../../src/lib/auth/session';
 import * as runner from '../../src/lib/train/runner';
 import * as trainDb from '../../src/lib/train/db';
 import * as plans from '../../src/lib/train/plans';
 import * as auditMod from '../../src/lib/audit';
+import { getTestPool } from '../setup.js';
+import { truncateAllTables } from '../_lib/truncate.js';
+import { enqueueSequentialTraining, listActiveTrainQueue, sequentialTrainingTargets } from '../../src/lib/train/queue';
 
 vi.mock('next/cache', () => ({ revalidatePath: () => {} }));
 
@@ -231,5 +234,104 @@ describe('cancelTrainAction', () => {
     const { cancelTrainAction } = await import('../../app/admin/(authed)/train/actions');
     expect(await cancelTrainAction('job-1')).toEqual({ ok: false, error: 'kill_failed' });
     expect(cancelRow).not.toHaveBeenCalled();
+  });
+});
+
+describe('startTrainQueueAction（按顺序训练全部模型）', () => {
+  beforeEach(async () => {
+    await truncateAllTables(getTestPool());
+  });
+
+  it('未登录返回 no_session', async () => {
+    vi.spyOn(session, 'getSession').mockResolvedValue(undefined);
+    const { startTrainQueueAction } = await import('../../app/admin/(authed)/train/actions');
+    expect(await startTrainQueueAction({ epochs: 30 })).toEqual({ ok: false, error: 'no_session' });
+  });
+
+  it('普通成员返回 forbidden', async () => {
+    vi.spyOn(session, 'getSession').mockResolvedValue(MEMBER);
+    const { startTrainQueueAction } = await import('../../app/admin/(authed)/train/actions');
+    expect(await startTrainQueueAction({ epochs: 30 })).toEqual({ ok: false, error: 'forbidden' });
+  });
+
+  it('轮数越界返回 invalid_epochs，且不入队', async () => {
+    vi.spyOn(session, 'getSession').mockResolvedValue(ADMIN);
+    const { startTrainQueueAction } = await import('../../app/admin/(authed)/train/actions');
+    expect(await startTrainQueueAction({ epochs: 0 })).toEqual({ ok: false, error: 'invalid_epochs' });
+    expect(await listActiveTrainQueue()).toHaveLength(0);
+  });
+
+  it('预设不存在返回 unknown_plan', async () => {
+    vi.spyOn(session, 'getSession').mockResolvedValue(ADMIN);
+    vi.spyOn(plans, 'getTrainPlan').mockResolvedValue(null);
+    const { startTrainQueueAction } = await import('../../app/admin/(authed)/train/actions');
+    expect(await startTrainQueueAction({ planCode: 'nope' })).toEqual({ ok: false, error: 'unknown_plan' });
+  });
+
+  it('已有队列在进行时返回 queue_active', async () => {
+    vi.spyOn(session, 'getSession').mockResolvedValue(ADMIN);
+    await enqueueSequentialTraining({ epochs: 30, batchSize: 32, planCode: null, triggerUserId: 1 });
+    const { startTrainQueueAction } = await import('../../app/admin/(authed)/train/actions');
+    expect(await startTrainQueueAction({ epochs: 30 })).toEqual({ ok: false, error: 'queue_active' });
+  });
+
+  it('成功入队并立刻启动第一个任务，写审计', async () => {
+    vi.spyOn(session, 'getSession').mockResolvedValue(ADMIN);
+    const spawn = vi.spyOn(runner, 'spawnTrain').mockResolvedValue({
+      jobUuid: 'queue-job-1', pid: 1, logPath: '/x',
+    });
+    const audit = vi.spyOn(auditMod, 'writeAudit').mockResolvedValue(undefined);
+    const { startTrainQueueAction } = await import('../../app/admin/(authed)/train/actions');
+
+    const result = await startTrainQueueAction({ epochs: 45 });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.enqueued).toBe(sequentialTrainingTargets().length);
+    expect(result.firstJobUuid).toBe('queue-job-1');
+    expect(spawn).toHaveBeenCalledWith(expect.objectContaining({
+      gameCode: sequentialTrainingTargets()[0]!.gameCode,
+      zone: 'main',
+      epochs: 45,
+      trigger: 'manual',
+      triggerUserId: 1,
+    }));
+    expect(audit).toHaveBeenCalled();
+    const active = await listActiveTrainQueue();
+    expect(active[0]).toMatchObject({ status: 'running', jobUuid: 'queue-job-1' });
+  });
+});
+
+describe('cancelTrainQueueAction', () => {
+  beforeEach(async () => {
+    await truncateAllTables(getTestPool());
+  });
+
+  it('未登录返回 no_session', async () => {
+    vi.spyOn(session, 'getSession').mockResolvedValue(undefined);
+    const { cancelTrainQueueAction } = await import('../../app/admin/(authed)/train/actions');
+    expect(await cancelTrainQueueAction()).toEqual({ ok: false, error: 'no_session' });
+  });
+
+  it('作废未开始的任务，并取消正在跑的那个', async () => {
+    vi.spyOn(session, 'getSession').mockResolvedValue(ADMIN);
+    vi.spyOn(auditMod, 'writeAudit').mockResolvedValue(undefined);
+    vi.spyOn(trainDb, 'getTrainJob').mockResolvedValue(trainJob());
+    const kill = vi.spyOn(runner, 'cancelTrainByPid').mockReturnValue(true);
+    const cancelRow = vi.spyOn(trainDb, 'cancelTrainJobRow').mockResolvedValue(true);
+
+    const { items } = await enqueueSequentialTraining({
+      epochs: 30, batchSize: 32, planCode: null, triggerUserId: 1,
+    });
+    // 假装第一项已经在跑（队列项 + 任务行）
+    await getTestPool().query(
+      `UPDATE train_queue SET status = 'running', job_uuid = 'job-1' WHERE id = ?`,
+      [items[0]!.id],
+    );
+
+    const { cancelTrainQueueAction } = await import('../../app/admin/(authed)/train/actions');
+    expect(await cancelTrainQueueAction()).toEqual({ ok: true, cancelled: items.length });
+    expect(kill).toHaveBeenCalledWith(12345);
+    expect(cancelRow).toHaveBeenCalledWith('job-1', expect.any(String));
+    expect(await listActiveTrainQueue()).toHaveLength(0);
   });
 });

@@ -1,8 +1,7 @@
 import type { ReactNode } from 'react';
 import type { Metadata } from 'next';
 import './globals.css';
-import { pool } from '../src/lib/db/client';
-import { getSiteConfig } from '../src/lib/settings';
+import { getSiteConfigCached } from './lib/site';
 
 /**
  * 字体策略：使用系统字体栈而非 next/font/google。
@@ -18,7 +17,8 @@ import { getSiteConfig } from '../src/lib/settings';
  * 数据库连不上时（还没初始化）回退到默认名，页面照常渲染。
  */
 export async function generateMetadata(): Promise<Metadata> {
-  const site = await getSiteConfig(pool);
+  // 同一请求内只查一次库（各分区布局 / 登录页也读站点名，见 app/lib/site.ts）。
+  const site = await getSiteConfigCached();
   const name = site.name || '洛书数洛';
   const tagline = site.tagline || '九宫数理，洛书之美';
   return {

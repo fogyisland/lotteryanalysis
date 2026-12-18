@@ -2,11 +2,14 @@
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { cancelTrainAction, startTrainAction, startTrainByPlanAction } from './actions';
+import {
+  cancelTrainAction, cancelTrainQueueAction, startTrainAction, startTrainByPlanAction, startTrainQueueAction,
+} from './actions';
 import type { TrainActionError } from './actions';
 import type { TrainJob } from '../../../../src/lib/train/db';
 import { MAX_EPOCHS, MIN_EPOCHS } from '../../../../src/lib/train/args';
 import { jobDuration } from '../../../../src/lib/jobs/status';
+import type { StatusBadge } from '../../../../src/lib/jobs/status';
 import { trainStatusBadge } from './status';
 import { FORCE_PURE_JS_ENV } from '../../../../src/lib/predict/backend-env';
 import type { ModelTrainingMeta } from '../../../../src/lib/predict/types';
@@ -57,6 +60,37 @@ export interface TrainBackendView {
   reason: string | null;
 }
 
+/** 顺序训练队列项的状态（与 src/lib/train/queue.ts 的 TrainQueueStatus 一致）。 */
+export type TrainQueueItemStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
+
+/** 顺序训练队列项（服务端映射好的展示形状；这里不 import 服务端模块）。 */
+export interface TrainQueueItemView {
+  id: number;
+  gameCode: string;
+  gameName: string;
+  zone: 'main' | 'special';
+  status: TrainQueueItemStatus;
+  jobUuid: string | null;
+  error: string | null;
+}
+
+/** 最近一批「按顺序训练」的队列。 */
+export interface TrainQueueView {
+  runId: string | null;
+  items: TrainQueueItemView[];
+}
+
+/** 队列项状态 → 徽标；沿用任务中心的 .job-status 配色。 */
+function queueStatusBadge(status: TrainQueueItemStatus): StatusBadge {
+  switch (status) {
+    case 'queued': return { className: 'job-status pending', label: '排队中' };
+    case 'running': return { className: 'job-status running', label: '训练中' };
+    case 'done': return { className: 'job-status done', label: '已完成' };
+    case 'failed': return { className: 'job-status failed', label: '失败' };
+    case 'cancelled': return { className: 'job-status cancelled', label: '已取消' };
+  }
+}
+
 const EPOCH_OPTIONS = [10, 30, 50, 100, 200];
 /** 超过这个轮数就二次确认（纯 JS 后端下 200 轮已经要几小时）。 */
 const LONG_RUN_EPOCHS = 200;
@@ -74,6 +108,7 @@ const ERROR_MESSAGES: Record<TrainActionError, string> = {
   not_running: '任务已经结束，无需取消。',
   kill_failed: '取消训练进程失败，请稍后重试。',
   invalid_params: '参数不合法，请检查输入。',
+  queue_active: '已有顺序训练在进行，请先停止或等它跑完。',
   unknown: '操作失败，请查看服务器日志。',
 };
 
@@ -102,6 +137,7 @@ export function TrainPanel({
   plans,
   backend,
   defaultEpochs,
+  queue,
 }: {
   games: TrainGameView[];
   jobs: TrainJob[];
@@ -114,6 +150,8 @@ export function TrainPanel({
    * 以前这里是写死的 100：刷新一次就回到 100，想用 30 轮每次都得重填。
    */
   defaultEpochs?: number;
+  /** 最近一批「按顺序训练」的队列（没有就为空）。 */
+  queue: TrainQueueView;
 }) {
   const router = useRouter();
   const [epochs, setEpochs] = useState(defaultEpochs ?? 100);
@@ -122,15 +160,40 @@ export function TrainPanel({
   const [notice, setNotice] = useState<string | null>(null);
   const [pendingKey, setPendingKey] = useState<string | null>(null);
   const [pendingCancel, setPendingCancel] = useState<string | null>(null);
+  /**
+   * 「已跑 X 分钟」用的当前时间。
+   *
+   * 不能在 render 里直接 `Date.now()`：服务端渲染与浏览器水合各算一次，值不同
+   * → hydration mismatch（React 会把整块面板丢掉重渲染）。挂载后再取真实时间，
+   * 之后每分钟刷新一次。
+   */
+  const [nowMs, setNowMs] = useState<number | null>(null);
+  useEffect(() => {
+    setNowMs(Date.now());
+    const timer = setInterval(() => setNowMs(Date.now()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
 
   const hasRunning = games.some((game) => game.runningJobUuid !== null)
     || jobs.some((job) => job.status === 'running' || job.status === 'pending');
 
+  // 顺序训练队列：还有排队中 / 训练中的项就算「进行中」。
+  const queueActive = queue.items.some(
+    (item) => item.status === 'queued' || item.status === 'running',
+  );
+  const queueDone = queue.items.filter((item) => item.status === 'done').length;
+  const queueFailed = queue.items.filter((item) => item.status === 'failed').length;
+  /** 一次全量顺序训练的任务数：每个彩种 1 个主号区 + 有特别号的再加 1 个。 */
+  const queueTotal = games.length + games.filter((game) => game.hasSpecial).length;
+  const [pendingQueue, setPendingQueue] = useState<'start' | 'stop' | null>(null);
+
+  // 有训练在跑、或者队列还没跑完 → 每 5 秒刷新。
+  // （队列里两个任务之间有最多 60 秒的空档：那时没有任务在跑，但队列还没结束。）
   useEffect(() => {
-    if (!hasRunning) return;
+    if (!hasRunning && !queueActive) return;
     const timer = setInterval(() => router.refresh(), POLL_MS);
     return () => clearInterval(timer);
-  }, [hasRunning, router]);
+  }, [hasRunning, queueActive, router]);
 
   const onStart = async (game: TrainGameView, zone: 'main' | 'special' = 'main'): Promise<void> => {
     if (pendingKey !== null || game.runningJobUuid !== null) return;
@@ -201,6 +264,67 @@ export function TrainPanel({
       setError(`请求失败：${requestError instanceof Error ? requestError.message : String(requestError)}`);
     } finally {
       setPendingCancel(null);
+    }
+  };
+
+  /** 「按顺序训练全部模型」：一次性入队，由调度器一个接一个推进。 */
+  const onStartQueue = async (): Promise<void> => {
+    if (pendingQueue !== null || queueActive) return;
+
+    const effectiveEpochs = planCode
+      ? (plans.find((plan) => plan.code === planCode)?.epochs ?? epochs)
+      : epochs;
+    const specialCount = queueTotal - games.length;
+    const confirmed = confirm(
+      `将按顺序重训全部模型，共 ${queueTotal} 个任务`
+      + `（${games.length} 个主号区 + ${specialCount} 个特别号区），每个 ${effectiveEpochs} 轮。\n\n`
+      + '已有模型会被覆盖；训练在后台独立进程执行，一个训完自动起下一个，'
+      + '关掉这个页面也会继续。\n\n'
+      + '确定开始？',
+    );
+    if (!confirmed) return;
+
+    setError(null);
+    setNotice(null);
+    setPendingQueue('start');
+    try {
+      const result = await startTrainQueueAction({ epochs, planCode: planCode || null });
+      if (result.ok) {
+        setNotice(
+          `已入队 ${result.enqueued} 个训练任务`
+          + (result.firstJobUuid ? '，第一个已启动。' : '，等待调度器启动（最多 1 分钟）。'),
+        );
+        router.refresh();
+      } else {
+        setError(errorText(result.error));
+      }
+    } catch (requestError) {
+      setError(`请求失败：${requestError instanceof Error ? requestError.message : String(requestError)}`);
+    } finally {
+      setPendingQueue(null);
+    }
+  };
+
+  /** 停止队列：未开始的全部作废，正在跑的那个任务一并取消。 */
+  const onStopQueue = async (): Promise<void> => {
+    if (pendingQueue !== null) return;
+    if (!confirm('停止顺序训练队列？\n\n未开始的任务全部作废，正在跑的那个任务会被取消。')) return;
+
+    setError(null);
+    setNotice(null);
+    setPendingQueue('stop');
+    try {
+      const result = await cancelTrainQueueAction();
+      if (result.ok) {
+        setNotice(`顺序训练队列已停止（${result.cancelled} 个任务作废）。`);
+        router.refresh();
+      } else {
+        setError(errorText(result.error));
+      }
+    } catch (requestError) {
+      setError(`请求失败：${requestError instanceof Error ? requestError.message : String(requestError)}`);
+    } finally {
+      setPendingQueue(null);
     }
   };
 
@@ -315,6 +439,67 @@ export function TrainPanel({
         </div>
       </div>
 
+      {/* 顺序训练：一次入队，调度器逐个推进（关掉页面也继续） */}
+      <section className="train-queue" aria-label="顺序训练">
+        <div className="train-queue-head">
+          <h2>顺序训练</h2>
+          <p>
+            按彩种顺序依次重训：每个彩种先主号区，有特别号的再特别号区
+            （共 {queueTotal} 个任务）。一个训完自动起下一个，关闭页面也会继续。
+          </p>
+        </div>
+        <div className="train-queue-actions">
+          <button
+            type="button"
+            className="btn btn-collect"
+            onClick={() => void onStartQueue()}
+            disabled={queueActive || pendingQueue !== null}
+          >
+            {pendingQueue === 'start' ? '入队中…' : '按顺序训练全部模型'}
+          </button>
+          {queueActive && (
+            <button
+              type="button"
+              className="btn"
+              onClick={() => void onStopQueue()}
+              disabled={pendingQueue !== null}
+            >
+              {pendingQueue === 'stop' ? '停止中…' : '停止队列'}
+            </button>
+          )}
+          {queue.items.length > 0 && (
+            <span className="train-queue-progress">
+              进度 {queueDone}/{queue.items.length}
+              {queueFailed > 0 ? ` · 失败 ${queueFailed}` : ''}
+            </span>
+          )}
+        </div>
+        {queue.items.length > 0 && (
+          <ol className="train-queue-list">
+            {queue.items.map((item) => {
+              const badge = queueStatusBadge(item.status);
+              return (
+                <li key={item.id} className="train-queue-item">
+                  <span className="train-queue-name">
+                    {item.gameName}
+                    <span className="train-queue-zone">
+                      {item.zone === 'special' ? '特别号区' : '主号区'}
+                    </span>
+                  </span>
+                  <span className={badge.className}>{badge.label}</span>
+                  {item.status === 'running' && item.jobUuid && (
+                    <a href={`/admin/train/${encodeURIComponent(item.jobUuid)}`}>日志</a>
+                  )}
+                  {item.error && item.status === 'failed' && (
+                    <span className="train-row-error" title={item.error}>{item.error}</span>
+                  )}
+                </li>
+              );
+            })}
+          </ol>
+        )}
+      </section>
+
       {error && <p className="collect-error train-message" role="alert">{error}</p>}
       {notice && <p className="train-notice train-message" role="status">{notice}</p>}
 
@@ -341,7 +526,9 @@ export function TrainPanel({
               </div>
               {isRunning && game.runningSince && (
                 <p className="train-card-running">
-                  已跑 {Math.max(0, Math.floor((Date.now() - Date.parse(game.runningSince)) / 60000))} 分钟
+                  已跑 {nowMs === null
+                    ? '…'
+                    : Math.max(0, Math.floor((nowMs - Date.parse(game.runningSince)) / 60000))} 分钟
                   {' · '}
                   <a href={`/admin/train/${encodeURIComponent(game.runningJobUuid ?? '')}`}>看日志</a>
                 </p>

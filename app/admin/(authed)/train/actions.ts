@@ -10,13 +10,16 @@ import {
 } from '../../../../src/lib/train/args';
 import { cancelTrainJobRow, getTrainJob } from '../../../../src/lib/train/db';
 import { cancelTrainByPid, spawnTrain, TrainRunningError } from '../../../../src/lib/train/runner';
+import {
+  cancelTrainQueue, enqueueSequentialTraining, pumpTrainQueue, TrainQueueActiveError,
+} from '../../../../src/lib/train/queue';
 import { getTrainPlan, isValidTrainParams, upsertTrainPlan, setTrainPlanEnabled } from '../../../../src/lib/train/plans';
-import { writeSetting } from '../../../../src/lib/settings';
+import { getTrainConfig, writeSetting } from '../../../../src/lib/settings';
 
 export type TrainActionError =
   | 'no_session' | 'forbidden' | 'unknown_game' | 'invalid_epochs' | 'unknown_plan'
   | 'job_running' | 'spawn_failed' | 'not_found' | 'not_running'
-  | 'kill_failed' | 'invalid_params' | 'unknown';
+  | 'kill_failed' | 'invalid_params' | 'queue_active' | 'unknown';
 
 export type StartTrainResult =
   | { ok: true; jobUuid: string }
@@ -24,6 +27,14 @@ export type StartTrainResult =
 
 export type CancelTrainResult =
   | { ok: true }
+  | { ok: false; error: TrainActionError };
+
+export type StartTrainQueueResult =
+  | { ok: true; runId: string; enqueued: number; firstJobUuid: string | null }
+  | { ok: false; error: TrainActionError };
+
+export type CancelTrainQueueResult =
+  | { ok: true; cancelled: number }
   | { ok: false; error: TrainActionError };
 
 export type SavePlanResult =
@@ -292,24 +303,39 @@ export async function toggleTrainPlanAction(
   }
 }
 
-export async function cancelTrainAction(jobUuid: string): Promise<CancelTrainResult> {  const guard = await requireAdminAction();
+/**
+ * 停掉一个训练任务：杀进程 + 落终态。
+ *
+ * 后台「取消」按钮与「停止顺序训练队列」共用这一份进程处理逻辑 ——
+ * 两边各写一遍的话，pid 为 null 的 pending 行、杀进程失败这些分支迟早会走偏。
+ */
+async function stopTrainJob(
+  jobUuid: string,
+  reason: string,
+): Promise<{ error: TrainActionError | null; gameCode: string | null }> {
+  const job = await getTrainJob(jobUuid);
+  if (!job) return { error: 'not_found', gameCode: null };
+  if (job.status !== 'running' && job.status !== 'pending') {
+    return { error: 'not_running', gameCode: job.gameCode };
+  }
+  if (job.pid !== null && !cancelTrainByPid(job.pid)) {
+    return { error: 'kill_failed', gameCode: job.gameCode };
+  }
+  // pending（pid 还没写回）也需要落终态，否则会一直挡住同彩种再次训练。
+  const cancelled = await cancelTrainJobRow(jobUuid, reason);
+  if (!cancelled) return { error: 'not_running', gameCode: job.gameCode };
+  return { error: null, gameCode: job.gameCode };
+}
+
+export async function cancelTrainAction(jobUuid: string): Promise<CancelTrainResult> {
+  const guard = await requireAdminAction();
   if (!guard.ok) return { ok: false, error: guard.error };
 
   if (!jobUuid) return { ok: false, error: 'not_found' };
-  const job = await getTrainJob(jobUuid);
-  if (!job) return { ok: false, error: 'not_found' };
-  if (job.status !== 'running' && job.status !== 'pending') {
-    return { ok: false, error: 'not_running' };
-  }
 
   try {
-    if (job.pid !== null) {
-      const killed = cancelTrainByPid(job.pid);
-      if (!killed) return { ok: false, error: 'kill_failed' };
-    }
-    // pending（pid 还没写回）也需要落终态，否则会一直挡住同彩种再次训练。
-    const cancelled = await cancelTrainJobRow(jobUuid, 'cancelled by admin');
-    if (!cancelled) return { ok: false, error: 'not_running' };
+    const { error, gameCode } = await stopTrainJob(jobUuid, 'cancelled by admin');
+    if (error) return { ok: false, error };
 
     await writeAudit(pool, {
       actorId: guard.session.userId,
@@ -317,13 +343,116 @@ export async function cancelTrainAction(jobUuid: string): Promise<CancelTrainRes
       action: 'model.train.cancel',
       targetType: 'train_job',
       targetId: jobUuid,
-      detail: `game=${job.gameCode}`,
+      detail: `game=${gameCode}`,
       ip: guard.ip,
     });
     revalidatePath('/admin/train');
     return { ok: true };
   } catch (error) {
     console.error('[train] 取消训练失败：', error);
+    return { ok: false, error: 'unknown' };
+  }
+}
+
+/**
+ * 「按顺序训练全部模型」：把 8 个主号区 + 4 个特别号区一次性入队，并立刻推进一步。
+ *
+ * 队列落库，由调度器每分钟推进（上一个训完自动起下一个）—— 关掉页面、重启服务
+ * 都不中断。参数与单彩种训练一致：选了预设就用预设的轮数/批大小，否则用传入的
+ * 轮数 + 「训练设置」里的默认批大小。
+ */
+export async function startTrainQueueAction(
+  input: { epochs?: number; planCode?: string | null },
+): Promise<StartTrainQueueResult> {
+  const guard = await requireAdminAction();
+  if (!guard.ok) return { ok: false, error: guard.error };
+
+  let epochs: number;
+  let batchSize: number;
+  let planCode: string | null = null;
+  if (input.planCode) {
+    const plan = await getTrainPlan(pool, input.planCode);
+    if (!plan) return { ok: false, error: 'unknown_plan' };
+    if (!isValidTrainParams(plan.epochs, plan.batchSize)) {
+      return { ok: false, error: 'invalid_epochs' };
+    }
+    epochs = plan.epochs;
+    batchSize = plan.batchSize;
+    planCode = plan.code;
+  } else {
+    const requested = Number(input.epochs);
+    if (!Number.isInteger(requested) || requested < MIN_EPOCHS || requested > MAX_EPOCHS) {
+      return { ok: false, error: 'invalid_epochs' };
+    }
+    epochs = requested;
+    batchSize = (await getTrainConfig(pool)).defaultBatchSize;
+  }
+
+  try {
+    const { runId, items } = await enqueueSequentialTraining({
+      epochs,
+      batchSize,
+      planCode,
+      triggerUserId: guard.session.userId,
+    });
+
+    // 立刻推一次：省掉最多 60 秒的等待。推不动也没关系（已入队，下一个 tick 会起）。
+    let firstJobUuid: string | null = null;
+    try {
+      firstJobUuid = (await pumpTrainQueue()).started?.jobUuid ?? null;
+    } catch (error) {
+      console.error('[train] 入队后立即启动失败（下一个调度 tick 会重试）：', error);
+    }
+
+    await writeAudit(pool, {
+      actorId: guard.session.userId,
+      actorEmail: guard.session.email,
+      action: 'model.train_queue.start',
+      targetType: 'train_queue',
+      targetId: runId,
+      detail: `tasks=${items.length} epochs=${epochs} batch=${batchSize}`
+        + (planCode ? ` plan=${planCode}` : ''),
+      ip: guard.ip,
+    });
+    revalidatePath('/admin/train');
+    return { ok: true, runId, enqueued: items.length, firstJobUuid };
+  } catch (error) {
+    if (error instanceof TrainQueueActiveError) {
+      return { ok: false, error: 'queue_active' };
+    }
+    console.error('[train] 入队顺序训练失败：', error);
+    return { ok: false, error: 'unknown' };
+  }
+}
+
+/** 停止顺序训练队列：未开始的全部作废，正在跑的那个任务一并取消。 */
+export async function cancelTrainQueueAction(): Promise<CancelTrainQueueResult> {
+  const guard = await requireAdminAction();
+  if (!guard.ok) return { ok: false, error: guard.error };
+
+  try {
+    const { cancelled, runningJobUuids } = await cancelTrainQueue();
+    const failures: string[] = [];
+    for (const jobUuid of runningJobUuids) {
+      const { error } = await stopTrainJob(jobUuid, '顺序训练队列已停止');
+      // not_running = 刚好自己结束了，不是失败。
+      if (error && error !== 'not_running') failures.push(`${jobUuid}:${error}`);
+    }
+
+    await writeAudit(pool, {
+      actorId: guard.session.userId,
+      actorEmail: guard.session.email,
+      action: 'model.train_queue.cancel',
+      targetType: 'train_queue',
+      targetId: runningJobUuids[0] ?? null,
+      detail: `cancelled=${cancelled} stopped=${runningJobUuids.length}`
+        + (failures.length > 0 ? ` failures=${failures.join(',')}` : ''),
+      ip: guard.ip,
+    });
+    revalidatePath('/admin/train');
+    return { ok: true, cancelled };
+  } catch (error) {
+    console.error('[train] 停止顺序训练队列失败：', error);
     return { ok: false, error: 'unknown' };
   }
 }

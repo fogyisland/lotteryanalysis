@@ -2,7 +2,7 @@
 import { Fragment } from 'react';
 import type { GameAdminRow } from '../lib/admin-queries';
 import { listArchives } from '../lib/archive';
-import { recentFetchTimes } from '../lib/db';
+import { recentFetchTimesByGame } from '../lib/db';
 import { ArchiveList } from './ArchiveList';
 import { CollectRowButton } from './CollectRowButton';
 import { FetchHistory } from './FetchHistory';
@@ -43,9 +43,8 @@ export async function AdminTable({ rows }: { rows: GameAdminRow[] }) {
       </div>
     );
   }
-  const fetchesByCode = Object.fromEntries(
-    await Promise.all(rows.map(async (r) => [r.code, await recentFetchTimes(r.code, 5)] as const)),
-  );
+  // 一次查询取回所有彩种的采集记录（早先是每个彩种一条 GROUP BY）。
+  const fetchesByCode = await recentFetchTimesByGame(rows.map((r) => r.code), 5);
   return (
     <div className="admin-table-wrap">
     <table className="draws table-cards">
@@ -64,7 +63,7 @@ export async function AdminTable({ rows }: { rows: GameAdminRow[] }) {
         {rows.map((r) => {
           const badge = statusBadge(r.last_fetched_at);
           const archives = listArchives(r.code);
-          const fetches = fetchesByCode[r.code] ?? [];
+          const fetches = fetchesByCode.get(r.code) ?? [];
           return (
             <Fragment key={r.code}>
               <tr>

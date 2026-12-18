@@ -20,6 +20,9 @@ export default function BaguaPanel({ gameCode }: { gameCode: string }) {
 
   useEffect(() => {
     if (!applicable) return;
+    // 切换彩种 / 组件卸载后，旧的异步结果不能再写 state（否则会用上一个彩种的
+    // 结果覆盖新的，或者在卸载后 setState）。
+    let cancelled = false;
     // Lazy-load BaguaProvider and compute
     (async () => {
       const { BaguaProvider } = await import('../../../../src/lib/predict/providers/BaguaProvider');
@@ -29,13 +32,18 @@ export default function BaguaPanel({ gameCode }: { gameCode: string }) {
       const maxNum = meta ? meta.mainMax - meta.mainMin + 1 : 10;
       const scores = await provider.score({ gameCode: gameCode as any, draws: [], maxNum });
       const top = provider.topPicks(scores, 3);
+      if (cancelled) return;
       setPicks({
         date: new Date().toLocaleString('zh-CN'),
         season: '当前节气',
         hour: '当前时辰',
         picks: top,
       });
-    })();
+    })().catch((error: unknown) => {
+      if (cancelled) return;
+      console.error('[bagua] 起卦计算失败：', error);
+    });
+    return () => { cancelled = true; };
   }, [gameCode, applicable, meta?.mainMin, meta?.mainMax]);
 
   if (!applicable) {
@@ -64,8 +72,8 @@ export default function BaguaPanel({ gameCode }: { gameCode: string }) {
       </p>
       <h3>Top picks (玄学推荐)</h3>
       <ol>
-        {picks.picks.map((p, i) => (
-          <li key={i}>
+        {picks.picks.map((p) => (
+          <li key={p.num}>
             {p.num} (能量分: {p.score.toFixed(2)})
           </li>
         ))}

@@ -6,9 +6,16 @@ import {
   countTrainJobsByStatus, listRecentTrainJobs, listRunningTrainJobs, reapDeadTrainJobs,
 } from '../../../../src/lib/train/db';
 import { listTrainPlans } from '../../../../src/lib/train/plans';
+import { listLatestTrainQueue } from '../../../../src/lib/train/queue';
 import { pool } from '../../../../src/lib/db/client';
 import { getTrainConfig } from '../../../../src/lib/settings';
-import { TrainPanel, type TrainGameView, type TrainPlanView, type TrainBackendView } from './TrainPanel';
+import {
+  TrainPanel,
+  type TrainGameView,
+  type TrainPlanView,
+  type TrainBackendView,
+  type TrainQueueView,
+} from './TrainPanel';
 import { nativeBackendInstalled, loadTf } from '../../../../src/lib/predict/tf';
 import { getModelStatus } from '../../../../src/lib/predict/model-status';
 
@@ -69,13 +76,28 @@ export default async function TrainPage({ searchParams }: TrainPageProps) {
   // 「模型迁移」页、预测参数与模型验证在「模型验证」页 —— 四件事各归各位。
   await searchParams;
 
-  const [runningJobs, recentJobs, stats, trainPlans, trainConfig] = await Promise.all([
+  const [runningJobs, recentJobs, stats, trainPlans, trainConfig, queueRows] = await Promise.all([
     listRunningTrainJobs(),
     listRecentTrainJobs(20),
     countTrainJobsByStatus(),
     listTrainPlans(pool),
     getTrainConfig(pool),
+    listLatestTrainQueue(),
   ]);
+
+  // 最近一批「按顺序训练」的队列（没有就为空）。页面每 5 秒自动刷新 → 进度是实时的。
+  const queue: TrainQueueView = {
+    runId: queueRows[0]?.runId ?? null,
+    items: queueRows.map((item) => ({
+      id: item.id,
+      gameCode: item.gameCode,
+      gameName: GAMES.find((game) => game.code === item.gameCode)?.name ?? item.gameCode,
+      zone: item.zone,
+      status: item.status,
+      jobUuid: item.jobUuid,
+      error: item.error,
+    })),
+  };
 
   const plans: TrainPlanView[] = trainPlans
     .filter((plan) => plan.enabled)
@@ -187,6 +209,7 @@ export default async function TrainPage({ searchParams }: TrainPageProps) {
         plans={plans}
         backend={backend}
         defaultEpochs={trainConfig.defaultEpochs}
+        queue={queue}
       />
 
       <p className="muted" style={{ marginTop: '18px' }}>

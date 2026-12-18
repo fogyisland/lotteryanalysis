@@ -1,8 +1,7 @@
 import type { ReactNode } from 'react';
 import { redirect } from 'next/navigation';
-import { getActiveSession } from '../../../src/lib/auth/session';
-import { pool } from '../../../src/lib/db/client';
-import { getSiteName } from '../../../src/lib/settings';
+import { getActiveSessionCached } from '../../lib/session';
+import { getSiteNameCached } from '../../lib/site';
 import { AdminSidebar } from '../AdminSidebar';
 
 export const metadata = {
@@ -11,12 +10,12 @@ export const metadata = {
 };
 
 export default async function AdminLayout({ children }: { children: ReactNode }) {
-  const session = await getActiveSession();
+  const session = await getActiveSessionCached();
   // proxy 已拦截；这里再做一次 defense in depth（含角色与强制下线校验）
   if (!session) redirect('/admin/login');
   if (session.role !== 'admin') redirect('/app?notice=admin_only');
 
-  const siteName = await getSiteName(pool);
+  const siteName = await getSiteNameCached();
 
   return (
     <div className="admin-shell">

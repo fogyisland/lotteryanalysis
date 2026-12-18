@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
-import { getActiveSession } from '@/src/lib/auth/session';
+import { getActiveSessionCached } from '@/app/lib/session';
 import { pool } from '@/src/lib/db/client';
 import { listPredictRuns, countPredictRuns, MAX_PREDICT_HISTORY } from '@/src/lib/predict/history';
 import { getDrawsForCompare, comparePrediction, type DrawForCompare } from '@/src/lib/predict/target';
@@ -63,7 +63,7 @@ async function loadActualDraws(
 }
 
 export default async function PredictionsPage({ searchParams }: PredictionsPageProps) {
-  const session = await getActiveSession();
+  const session = await getActiveSessionCached();
   if (!session) redirect('/admin/login');
 
   const params = await searchParams;

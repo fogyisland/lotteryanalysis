@@ -133,7 +133,12 @@ export async function readSetting<T>(
     const row = (rows as Array<{ value: string }>)[0];
     if (!row) return fallback;
     return parse(row.value);
-  } catch {
+  } catch (error) {
+    // 读不到就回落默认值（一个设置项读不出来不该让整页 500），但**必须留痕**：
+    // 早先这里静默吞掉一切 —— 数据库抖动 / 连接池耗尽时，告警、定时备份、代理
+    // 会悄悄退回默认值（告警关掉、备份停掉、采集改直连然后超时），运维在页面上
+    // 完全看不出来。现在至少日志里能看见是哪一项、为什么失败。
+    console.error(`[settings] 读取设置「${key}」失败，使用默认值：`, error);
     return fallback;
   }
 }
@@ -326,21 +331,17 @@ export async function getSiteConfig(db: Db): Promise<SiteConfig> {
   // 为什么：这个函数在根布局的 generateMetadata 里，**每个页面每个请求**都会
   // 调一次。数据库没配时每次查询都必然抛「Access denied for user ''」——
   // 那是「还没初始化」的正常状态，不是错误，不该刷屏。
-  // （「配了但连不上」是另一回事，那种仍要查、仍要报错 —— 见下面的 catch。）
   if (!isDbConfigured()) {
     return DEFAULTS.site;
   }
-  try {
-    return await readSetting(db, 'site', DEFAULTS.site, (raw) => {
-      const j = JSON.parse(raw) as { name?: string; tagline?: string };
-      const name = typeof j.name === 'string' && j.name.trim() !== '' ? j.name.trim() : DEFAULTS.site.name;
-      const tagline = typeof j.tagline === 'string' ? j.tagline.trim() : DEFAULTS.site.tagline;
-      return { name, tagline };
-    });
-  } catch (error) {
-    console.error('[settings] 读取站点配置失败，用默认值：', error);
-    return DEFAULTS.site;
-  }
+  // 「配了但连不上 / 值解析失败」由 readSetting 兜底：回落默认值并打日志
+  // （品牌名不能因为数据库暂时不可用就整个页面打不开）。
+  return readSetting(db, 'site', DEFAULTS.site, (raw) => {
+    const j = JSON.parse(raw) as { name?: string; tagline?: string };
+    const name = typeof j.name === 'string' && j.name.trim() !== '' ? j.name.trim() : DEFAULTS.site.name;
+    const tagline = typeof j.tagline === 'string' ? j.tagline.trim() : DEFAULTS.site.tagline;
+    return { name, tagline };
+  });
 }
 
 /** 只要网站名称（页面标题、品牌位用）。 */

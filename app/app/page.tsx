@@ -1,14 +1,14 @@
 import Link from 'next/link';
 import { GAMES } from '@/app/lib/games';
-import { gameSummary } from '@/app/lib/db';
+import { gameSummaries } from '@/app/lib/db';
 
 export const dynamic = 'force-dynamic';
 
 export default async function AppHome({ searchParams }: { searchParams: Promise<{ notice?: string }> }) {
   const { notice } = await searchParams;
-  const rows = await Promise.all(
-    GAMES.map(async (g) => ({ meta: g, summary: await gameSummary(g.code) })),
-  );
+  // 一次 GROUP BY 取回全部彩种的汇总（早先是 8 次全表聚合）。
+  const summaries = await gameSummaries();
+  const rows = GAMES.map((meta) => ({ meta, summary: summaries.get(meta.code) }));
   const totalDraws = rows.reduce((sum, r) => sum + (r.summary?.count ?? 0), 0);
   const covered = rows.filter((r) => (r.summary?.count ?? 0) > 0).length;
 

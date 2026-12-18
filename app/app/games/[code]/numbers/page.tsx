@@ -1,7 +1,7 @@
 import { notFound } from 'next/navigation';
 import Link from 'next/link';
 import { getGameMeta } from '@/app/lib/games';
-import { mainNumberFrequency, specialNumberFrequency, recentDraws, listShardDraws, countShardDraws } from '@/app/lib/db';
+import { numberFrequencies, recentDraws, listShardDraws, countShardDraws } from '@/app/lib/db';
 import { getAnalysisData } from '@/app/lib/analysis';
 import NumberChart from '@/app/game/[code]/NumberChart';
 import Numbers from '@/app/game/[code]/Numbers';
@@ -26,20 +26,27 @@ export default async function NumbersPage({ params, searchParams }: NumbersPageP
   const meta = getGameMeta(code);
   if (!meta) notFound();
 
-  const freq = await mainNumberFrequency(code, meta.mainMin, meta.mainMax);
-  const specialFreq = meta.specialRange
-    ? await specialNumberFrequency(code, meta.specialRange.min, meta.specialRange.max)
-    : null;
-  const analysis = await getAnalysisData(code, meta.mainMin, meta.mainMax, meta.specialRange?.min, meta.specialRange?.max);
-  const draws = await recentDraws(code, 50);
-  // 随机性体检：只看本彩种的数据（各彩种号码范围与玩法都不同，不能混算）
-  const randomness = await getRandomnessReport(pool, meta.code);
-  const trustedFrom = getTrustedHistoryFrom(meta.code);
-
   // 旧数据分片：保留备查，但不参与任何运算。完整列表在后台「数据管理」。
   const legacyShard = getDataShards(meta.code).find((s) => s.id === 'legacy') ?? null;
-  const legacyDraws = legacyShard ? await listShardDraws(meta.code, 'legacy', 30) : [];
-  const legacyCount = legacyShard ? await countShardDraws(meta.code, 'legacy') : 0;
+
+  // 五组查询互相独立：并行发出（连接池有 10 条连接，不再是「一条连接排队」）。
+  // 频次是全历史扫描、随机性体检要读 5000 期 —— 串行 await 时它们首尾相接，
+  // 是这个页面最主要的耗时来源。
+  const [frequencies, analysis, draws, randomness, legacy] = await Promise.all([
+    numberFrequencies(code, meta.mainMin, meta.mainMax, meta.specialRange ?? null),
+    getAnalysisData(code, meta.mainMin, meta.mainMax, meta.specialRange?.min, meta.specialRange?.max),
+    recentDraws(code, 50),
+    // 随机性体检：只看本彩种的数据（各彩种号码范围与玩法都不同，不能混算）
+    getRandomnessReport(pool, meta.code),
+    legacyShard
+      ? Promise.all([listShardDraws(meta.code, 'legacy', 30), countShardDraws(meta.code, 'legacy')])
+      : Promise.resolve(null),
+  ]);
+  const freq = frequencies.main;
+  const specialFreq = frequencies.special;
+  const legacyDraws = legacy?.[0] ?? [];
+  const legacyCount = legacy?.[1] ?? 0;
+  const trustedFrom = getTrustedHistoryFrom(meta.code);
 
   const numberCount = meta.mainMax - meta.mainMin + 1;
   const totalOccurrences = freq.reduce((s, r) => s + r.count, 0); // 每个号码被开出的次数之和

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { pool, type Db } from '../db/client';
+import { pool, tx, type Db } from '../db/client';
 import { firstRow, toMySQLDatetime } from '../db/util';
 
 export type JobStatus =
@@ -106,30 +106,67 @@ const COLUMN_MAP: Record<keyof JobStatusUpdate, string> = {
   error: 'error',
 };
 
-export async function insertJob(job: JobInsert): Promise<Job> {
-  await pool.query(
-    `INSERT INTO jobs (
+const JOB_INSERT_SQL = `INSERT INTO jobs (
        job_uuid, game_code, scope, batch_id, status,
        trigger_user_id, finished_at, pid, log_path,
        exit_code, error, options, started_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [
-      job.jobUuid, job.gameCode, job.scope, job.batchId, job.status,
-      job.triggerUserId, job.finishedAt, job.pid, job.logPath,
-      job.exitCode, job.error, JSON.stringify(job.options ?? {}),
-      // started_at 也由**应用**写（本地时区的墙上时间）。
-      //
-      // 为什么不能留给 MySQL 的 DEFAULT CURRENT_TIMESTAMP：那用的是
-      // **MySQL 服务器的时区**，而 finished_at 是应用写的本地时间 ——
-      // 两者不同步时，后台「耗时」列（started_at 与 finished_at 相减）
-      // 会整体偏一个时区差（容器 +08、MySQL UTC → 每个任务多显示 8 小时），
-      // 保留期清理的阈值也跟着偏。整张表统一用应用本地时区。
-      toMySQLDatetime(new Date().toISOString()),
-    ],
-  );
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+
+function jobInsertParams(job: JobInsert): Array<string | number | null> {
+  return [
+    job.jobUuid, job.gameCode, job.scope, job.batchId, job.status,
+    job.triggerUserId, job.finishedAt, job.pid, job.logPath,
+    job.exitCode, job.error, JSON.stringify(job.options ?? {}),
+    // started_at 也由**应用**写（本地时区的墙上时间）。
+    //
+    // 为什么不能留给 MySQL 的 DEFAULT CURRENT_TIMESTAMP：那用的是
+    // **MySQL 服务器的时区**，而 finished_at 是应用写的本地时间 ——
+    // 两者不同步时，后台「耗时」列（started_at 与 finished_at 相减）
+    // 会整体偏一个时区差（容器 +08、MySQL UTC → 每个任务多显示 8 小时），
+    // 保留期清理的阈值也跟着偏。整张表统一用应用本地时区。
+    toMySQLDatetime(new Date().toISOString()),
+  ];
+}
+
+export async function insertJob(job: JobInsert): Promise<Job> {
+  await pool.query(JOB_INSERT_SQL, jobInsertParams(job));
   const fetched = await getJob(job.jobUuid);
   if (!fetched) throw new Error('insertJob succeeded but getJob returned null');
   return fetched;
+}
+
+/**
+ * 「同一彩种同时只允许一个未结束的任务」—— 检查与插入必须**原子**。
+ *
+ * 早先是 `findRunningJobForGame` + `insertJob` 两条独立语句：后台按钮、MCP
+ * 触发与调度 tick 撞在一起时，两边都能通过检查 → 同一彩种起两个采集进程。
+ *
+ * 做法：在事务里先 `SELECT … FOR UPDATE` 锁住 games 表里该彩种那一行
+ * （它是一切任务的父行，锁住它就把**同一彩种**的并发触发串行化了；不同彩种
+ * 互不影响），再检查 + 插入。第二个并发请求会等锁释放，然后看到刚插入的
+ * 任务 → 返回 null。
+ *
+ * ⚠ games 行不存在时锁不住任何东西（不存在的行没有行锁）—— 生产里 games
+ * 每次启动都会 seed，这个前提成立；真缺了也只是退回「可能重复触发」。
+ *
+ * @returns 插入成功返回新任务；已有未结束任务时返回 null（调用方去查是哪个）。
+ */
+export async function insertJobIfNoneRunning(job: JobInsert): Promise<Job | null> {
+  return tx(async (conn) => {
+    await conn.query('SELECT code FROM games WHERE code = ? FOR UPDATE', [job.gameCode]);
+    const [running] = await conn.query(
+      `SELECT job_uuid FROM jobs
+        WHERE game_code = ? AND status IN ('pending', 'running') LIMIT 1`,
+      [job.gameCode],
+    );
+    if (firstRow<{ job_uuid: string }>(running)) return null;
+
+    await conn.query(JOB_INSERT_SQL, jobInsertParams(job));
+    const [fetched] = await conn.query('SELECT * FROM jobs WHERE job_uuid = ?', [job.jobUuid]);
+    const row = firstRow<JobRow>(fetched);
+    if (!row) throw new Error('insertJobIfNoneRunning: 插入成功但读不回刚写入的任务行');
+    return rowToJob(row);
+  });
 }
 
 export async function updateJobStatus(

@@ -25,6 +25,7 @@ export const EXPECTED_TABLES = [
   'audit_log',
   'collect_plans',
   'train_plans',
+  'train_queue',
   'model_predictions',
   'predict_runs',
   'mcp_tokens',

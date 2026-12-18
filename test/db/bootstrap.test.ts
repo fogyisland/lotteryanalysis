@@ -30,8 +30,9 @@ import {
 } from '../../src/lib/db/seed';
 
 /**
- * app/lib/db 的 readPool 是独立连接池（绑 MYSQL_DATABASE），不受 mock-client 影响。
- * 这里把它换成「返回空列表」，好让后台采集控制页走进「games 表为空 → 自动补齐」的分支。
+ * 把后台采集控制页的 `adminListGames` 换成「返回空列表」，好让它走进
+ * 「games 表为空 → 自动补齐」的分支（否则它读的是 mock-client 换上的测试库，
+ * 里面已经有数据，走不到那个分支）。
  */
 vi.mock('../../app/lib/db', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../app/lib/db')>();
@@ -101,7 +102,7 @@ describe('全新部署启动路径', () => {
       await bootstrapSchema(pool);
 
       const [tables] = await pool.query('SHOW TABLES');
-      expect(tables).toHaveLength(17);
+      expect(tables).toHaveLength(18);
       const [evalTables] = await pool.query(
         `SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES
           WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'model_forward_evaluations'`,
@@ -133,7 +134,8 @@ describe('全新部署启动路径', () => {
         special_count: 1,
         special_label: '特别号',
       });
-      expect(JSON.parse(String(qxc.rule_ranges))).toEqual({ sumRange: [0, 54], span: [0, 9] });
+      // 与 src/lib/lottery/catalog.ts 的 qxc.ruleRanges 一致（2020-10-11 改版后的口径）。
+      expect(JSON.parse(String(qxc.rule_ranges))).toEqual({ sumRange: [14, 40], span: [4, 9] });
 
       const ssq = (games as Array<Record<string, unknown>>).find((g) => g.code === 'ssq')!;
       expect(ssq).toMatchObject({

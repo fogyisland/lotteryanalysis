@@ -19,6 +19,8 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'logs.cleanup': '清理日志',
   'model.train': '启动模型训练',
   'model.train.cancel': '取消模型训练',
+  'model.train_queue.start': '启动顺序训练',
+  'model.train_queue.cancel': '停止顺序训练',
   'model.export': '导出模型',
   'model.import': '导入模型',
   'collect_plan_run': '采集计划刷新',

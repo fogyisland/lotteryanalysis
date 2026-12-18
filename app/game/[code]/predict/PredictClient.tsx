@@ -1,6 +1,7 @@
 'use client';
 
 import { useRef, useState } from 'react';
+import { predictAction } from './actions';
 import PredictForm from './PredictForm';
 import PredictOutput from './PredictOutput';
 import BaguaPanel from './BaguaPanel';
@@ -55,7 +56,8 @@ export default function PredictClient({
     setLoading(true);
     setError(null);
     try {
-      const { predictAction } = await import('./actions');
+      // 静态导入即可：'use server' 模块在客户端只有一个极小的 stub，真正的逻辑
+      // 在服务端。动态 import 只会让第一次点击多一次网络往返，没有分包收益。
       const res = await predictAction(gameCode as GameCode, config);
       if (res.ok) {
         setResult(res);
@@ -65,7 +67,10 @@ export default function PredictClient({
         setHistoryId(null);
         setError(res.error);
       }
-    } catch (e) {
+    } catch (error) {
+      // 异常（网络断开、Server Action 抛错）不能只显示一句「请求失败」就没了：
+      // 运维在浏览器控制台里至少要能看到原始错误。
+      console.error('[predict] 预测请求失败：', error);
       setResult(null);
       setHistoryId(null);
       setError('请求失败');

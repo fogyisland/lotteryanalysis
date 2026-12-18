@@ -1,6 +1,5 @@
 import { ImageResponse } from 'next/og';
-import { pool } from '../src/lib/db/client';
-import { getSiteConfig } from '../src/lib/settings';
+import { getSiteConfigCached } from './lib/site';
 
 export const alt = '洛书数洛 · 九宫数理，洛书之美';
 export const size = { width: 1280, height: 640 };
@@ -13,7 +12,7 @@ export const contentType = 'image/png';
 export const dynamic = 'force-dynamic';
 
 export default async function OpengraphImage() {
-  const site = await getSiteConfig(pool);
+  const site = await getSiteConfigCached();
   const siteName = site.name;
   const tagline = site.tagline;
   return new ImageResponse(

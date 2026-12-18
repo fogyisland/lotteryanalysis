@@ -1,7 +1,6 @@
 ﻿import { redirect } from 'next/navigation';
-import { pool } from '../../../src/lib/db/client';
 import { getSession } from '../../../src/lib/auth/session';
-import { getSiteName } from '../../../src/lib/settings';
+import { getSiteNameCached } from '../../lib/site';
 import { isSetupCompletedInEnvFile } from '../../../src/lib/db/setup-config';
 import { LoginForm } from './login-form';
 
@@ -66,7 +65,7 @@ export default async function LoginPage({
   // **不是**「users 表里有没有人」—— 向导第 ② 页刚建完管理员时初始化其实
   // 还没走完（网站名、历史数据都没导），用 countUsers 判会让这个提示提前消失。
   const needsSetup = !isSetupCompletedInEnvFile();
-  const siteName = await getSiteName(pool);
+  const siteName = await getSiteNameCached();
 
   return (
     <main className="login-shell">

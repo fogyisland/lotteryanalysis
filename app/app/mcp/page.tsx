@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
-import { getActiveSession } from '@/src/lib/auth/session';
+import { getActiveSessionCached } from '@/app/lib/session';
 import { pool } from '@/src/lib/db/client';
 import { listUserTokens, maxScopeForRole, type DbDate } from '@/src/lib/mcp/tokens';
 import { TokenManager } from './TokenManager';
@@ -15,7 +15,7 @@ function formatDateTime(value: DbDate | null): string {
 }
 
 export default async function McpTokensPage() {
-  const session = await getActiveSession();
+  const session = await getActiveSessionCached();
   if (!session) redirect('/admin/login');
 
   const tokens = await listUserTokens(pool, session.userId);

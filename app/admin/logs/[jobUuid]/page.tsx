@@ -1,9 +1,43 @@
 import { notFound, redirect } from 'next/navigation';
-import { readFile, stat } from 'node:fs/promises';
+import { open, stat } from 'node:fs/promises';
 import { getJob } from '../../../../src/lib/jobs/db';
 import { jobStatusBadge } from '../../../../src/lib/jobs/status';
 import { getActiveSession } from '../../../../src/lib/auth/session';
 import { LogStream } from './LogStream';
+
+export const dynamic = 'force-dynamic';
+
+/**
+ * 首屏最多带多少字节日志给客户端组件。
+ *
+ * 日志是**整个文件**读进来再序列化成 props 的 —— 全量回补 3.8 万期的任务日志
+ * 有几十 MB，一次请求就能把 Node 内存和 HTML 响应一起撑爆。这里只读文件末尾
+ * 200 KB（与训练日志页 MAX_LOG_BYTES 同一口径），实时流仍从文件末尾继续。
+ */
+const MAX_INITIAL_LOG_BYTES = 200 * 1024;
+
+/** 读文件末尾最多 MAX_INITIAL_LOG_BYTES 字节；被截断时丢掉开头的半行。 */
+async function readLogTail(
+  logPath: string,
+  size: number,
+): Promise<{ text: string; truncated: boolean }> {
+  const start = Math.max(0, size - MAX_INITIAL_LOG_BYTES);
+  const length = size - start;
+  const handle = await open(logPath, 'r');
+  try {
+    const buffer = Buffer.alloc(length);
+    const { bytesRead } = await handle.read(buffer, 0, length, start);
+    let text = buffer.subarray(0, bytesRead).toString('utf8');
+    if (start > 0) {
+      // 从文件中间开始读：第一行可能只剩半截（也可能切开了多字节字符），丢掉。
+      const firstNewline = text.indexOf('\n');
+      text = firstNewline >= 0 ? text.slice(firstNewline + 1) : '';
+    }
+    return { text, truncated: start > 0 };
+  } finally {
+    await handle.close();
+  }
+}
 
 export default async function LogPage({
   params,
@@ -18,17 +52,20 @@ export default async function LogPage({
   }
 
   const { jobUuid } = await params;
-  const job = (await getJob(jobUuid))!;
+  const job = await getJob(jobUuid);
   if (!job) notFound();
 
   let initialContent = '';
   let initialOffset = 0;
   let fileExists = false;
+  let truncated = false;
   try {
     const info = await stat(job.logPath);
     initialOffset = info.size;
     if (initialOffset > 0) {
-      initialContent = await readFile(job.logPath, 'utf8');
+      const tail = await readLogTail(job.logPath, info.size);
+      initialContent = tail.text;
+      truncated = tail.truncated;
       fileExists = true;
     }
   } catch {
@@ -55,6 +92,7 @@ export default async function LogPage({
         initialContent={initialContent}
         initialOffset={initialOffset}
         fileExists={fileExists}
+        truncated={truncated}
       />
     </section>
   );

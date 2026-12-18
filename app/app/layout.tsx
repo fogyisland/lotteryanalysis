@@ -1,8 +1,7 @@
 import type { ReactNode } from 'react';
 import { redirect } from 'next/navigation';
-import { getActiveSession } from '@/src/lib/auth/session';
-import { pool } from '@/src/lib/db/client';
-import { getSiteName } from '@/src/lib/settings';
+import { getActiveSessionCached } from '@/app/lib/session';
+import { getSiteNameCached } from '@/app/lib/site';
 import { PersonalNav } from './PersonalNav';
 
 export const metadata = {
@@ -11,11 +10,11 @@ export const metadata = {
 };
 
 export default async function AppLayout({ children }: { children: ReactNode }) {
-  const session = await getActiveSession();
+  const session = await getActiveSessionCached();
   // proxy 已在边缘拦截未登录；这里再做一次 defense in depth（含强制下线校验）
   if (!session) redirect('/admin/login');
 
-  const siteName = await getSiteName(pool);
+  const siteName = await getSiteNameCached();
 
   return (
     <div className="stage-shell">

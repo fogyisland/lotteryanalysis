@@ -3588,6 +3588,34 @@ fieldset.admin-filter-field legend {
   background: color-mix(in srgb, var(--fg) 8%, transparent);
   font-size: .76rem;
 }
+/* 顺序训练队列（一次入队，调度器逐个推进） */
+.train-queue {
+  margin: 0 0 18px; padding: 16px 18px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.train-queue-head { margin-bottom: 12px; }
+.train-queue-head h2 { margin: 0 0 4px; font-size: 1.15rem; }
+.train-queue-head p { margin: 0; color: var(--muted); font-size: .84rem; line-height: 1.7; }
+.train-queue-actions {
+  display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center;
+}
+.train-queue-progress { color: var(--muted); font-size: .82rem; }
+.train-queue-list {
+  margin: 14px 0 0; padding: 0; list-style: none;
+  display: grid; gap: 6px;
+}
+.train-queue-item {
+  display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: .84rem;
+}
+.train-queue-name { display: inline-flex; gap: 8px; align-items: baseline; }
+.train-queue-zone { color: var(--dim); font-size: .76rem; }
+.train-queue-item a { color: inherit; text-decoration: underline; }
 .train-card-head {
   display: flex;
   align-items: flex-start;

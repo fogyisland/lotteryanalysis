@@ -15,6 +15,8 @@ export function LogStream(props: {
   initialContent: string;
   initialOffset: number;
   fileExists: boolean;
+  /** 首屏内容是否只取了文件末尾（文件大于 200 KB）。 */
+  truncated?: boolean;
 }): React.ReactNode {
   const [content, setContent] = useState(props.initialContent);
   const [status, setStatus] = useState<'connecting' | 'streaming' | 'closed' | 'error'>(
@@ -90,6 +92,11 @@ export function LogStream(props: {
         {statusText}
         {status === 'error' && errorMsg ? <span className="sr-only">（{errorMsg}）</span> : null}
       </p>
+      {props.truncated && (
+        <p className="muted">
+          日志文件较大，页面只显示最后 200 KB；任务结束后可下载完整日志。
+        </p>
+      )}
       <pre
         ref={preRef}
         className="log-stream"

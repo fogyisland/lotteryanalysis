@@ -48,6 +48,7 @@ const ERROR_MESSAGES: Record<TrainActionError, string> = {
   not_running: '任务已经结束，无需取消。',
   kill_failed: '取消训练进程失败，请稍后重试。',
   invalid_params: '参数不合法（检查触发时刻与星期设置）。',
+  queue_active: '已有顺序训练在进行，请先停止或等它跑完。',
   unknown: '操作失败，请查看服务器日志。',
 };
 

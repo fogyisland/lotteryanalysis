@@ -1,33 +1,37 @@
 import 'server-only';
-import { createPool, type Pool } from 'mysql2/promise';
-import { getPoolConfig } from '../../src/lib/db/config';
+import { pool } from '../../src/lib/db/client';
 import {
-  mainNumberFrequency as _coreFrequency,
-  specialNumberFrequency as _coreSpecialFrequency,
+  numberFrequencies as _coreNumberFrequencies,
+  type NumberFrequencyPair,
 } from '../../src/lib/analysis/frequency';
-import { queryAdminListGames as _queryAdminListGames, queryRecentFetchTimes as _queryRecentFetchTimes, type GameAdminRow } from './admin-queries';
+import {
+  queryAdminListGames as _queryAdminListGames,
+  queryRecentFetchTimesByGame as _queryRecentFetchTimesByGame,
+  type GameAdminRow,
+} from './admin-queries';
 import { MAX_DRAW_BUCKETS, type RawTrendBucket, type TrendAggregate, type TrendGranularity } from './trend';
 import { getDataShards, type ShardId } from '../../src/lib/lottery/shards';
 export type { GameAdminRow } from './admin-queries';
 
 /**
- * Web-tier MySQL read pool.
+ * Web 层与 `src/lib/db/client.ts` **共用同一个懒创建连接池**。
  *
- * This is a separate pool from the writer pool in `src/lib/db/client.ts`
- * because web reads are a different workload (many concurrent RSC fetches,
- * possibly from edge nodes) and benefit from their own connectionLimit.
- * `connectionLimit: 1` here is intentional — the Next.js server is the only
- * consumer and request handling is serial within a request, so one shared
- * connection is enough; raise the limit if a future code path starts
- * running concurrent reads inside a single request.
+ * 为什么不再单独开一个「读池」（早先的 `readPool`）：
+ *   · 它在**模块顶层**就 `createPool` —— 配置被「导入那一刻」钉死。初始化向导
+ *     改完数据库连接只调 `resetPool()`（只重置写池），读池会一直连着旧库 /
+ *     占位配置，直到进程重启，所有走它的页面（/app、/admin 首页、趋势、频次）
+ *     全部连错库。
+ *   · 它的 `connectionLimit` 只有 1：页面里的 `Promise.all([...])` 被静默降级成
+ *     串行，任一条全表聚合都会卡住全站所有读。
  *
- * SECURITY: this code does NOT enforce read-only at the application layer.
- * Production deployments should GRANT only SELECT on this MySQL user, since
- * a privilege-escalation bug or future code path could otherwise write
- * through it. (SQLite era was strict readonly via `{readonly: true,
- * fileMustExist: true}`; mysql2 has no equivalent ergonomic flag.)
+ * 现在复用同一个池：懒创建（配置改了立刻生效）、`resetPool()` 一处重置、
+ * 连接数由 `MYSQL_POOL_SIZE`（默认 10）统一控制 —— 总连接数反而比
+ * 「写 10 + 读 1」少一条。
+ *
+ * SECURITY: 这里不在应用层强制只读（mysql2 没有只读连接这种 ergonomics）。
+ * 生产部署应给这个 MySQL 账号只授予业务需要的最小权限（SELECT / INSERT /
+ * UPDATE / DELETE），而不是 GRANT ALL。
  */
-const readPool: Pool = createPool({ ...getPoolConfig(), connectionLimit: 1 });
 
 export interface GameRow {
   code: string;
@@ -65,38 +69,36 @@ export interface NumberFrequency {
 }
 
 export async function listGames(): Promise<GameRow[]> {
-  const [rows] = await readPool.query(
+  const [rows] = await pool.query(
     'SELECT code, name, source, first_issue_date FROM games ORDER BY code',
   );
   return rows as GameRow[];
 }
 
 export async function getGame(code: string): Promise<GameRow | undefined> {
-  const [rows] = await readPool.query(
+  const [rows] = await pool.query(
     'SELECT code, name, source, first_issue_date FROM games WHERE code = ?',
     [code],
   );
   return (rows as GameRow[])[0];
 }
 
-export async function gameSummary(code: string): Promise<DrawSummary | undefined> {
-  const [rows] = await readPool.query(
-    `SELECT
+/** 汇总列：单彩种（gameSummary）与全部彩种（gameSummaries）共用同一套口径。 */
+const SUMMARY_SELECT = `
       game_code,
       count(*) AS count,
       min(draw_date) AS first_date,
       max(draw_date) AS last_date,
       sum(sales_amount) AS total_sales,
       sum(pool_amount) AS total_pool,
-      avg(sales_amount) AS avg_sales
-    FROM draws WHERE game_code = ?`,
-    [code],
-  );
-  const row = (rows as Array<Record<string, unknown>>)[0];
-  if (!row) return undefined;
-  // ⚠ SUM()/AVG() 在 MySQL 里是 DECIMAL，mysql2 **以字符串**返回（保精度）。
-  // 直接 `as DrawSummary` 会让 `acc.sales += row.total_sales` 变成字符串拼接
-  // （「数据中心」累计销售额曾因此渲染成 1.026e+99 亿），必须显式转数字。
+      avg(sales_amount) AS avg_sales`;
+
+/**
+ * ⚠ SUM()/AVG() 在 MySQL 里是 DECIMAL，mysql2 **以字符串**返回（保精度）。
+ * 直接 `as DrawSummary` 会让 `acc.sales += row.total_sales` 变成字符串拼接
+ * （「数据中心」累计销售额曾因此渲染成 1.026e+99 亿），必须显式转数字。
+ */
+function toDrawSummary(row: Record<string, unknown>): DrawSummary {
   return {
     game_code: String(row.game_code),
     count: Number(row.count ?? 0),
@@ -108,8 +110,39 @@ export async function gameSummary(code: string): Promise<DrawSummary | undefined
   };
 }
 
+export async function gameSummary(code: string): Promise<DrawSummary | undefined> {
+  const [rows] = await pool.query(
+    `SELECT ${SUMMARY_SELECT}
+    FROM draws WHERE game_code = ?`,
+    [code],
+  );
+  const row = (rows as Array<Record<string, unknown>>)[0];
+  return row ? toDrawSummary(row) : undefined;
+}
+
+/**
+ * 全部彩种的汇总，**一次 GROUP BY** 查完。
+ *
+ * 个人空间首页与数据中心列表都要「每个彩种一行汇总」；逐个调 `gameSummary`
+ * 是 8 次全表聚合（每个彩种一次 count/min/max/sum/avg），在只有一个连接时
+ * 还会完全串行。这里一次查完，没有开奖记录的彩种不会出现在结果里 ——
+ * 与 `gameSummary` 对空彩种返回 `count = 0` 相比，调用方用 `?? 0` 兜底后
+ * 展示完全一致。
+ */
+export async function gameSummaries(): Promise<Map<string, DrawSummary>> {
+  const [rows] = await pool.query(
+    `SELECT ${SUMMARY_SELECT}
+    FROM draws GROUP BY game_code`,
+  );
+  const summaries = new Map<string, DrawSummary>();
+  for (const row of rows as Array<Record<string, unknown>>) {
+    summaries.set(String(row.game_code), toDrawSummary(row));
+  }
+  return summaries;
+}
+
 export async function recentDraws(code: string, limit = 30): Promise<DrawRow[]> {
-  const [rows] = await readPool.query(
+  const [rows] = await pool.query(
     `SELECT * FROM draws WHERE game_code = ?
     ORDER BY draw_date DESC, issue DESC LIMIT ?`,
     [code, limit],
@@ -142,7 +175,7 @@ export async function listShardDraws(
   }
   const safeLimit = Math.max(1, Math.min(limit, 200));
   const safeOffset = Math.max(0, offset);
-  const [rows] = await readPool.query(
+  const [rows] = await pool.query(
     `SELECT * FROM draws WHERE ${where.join(' AND ')}
     ORDER BY draw_date DESC, issue DESC LIMIT ? OFFSET ?`,
     [...args, safeLimit, safeOffset],
@@ -163,7 +196,7 @@ export async function countShardDraws(code: string, shard: ShardId = 'current'):
     where.push('draw_date < ?');
     args.push(def.to);
   }
-  const [rows] = await readPool.query(
+  const [rows] = await pool.query(
     `SELECT count(*) AS n FROM draws WHERE ${where.join(' AND ')}`,
     args,
   );
@@ -244,7 +277,7 @@ export async function queryTrendBuckets(
   const sql = drawLimit === null
     ? inner
     : `SELECT * FROM (${inner} LIMIT ?) AS recent ORDER BY recent.bucket_key ASC`;
-  const [rows] = await readPool.query(sql, drawLimit === null ? params : [...params, drawLimit]);
+  const [rows] = await pool.query(sql, drawLimit === null ? params : [...params, drawLimit]);
 
   return (rows as Array<Record<string, unknown>>).map((row) => ({
     key: String(row.bucket_key),
@@ -267,7 +300,7 @@ export async function queryTrendAggregate(
   const params: Array<string | number> = [code];
   pushTrendRange(where, params, from, toExclusive);
 
-  const [rows] = await readPool.query(
+  const [rows] = await pool.query(
     `SELECT
       COUNT(*) AS draw_count,
       SUM(sales_amount) AS total_sales,
@@ -290,39 +323,37 @@ export async function queryTrendAggregate(
 }
 
 /**
- * 主号码频次统计。号码以 TEXT 存储，前导零（如 "02"）会被保留。
- * 委托给 src/lib/analysis/frequency.ts 的纯函数实现，便于单测。
+ * 主号 + 特别号频次，**一次查询**扫完该彩种的历史（委托给
+ * src/lib/analysis/frequency.ts 的实现，便于单测）。
  *
- * `min` / `max` 是主号闭区间，来自彩票目录：双色球 1–33、七乐彩 1–30、
- * 快乐8 1–80、大乐透 1–35、3D/排列3/排列5/七星彩 0–9。数字型彩种的 0
- * 必须显式传进来，否则 0 永远不会被统计。
+ * 号码以 TEXT 存储，前导零（如 "02"）会被保留；`mainMin` / `mainMax` 是主号
+ * 闭区间，来自彩票目录：双色球 1–33、七乐彩 1–30、快乐8 1–80、大乐透 1–35、
+ * 3D/排列3/排列5/七星彩 0–9。数字型彩种的 0 必须显式传进来，否则 0 永远不
+ * 会被统计。`specialRange` 为 null = 该彩种没有特别号。
  */
-export async function mainNumberFrequency(
+export async function numberFrequencies(
   code: string,
-  minNumber: number,
-  maxNumber: number,
-): Promise<NumberFrequency[]> {
-  return _coreFrequency(readPool, code, minNumber, maxNumber);
-}
-
-/**
- * 特别号码（蓝球 / 后区 / 七乐彩特别号）频次统计。
- * 与主号码分开计数，页面用玉青色与主号区分。
- */
-export async function specialNumberFrequency(
-  code: string,
-  minNumber: number,
-  maxNumber: number,
-): Promise<NumberFrequency[]> {
-  return _coreSpecialFrequency(readPool, code, minNumber, maxNumber);
+  mainMin: number,
+  mainMax: number,
+  specialRange: { min: number; max: number } | null,
+): Promise<NumberFrequencyPair> {
+  return _coreNumberFrequencies(pool, code, { min: mainMin, max: mainMax }, specialRange);
 }
 
 /** 后台首页列表：每个彩种 + 上次采集时间 + 库内期数 */
 export async function adminListGames(): Promise<GameAdminRow[]> {
-  return _queryAdminListGames(readPool);
+  return _queryAdminListGames(pool);
 }
 
-/** 单彩种最近 N 次采集时间（按 fetched_at 去重取最新一期） */
-export async function recentFetchTimes(code: string, limit = 5): Promise<{ fetched_at: string; issues: number }[]> {
-  return _queryRecentFetchTimes(readPool, code, limit);
+/**
+ * 多个彩种各自最近 N 次采集时间（按 fetched_at 去重），**一次查询**取回。
+ *
+ * 后台首页原本是「每个彩种一条 GROUP BY」——8 个彩种 8 次全表分组；这里用
+ * `IN (?)` 一次查完，再在 JS 里按彩种截前 N 条。
+ */
+export async function recentFetchTimesByGame(
+  codes: readonly string[],
+  limit = 5,
+): Promise<Map<string, { fetched_at: string; issues: number }[]>> {
+  return _queryRecentFetchTimesByGame(pool, codes, limit);
 }

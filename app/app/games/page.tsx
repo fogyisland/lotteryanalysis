@@ -1,15 +1,15 @@
 import Link from 'next/link';
 import { GAMES } from '@/app/lib/games';
-import { gameSummary } from '@/app/lib/db';
+import { gameSummaries } from '@/app/lib/db';
 import { formatMoney } from '@/app/lib/trend';
 import { GameCatalog } from '@/app/game/GameCatalog';
 
 export const dynamic = 'force-dynamic';
 
 export default async function GamesPage() {
-  const rows = await Promise.all(
-    GAMES.map(async (g) => ({ meta: g, summary: await gameSummary(g.code) })),
-  );
+  // 一次 GROUP BY 取回全部彩种的汇总（早先是 8 次全表聚合）。
+  const summaries = await gameSummaries();
+  const rows = GAMES.map((meta) => ({ meta, summary: summaries.get(meta.code) }));
 
   const totals = rows.reduce(
     (acc, r) => {

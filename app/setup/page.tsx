@@ -1,7 +1,6 @@
 import { redirect } from 'next/navigation';
-import { pool } from '../../src/lib/db/client';
-import { getSiteConfig } from '../../src/lib/settings';
 import { DEFAULTS } from '../../src/lib/settings';
+import { getSiteConfigCached } from '../lib/site';
 import { describeDbConfig, isDbConfigured } from '../../src/lib/db/config';
 import { envFilePath, isSetupCompletedInEnvFile, readEnvFile } from '../../src/lib/db/setup-config';
 import { currentSetupToken, setupTokenPath } from '../../src/lib/setup/token';
@@ -42,9 +41,9 @@ export default async function SetupPage() {
   // **带外**的（只能从服务器上取），不可能出现在页面上。
   currentSetupToken();
 
-  // 没配数据库时不要去查库（getSiteConfig 会抛）—— 用默认站点名即可。
+  // 没配数据库时不要去查库 —— 用默认站点名即可。
   const site = configured
-    ? await getSiteConfig(pool)
+    ? await getSiteConfigCached()
     : { name: DEFAULTS.site.name, tagline: DEFAULTS.site.tagline };
 
   // 当前生效的数据库配置：来源 + 各项值（预填进第 ① 页，省得用户重打一遍）。

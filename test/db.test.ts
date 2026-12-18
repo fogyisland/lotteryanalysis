@@ -211,6 +211,68 @@ describe('upsertDraws', () => {
   });
 });
 
+describe('upsertDraws — 批量写入', () => {
+  it('同一 (game, issue) 在一批里出现两次：后一条生效', async () => {
+    const pool = await setup();
+    await upsertDraws([
+      draw({
+        poolAmount: 100,
+        prizeTiers: [
+          { tierKey: '1', tierLabel: '一等奖', tierOrder: 0, winnerCount: 1, prizePerBet: 1, totalPrize: null },
+        ],
+      }),
+      draw({
+        poolAmount: 999,
+        prizeTiers: [
+          { tierKey: '2', tierLabel: '二等奖', tierOrder: 1, winnerCount: 2, prizePerBet: 2, totalPrize: null },
+        ],
+      }),
+    ]);
+
+    const [rows] = await pool.query(
+      `SELECT pool_amount FROM draws WHERE issue=?`,
+      ['2026091'],
+    ) as [Array<{ pool_amount: number }>, unknown];
+    expect(rows[0]!.pool_amount).toBe(999);
+
+    // 子表「先删后插」：最终只剩后一条的奖级（不会两份都留下来）
+    const [tiers] = await pool.query(
+      `SELECT tier_key FROM prize_tiers WHERE issue=? ORDER BY tier_order`,
+      ['2026091'],
+    ) as [Array<{ tier_key: string }>, unknown];
+    expect(tiers.map((t) => t.tier_key)).toEqual(['2']);
+
+    const [regions] = await pool.query(
+      `SELECT count(*) AS c FROM winner_regions WHERE issue=?`,
+      ['2026091'],
+    ) as [Array<{ c: number }>, unknown];
+    expect(Number(regions[0]!.c)).toBe(2);
+  });
+
+  it('超过一批（> 200 期）也能全部写入，子表不丢行', async () => {
+    const pool = await setup();
+    const many = Array.from({ length: 250 }, (_, index) => draw({
+      issue: `2026${String(index).padStart(3, '0')}`,
+    }));
+    await upsertDraws(many, 'batch-big');
+
+    expect(await countDraws(pool, 'ssq')).toBe(250);
+    const [batched] = await pool.query(
+      `SELECT count(*) AS c FROM draws WHERE batch_id='batch-big'`,
+    ) as [Array<{ c: number }>, unknown];
+    expect(Number(batched[0]!.c)).toBe(250);
+
+    const [tiers] = await pool.query(`SELECT count(*) AS c FROM prize_tiers`) as [Array<{ c: number }>, unknown];
+    expect(Number(tiers[0]!.c)).toBe(250 * 2);
+    const [regions] = await pool.query(`SELECT count(*) AS c FROM winner_regions`) as [Array<{ c: number }>, unknown];
+    expect(Number(regions[0]!.c)).toBe(250 * 2);
+  });
+
+  it('空数组直接返回（不开事务、不报错）', async () => {
+    await expect(upsertDraws([])).resolves.toBeUndefined();
+  });
+});
+
 describe('backfillFirstIssueDate', () => {
   it('取该彩种最早的开奖日期回填到 games', async () => {
     const pool = await setup();

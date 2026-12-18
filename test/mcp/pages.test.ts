@@ -15,6 +15,10 @@ vi.mock('next/navigation', () => ({
   },
 }));
 
+// 页面用到的 app/lib/session.ts 带 'import "server-only"' 标记（防止误用在客户端
+// 组件），这个包在测试环境里解析不到 —— 空实现即可。
+vi.mock('server-only', () => ({}));
+
 // 两个页面都把客户端组件（用 useState/useTransition）换掉，
 // 让 async server component 能退化成同步 renderToString。
 vi.mock('../../app/app/mcp/TokenManager', () => ({

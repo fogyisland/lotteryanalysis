@@ -7,6 +7,7 @@ import { trainingAllowedHere } from '../train/backend';
 import { cancelTrainByPid } from '../train/runner';
 import { isTrainingProcess } from '../train/process-guard';
 import { finishTrainJob, listRunningTrainJobs, isTrainJobAlive, summarizeTrainLog } from '../train/db';
+import { pumpTrainQueue } from '../train/queue';
 import { writeAudit } from '../audit';
 import { pidAlive } from './pid-alive';
 import { fireWebhook } from './alerts';
@@ -291,6 +292,26 @@ export async function tick(now: Date): Promise<TickResult> {
       1,
     );
     result.watchdogRecovered++;
+  }
+
+  // 顺序训练队列（后台「按顺序训练全部模型」按钮入队）：上一个训完 → 起下一个。
+  //
+  // 放在训练看门狗之后：僵尸任务已经被回收，结算与启动看到的都是真实状态。
+  // 队列本身是幂等的（spawnTrain 的闸门保证同一时刻只起一个），这里只是每分钟
+  // 推进一步 —— 管理员关掉页面、甚至服务重启后都会继续。
+  try {
+    const pump = await pumpTrainQueue();
+    if (pump.started) {
+      console.log(
+        `[scheduler] 顺序训练队列：已启动 ${pump.started.gameCode}/${pump.started.zone}`
+        + `（剩余 ${pump.remaining} 项）`,
+      );
+    }
+    if (pump.startError) {
+      console.error(`[scheduler] 顺序训练队列启动失败：${pump.startError}`);
+    }
+  } catch (e) {
+    console.error('[scheduler] 顺序训练队列推进失败：', e);
   }
 
   // watchdog

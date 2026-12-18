@@ -245,6 +245,33 @@ CREATE TABLE IF NOT EXISTS train_plans (
   UNIQUE KEY uk_train_plans_code (code)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- 顺序训练队列：后台「按顺序训练全部模型」按钮把任务一次性入队，
+-- 调度器每分钟推进一次（上一个训完自动起下一个）。
+--
+--   · 落库而不是放在页面里：一次全量重训是 12 个任务（8 主号区 + 4 特别号区），
+--     每个几十分钟到几小时 —— 关掉页面、重启服务都不能中断。
+--   · 时间列用 VARCHAR(32)（应用写本地墙上时间，与 draws / jobs 的约定一致），
+--     不用 DATETIME：省掉 mysql2 把 DATETIME 返回成 Date 对象的坑。
+--   · 不加 trigger_user_id 外键：队列是瞬态的，不该挡住管理员删账号。
+--   · 状态机：queued → running → done / failed / cancelled。
+CREATE TABLE IF NOT EXISTS train_queue (
+  id              BIGINT       NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  run_id          VARCHAR(64)  NOT NULL,
+  game_code       VARCHAR(32)  NOT NULL,
+  zone            VARCHAR(16)  NOT NULL DEFAULT 'main',
+  epochs          INT          NULL,
+  batch_size      INT          NULL,
+  plan_code       VARCHAR(32)  NULL,
+  trigger_user_id BIGINT       NULL,
+  status          VARCHAR(16)  NOT NULL DEFAULT 'queued',
+  job_uuid        VARCHAR(64)  NULL,
+  error           TEXT         NULL,
+  created_at      VARCHAR(32)  NOT NULL,
+  updated_at      VARCHAR(32)  NOT NULL,
+  KEY idx_train_queue_run (run_id, id),
+  KEY idx_train_queue_status (status, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS model_predictions (
   id             BIGINT       NOT NULL AUTO_INCREMENT PRIMARY KEY,
   game_code      VARCHAR(32)  NOT NULL,

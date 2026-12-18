@@ -4,7 +4,7 @@ import { mkdirSync } from 'node:fs';
 import { pool } from '../db/client';
 import { toMySQLDatetime } from '../db/util';
 import { getCollectConfig } from '../settings';
-import { findRunningJobForGame, insertJob, updateJobStatus, randomUUID } from './db';
+import { findRunningJobForGame, insertJobIfNoneRunning, updateJobStatus, randomUUID } from './db';
 import { rawPath } from '../paths';
 import { spawnNodeScript } from '../spawn-tool';
 
@@ -75,14 +75,14 @@ export function buildCollectArgs(
   return args;
 }
 
-export async function spawnCollect(opts: SpawnOptions): Promise<SpawnResult> {  const existing = await findRunningJobForGame(opts.gameCode);
-  if (existing) throw new JobRunningError(existing.jobUuid);
-
+export async function spawnCollect(opts: SpawnOptions): Promise<SpawnResult> {
   const jobUuid = randomUUID();
   const batchId = randomUUID();
   const logPath = rawPath(opts.gameCode, '.log', `${batchId}.log`);
 
-  await insertJob({
+  // 「同彩种是否已在跑」的检查与插入必须**原子**（见 insertJobIfNoneRunning）：
+  // 后台按钮、MCP 触发与调度 tick 并发时，两条独立语句会让同一彩种起两个进程。
+  const created = await insertJobIfNoneRunning({
     jobUuid,
     gameCode: opts.gameCode,
     scope: opts.scope,
@@ -101,6 +101,12 @@ export async function spawnCollect(opts: SpawnOptions): Promise<SpawnResult> {  
       ...(opts.planCode ? { planCode: opts.planCode } : {}),
     },
   });
+  if (!created) {
+    // 抢锁失败：读一下是谁在跑，好把它的 UUID 告诉调用方（后台据此提示「已在跑」）。
+    // 读不到（对方恰好在这一瞬间结束）就只报「已在跑」，让用户再点一次。
+    const existing = await findRunningJobForGame(opts.gameCode);
+    throw new JobRunningError(existing?.jobUuid ?? 'unknown');
+  }
 
   mkdirSync(dirname(logPath), { recursive: true });
 
@@ -159,7 +165,11 @@ export async function spawnCollect(opts: SpawnOptions): Promise<SpawnResult> {  
       // 后台「运行时长」就会算出负数（实测 -28794 秒）而只能显示「—」。
       finishedAt: toMySQLDatetime(new Date().toISOString()),
       error: `spawn failed: ${msg}`,
-    }).catch(() => {});
+    }).catch((error: unknown) => {
+      // 这条写库也失败的话，任务会永远停在 pending —— 必须留痕，否则后台看到的是
+      // 一个「既没跑也没失败」的幽灵任务，日志里还什么都没有。
+      console.error(`[runner] 标记任务 ${jobUuid} 为 failed 时写库也失败：`, error);
+    });
     throw err;
   }
 

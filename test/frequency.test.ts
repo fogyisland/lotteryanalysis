@@ -1,10 +1,12 @@
 // test/frequency.test.ts
 import './_lib/mock-client.js';
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { getTestPool } from './setup.js';
 import { truncateAllTables } from './_lib/truncate.js';
 import { upsertGame, upsertDraws } from '../src/lib/db/upsert.js';
-import { mainNumberFrequency, specialNumberFrequency } from '../src/lib/analysis/frequency.js';
+import {
+  mainNumberFrequency, specialNumberFrequency, numberFrequencies,
+} from '../src/lib/analysis/frequency.js';
 import type { NormalizedDraw } from '../src/lib/sources/types.js';
 
 function draw(issue: string, date: string, mains: string[], special: string[] = ['05']): NormalizedDraw {
@@ -158,5 +160,71 @@ describe('specialNumberFrequency', () => {
     const total = f.reduce((s, row) => s + row.count, 0);
     expect(total).toBe(1);
     expect(f[8]!.count).toBe(1);
+  });
+});
+
+describe('numberFrequencies（一次查询取两列）', () => {
+  beforeEach(async () => {
+    await truncateAllTables(getTestPool());
+  });
+
+  it('主号与特别号一次返回，口径与单独统计完全一致', async () => {
+    const pool = getTestPool();
+    await upsertGame(pool, { code: 'ssq', name: '双色球', source: 'cwl' });
+    await upsertDraws([
+      draw('2024001', '2024-01-01', ['01', '02', '03', '04', '05', '06'], ['05']),
+      draw('2024002', '2024-01-03', ['01', '07', '08', '09', '10', '11'], ['16']),
+    ]);
+
+    const pair = await numberFrequencies(pool, 'ssq', { min: 1, max: 33 }, { min: 1, max: 16 });
+    expect(pair.main).toEqual(await mainNumberFrequency(pool, 'ssq', 1, 33));
+    expect(pair.special).toEqual(await specialNumberFrequency(pool, 'ssq', 1, 16));
+    expect(pair.main[0]).toEqual({ number: '01', count: 2, last_seen: '2024-01-03' });
+    expect(pair.special![4]).toEqual({ number: '05', count: 1, last_seen: '2024-01-01' });
+  });
+
+  it('没有特别号的彩种只查主号列，special 为 null', async () => {
+    const pool = getTestPool();
+    await upsertGame(pool, { code: '3d', name: '福彩3D', source: 'cwl' });
+    await upsertDraws([
+      {
+        gameCode: '3d',
+        issue: '2024002',
+        drawDate: '2024-01-02',
+        numbersMain: ['0', '1', '2'],
+        numbersSpecial: [],
+        salesAmount: 0,
+        poolAmount: 0,
+        prizeTiers: [],
+        winnerRegions: [],
+        sourceRef: null,
+      },
+    ]);
+
+    const pair = await numberFrequencies(pool, '3d', { min: 0, max: 9 }, null);
+    expect(pair.special).toBeNull();
+    expect(pair.main).toHaveLength(10);
+    expect(pair.main[0]).toEqual({ number: '00', count: 1, last_seen: '2024-01-02' });
+  });
+
+  it('号码列是脏 JSON 的那一期被跳过（记日志），其余照常统计', async () => {
+    const pool = getTestPool();
+    await upsertGame(pool, { code: 'ssq', name: '双色球', source: 'cwl' });
+    await upsertDraws([draw('2024001', '2024-01-01', ['01', '02'], ['05'])]);
+    // 比上一期更新的脏数据：直接写库，绕过 upsertDraws 的 JSON.stringify
+    await pool.query(
+      `INSERT INTO draws(game_code, issue, draw_date, numbers_main, numbers_special, fetched_at)
+       VALUES ('ssq', '2024002', '2024-01-02', '不是 JSON', '["05"]', '2024-01-02T00:00:00Z')`,
+    );
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const pair = await numberFrequencies(pool, 'ssq', { min: 1, max: 33 }, { min: 1, max: 16 });
+
+    expect(errorSpy).toHaveBeenCalled();
+    errorSpy.mockRestore();
+    // 只跳过坏掉的那一列：主号列坏 → 主号不计入（last_seen 仍是上一期）；
+    // 特别号列是好的 → 照常计入。
+    expect(pair.main[0]).toEqual({ number: '01', count: 1, last_seen: '2024-01-01' });
+    expect(pair.special![4]).toEqual({ number: '05', count: 2, last_seen: '2024-01-02' });
   });
 });
