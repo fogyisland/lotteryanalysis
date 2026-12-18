@@ -76,6 +76,10 @@ export async function registerAction(
       epoch: user.session_epoch ?? 0,
     });
   } catch (e) {
+    // ⚠ 必须记日志：这个 catch 把异常吞成了 'register_failed'，
+    // 不记的话线上只能看到「注册失败」四个字，根因（DB 写入失败？
+    //   session cookie 写不进去？用户表缺列？）完全看不出来。
+    console.error('[register] 注册失败：', e);
     recordRegister(ip);
     await delay(LOGIN_DELAY_MS);
     if (e instanceof EmailTakenError) {
@@ -123,6 +127,8 @@ export async function signInAction(
     resetRate(ip);
     target = resolvePostLoginTarget(formData.get('next'), user.role);
   } catch (e) {
+    // 同上：吞掉异常前先记日志，否则「登录失败」没有任何线索。
+    console.error('[signin] 登录失败：', e);
     await delay(LOGIN_DELAY_MS);
     recordFailure(ip);
     if (e instanceof BadCredentialsError) {
