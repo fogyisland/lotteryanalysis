@@ -124,6 +124,53 @@ def fail(message: str) -> None:
 # ---------------------------------------------------------------------------
 # 0. 质量门禁 —— 必须在拷贝任何文件之前
 # ---------------------------------------------------------------------------
+def _pid_alive(pid: int) -> bool:
+    """进程是否还活着（跨平台）。
+
+    Windows 上没有 os.kill(pid, 0)，用 tasklist 判活。
+    """
+    if os.name == 'nt':
+        try:
+            out = subprocess.run(
+                ['tasklist', '/FI', f'PID eq {pid}', '/NH'],
+                capture_output=True,
+                text=True,
+                check=False,
+            ).stdout
+        except (OSError, subprocess.SubprocessError):
+            return False
+        return str(pid) in out
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+def _process_command_lines() -> list[str]:
+    """列出本机所有 node 进程的命令行（跨平台）。
+
+    Windows 没有 ps（POSIX 的），用 PowerShell 的 CIM 查询代替。
+    """
+    if os.name == 'nt':
+        cmd = [
+            'powershell', '-NoProfile', '-NonInteractive', '-Command',
+            "Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" "
+            "| ForEach-Object { $_.CommandLine }",
+        ]
+    else:
+        cmd = ['ps', '-eo', 'pid,args']
+    try:
+        return subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            check=False,
+        ).stdout.splitlines()
+    except (OSError, subprocess.SubprocessError):
+        return []
+
+
 def dev_server_running() -> bool:
     """本项目是否还跑着 next dev。
 
@@ -132,32 +179,39 @@ def dev_server_running() -> bool:
     e2e 必然失败，等于白等 20 分钟。这里提前拦下来。
 
     两个信号：
-      · .next/dev/lock 被运行中的 dev server 独占（Windows 上读会 PermissionError）
-      · 进程列表里有指向本目录的 next dev（POSIX）
+      · .next/dev/lock 里的 pid 还活着（Next 16 的 dev 锁由 SWC 原生的
+        字节区间锁实现，**不是独占打开**，所以「读它会 PermissionError」
+        这个老判据在 Windows 上不成立 —— 必须读内容里的 pid 再判活）
+      · 进程列表里有指向本目录的 next dev
+
+    ⚠ 漏掉这个检测的后果（实测踩过）：dev server 与门禁并行 →
+    tsc 按 tsconfig 的 include 打开 .next/dev/types/**/*.ts 并持有，
+    同时 Next 要重新生成 routes.d.ts → open 被拒 EBUSY →
+    Next 无限重试并退出；tsc 也可能读到写了一半的 .d.ts 报 TS1128 → 门禁失败。
     """
     lock_file = os.path.join(ROOT, '.next', 'dev', 'lock')
     if os.path.exists(lock_file):
         try:
-            with open(lock_file, 'r', encoding='utf-8'):
-                pass
+            with open(lock_file, 'r', encoding='utf-8') as f:
+                content = f.read()
         except OSError:
+            # 真的被独占打开 → 正在运行
+            return True
+        # 锁文件里有 Next 写的 {pid, appUrl, ...}。
+        # dev server 异常退出可能留下孤儿锁文件，所以还要确认 pid 还活着。
+        try:
+            info = json.loads(content)
+        except (ValueError, TypeError):
+            info = {}
+        pid = info.get('pid') if isinstance(info, dict) else None
+        if isinstance(pid, int) and _pid_alive(pid):
             return True
 
-    try:
-        ps = subprocess.run(
-            ['ps', '-eo', 'pid,args'],
-            capture_output=True,
-            text=True,
-            check=False,
-        ).stdout
-    except (OSError, subprocess.SubprocessError):
-        ps = ''
-    if ps:
-        flat_root = ROOT.replace('\\', '/').lower()
-        for line in ps.splitlines():
-            low = line.replace('\\', '/').lower()
-            if 'next' in low and 'dev' in low and flat_root in low:
-                return True
+    flat_root = ROOT.replace('\\', '/').lower()
+    for line in _process_command_lines():
+        low = line.replace('\\', '/').lower()
+        if 'next' in low and 'dev' in low and flat_root in low:
+            return True
     return False
 
 
@@ -184,12 +238,19 @@ def clean_stale_dev_types() -> None:
 
 
 def run_quality_gate() -> None:
-    if dev_server_running():
-        print('[gate] 检测到本项目还跑着 next dev —— e2e 测试起不来自己的 dev server，')
-        print('       门禁必然失败。先停掉开发服务器再打包（Up/ 保持上一次的好包）。')
-        fail('存在运行中的 dev server，未产出任何包。')
+    def assert_no_dev_server(when: str) -> None:
+        if dev_server_running():
+            print(f'[gate] 检测到本项目还跑着 next dev（{when}）—— e2e 测试起不来自己的 dev server，')
+            print('       门禁必然失败。先停掉开发服务器再打包（Up/ 保持上一次的好包）。')
+            fail('存在运行中的 dev server，未产出任何包。')
 
+    assert_no_dev_server('门禁开始时')
     clean_stale_dev_types()
+    # 再查一次：dev server 可能是在门禁跑到一半时才被启动的
+    # （实测踩过：打包开始时没有、跑 tsc 之前才起 → tsc 打开
+    #  .next/dev/types/*.d.ts 并持有，Next 重新生成 routes.d.ts 时 EBUSY，
+    #  两边一起完蛋：Next 无限重试后退出，tsc 可能读到写了一半的 .d.ts 报 TS1128）。
+    assert_no_dev_server('类型检查前')
 
     print('[gate] 1/3 · 类型检查 ...')
     if run(['npx', 'tsc', '--noEmit']) != 0:
