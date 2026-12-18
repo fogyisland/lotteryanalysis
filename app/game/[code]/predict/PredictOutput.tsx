@@ -117,14 +117,20 @@ export default function PredictOutput({
           <span title="按模型给的每号概率算，这一注平均能命中几个号（括号里是随机选的基准）">
             期望命中 {result.expectedHits.toFixed(2)} 个
             {result.expectedHitsBaseline !== undefined
-              && `（随机基准 ${result.expectedHitsBaseline.toFixed(2)}）`}
+              && `（随机基准 ${result.expectedHitsBaseline.toFixed(2)}，差值 ${result.expectedHits - result.expectedHitsBaseline >= 0 ? '+' : ''}${(result.expectedHits - result.expectedHitsBaseline).toFixed(2)}）`}
+          </span>
+        )}
+        {result.shrinkageUsed !== undefined && (
+          <span title="按历史 walk-forward 校准回归自动确定的向均匀基准收缩比例（越大表示历史信号越弱、越接近随机基准）">
+            均匀收缩：{(result.shrinkageUsed * 100).toFixed(0)}%
+            {result.shrinkageUsed >= 0.85 ? '（历史接近均匀）' : ''}
           </span>
         )}
         {result.rewardPenaltyUsed && (
           <span title="只用历史数据的滚动回测残差（实际开出 − 基线预测）给号码加减分">
             回测奖惩：{result.rewardPenaltyUsed.applied
               ? `已启用（回看 ${result.rewardPenaltyUsed.lookback} 期 · 奖励 ${result.rewardPenaltyUsed.reward.toFixed(2)} / 惩罚 ${result.rewardPenaltyUsed.penalty.toFixed(2)}）`
-              : '未生效'}
+              : result.rewardPenaltyUsed.enabled ? '已跳过' : '未启用（默认关闭）'}
           </span>
         )}
         {result.playMode && (
@@ -196,6 +202,15 @@ export default function PredictOutput({
                     title="按模型给的每号概率算，这一注期望能命中几个号（随机基准见下方说明）"
                   >
                     期望命中 {c.expectedHits.toFixed(2)} 个
+                    {c.popularity !== undefined && ` · 热选度 ${Math.round(c.popularity)}`}
+                  </span>
+                )}
+                {c.expectedHits === undefined && c.popularity !== undefined && (
+                  <span
+                    className="combo-score-hits"
+                    title="反大众热选度（0–100，越低越不易与他人撞号分奖）"
+                  >
+                    热选度 {Math.round(c.popularity)}
                   </span>
                 )}
                 <div className="combo-score-bar" aria-hidden="true">
@@ -235,7 +250,7 @@ export default function PredictOutput({
                 </div>
                 {b.expectedHits !== undefined && (
                   <p className="muted predict-branch-expected">
-                    期望命中 {b.expectedHits.toFixed(2)} 个（按该路每号概率）
+                    原始期望命中 {b.expectedHits.toFixed(2)} 个（该分支未经过融合均匀收缩）
                   </p>
                 )}
               </details>

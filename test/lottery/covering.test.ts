@@ -98,4 +98,18 @@ describe('覆盖设计', () => {
     const b = buildCoveringDesign(params);
     expect(a.bets).toEqual(b.bets);
   });
+
+  it('返回 Schönheim / 体积理论下界，且实际注数 ≥ 下界', () => {
+    const pool = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+    const design = buildCoveringDesign({ pool, pickCount: 6, hitTarget: 4, guarantee: 6 });
+    expect(design.lowerBound).toBeGreaterThanOrEqual(1);
+    expect(design.totalBets).toBeGreaterThanOrEqual(design.lowerBound);
+  });
+
+  it('支持 14 个号的池（Gosper hack 枚举）', () => {
+    const pool = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
+    const design = buildCoveringDesign({ pool, pickCount: 6, hitTarget: 3, guarantee: 5 });
+    expect(design.verified).toBe(true);
+    expect(design.totalBets).toBeLessThan(design.exhaustiveBets);
+  });
 });

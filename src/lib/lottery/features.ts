@@ -189,14 +189,16 @@ export function extractFeatures(
 }
 
 /**
- * 各类「大众特征」的加分权重。
+ * 各类「大众特征」的加分权重（依据 Ziemba & MacLean 1992 / Simon 1999 选号偏好实证）。
  *
- * 生日号权重刻意压得低：1–33 里 31 个号都能当生日号，这一项几乎恒定，
- * 真正能区分「大众」与「冷门」的是**形态**（连号、等差、对称、同尾）。
+ * 日历偏好多集中在 1–12（既能当月份又能当日期，选号密度最高）和 13–31（仅日期），
+ * ≥32 号码则几乎不受日历偏好影响；再叠加形态特征（连号、等差、对称、同尾）。
  */
 const POPULARITY_WEIGHTS = {
-  /** 每个 ≤31 的号：生日号的原材料（1–31 都能被当生日） */
-  birthday: 4,
+  /** 每个 1–12 的号：同时落入月份与日期区间，大众重叠度最高 */
+  monthDay: 5,
+  /** 每个 13–31 的号：落入日期区间（≥32 记 0） */
+  dayOnly: 2,
   /** 每组连号：连号是最容易被手工选出来的形态之一 */
   consecutive: 14,
   /** 整个组合是等差数列 */
@@ -227,10 +229,15 @@ function popularityOf(
   const reasons: string[] = [];
   let points = 0;
 
-  const birthdayCount = nums.filter((n) => n <= 31).length;
-  if (birthdayCount > 0) {
-    points += POPULARITY_WEIGHTS.birthday * birthdayCount;
-    reasons.push(`${birthdayCount} 个号落在生日号区间（1–31）`);
+  const monthDayCount = nums.filter((n) => n >= 1 && n <= 12).length;
+  const dayOnlyCount = nums.filter((n) => n >= 13 && n <= 31).length;
+  if (monthDayCount > 0) {
+    points += POPULARITY_WEIGHTS.monthDay * monthDayCount;
+    reasons.push(`${monthDayCount} 个号落在月/日高频生日号区间（1–12）`);
+  }
+  if (dayOnlyCount > 0) {
+    points += POPULARITY_WEIGHTS.dayOnly * dayOnlyCount;
+    reasons.push(`${dayOnlyCount} 个号落在日期生日号区间（13–31）`);
   }
   if (ctx.consecutiveGroups > 0) {
     points += POPULARITY_WEIGHTS.consecutive * ctx.consecutiveGroups;

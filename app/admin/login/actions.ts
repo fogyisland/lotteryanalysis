@@ -23,6 +23,23 @@ function delay(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
 }
 
+/** 仅允许站内相对路径回跳，防止开放重定向；按角色限制可回跳的目标区域。 */
+function resolvePostLoginTarget(rawNext: unknown, role: 'admin' | 'member'): string {
+  const defaultTarget = role === 'admin' ? '/admin' : '/app';
+  if (typeof rawNext !== 'string') return defaultTarget;
+  const trimmed = rawNext.trim();
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.startsWith('/\\')) {
+    return defaultTarget;
+  }
+  if (trimmed === '/admin/login' || trimmed === '/admin/logout') {
+    return defaultTarget;
+  }
+  if (role !== 'admin' && (trimmed === '/admin' || trimmed.startsWith('/admin/'))) {
+    return '/app';
+  }
+  return trimmed;
+}
+
 export async function registerAction(
   _prevState: ActionResult | null,
   formData: FormData,
@@ -93,6 +110,7 @@ export async function signInAction(
     return { ok: false, error: 'too_many_attempts' };
   }
 
+  let target = '/app';
   try {
     const user = await signInUser(pool, email, password);
     await recordLoginAttempt(pool, { email: user.email, ip, ok: true, reason: null });
@@ -103,6 +121,7 @@ export async function signInAction(
       epoch: user.session_epoch ?? 0,
     });
     resetRate(ip);
+    target = resolvePostLoginTarget(formData.get('next'), user.role);
   } catch (e) {
     await delay(LOGIN_DELAY_MS);
     recordFailure(ip);
@@ -113,5 +132,5 @@ export async function signInAction(
     await recordLoginAttempt(pool, { email, ip, ok: false, reason: 'signin_failed' });
     return { ok: false, error: 'signin_failed' };
   }
-  redirect('/app');
+  redirect(target);
 }

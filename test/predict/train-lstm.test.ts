@@ -24,4 +24,57 @@ describe('train-lstm script', () => {
     const p = weightsPath('ssq');
     expect(p).toMatch(/data[\\/]models[\\/]ssq-weights\.bin$/);
   });
+
+  it('shouldPromote rejects a model that is not significantly better than uniform', async () => {
+    const { shouldPromote } = await import('../../scripts/train-lstm');
+    const tmpMissing = path.join(process.cwd(), 'data', 'models', '__nonexistent_current__.json');
+    // 候选模型与均匀基准几乎无差异（z ≈ 0），不应晋升。
+    const ok = await shouldPromote({
+      currentModelPath: tmpMissing,
+      candidateArch: 'bag',
+      candidateBrier: 0.148,
+      candidateMetrics: {
+        brier: 0.148,
+        expectedHits: 1.09,
+        actualHits: 1.09,
+        uniformBrier: 0.148,
+        brierSeries: [0.148, 0.149, 0.147, 0.148, 0.149, 0.147],
+        expectedSeries: [1.09, 1.09, 1.09, 1.09, 1.09, 1.09],
+        uniformSeries: [0.148, 0.148, 0.148, 0.148, 0.148, 0.148],
+        samples: 6,
+      },
+      xValTensor: {} as never,
+      draws: [],
+      firstValLabelIndex: 0,
+      maxNum: 33,
+      positions: 1,
+    });
+    expect(ok).toBe(false);
+  });
+
+  it('shouldPromote promotes when significantly better than uniform and no current model exists', async () => {
+    const { shouldPromote } = await import('../../scripts/train-lstm');
+    const tmpMissing = path.join(process.cwd(), 'data', 'models', '__nonexistent_current__.json');
+    const ok = await shouldPromote({
+      currentModelPath: tmpMissing,
+      candidateArch: 'bag',
+      candidateBrier: 0.13,
+      candidateMetrics: {
+        brier: 0.13,
+        expectedHits: 1.2,
+        actualHits: 1.2,
+        uniformBrier: 0.15,
+        brierSeries: [0.130, 0.131, 0.129, 0.130, 0.131, 0.129],
+        expectedSeries: [1.2, 1.2, 1.2, 1.2, 1.2, 1.2],
+        uniformSeries: [0.150, 0.150, 0.150, 0.150, 0.150, 0.150],
+        samples: 6,
+      },
+      xValTensor: {} as never,
+      draws: [],
+      firstValLabelIndex: 0,
+      maxNum: 33,
+      positions: 1,
+    });
+    expect(ok).toBe(true);
+  });
 });

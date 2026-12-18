@@ -21,6 +21,7 @@ import {
 import { buildCompoundTickets, buildPositionalCompoundTickets } from './compound';
 import { predictSpecial, pickSpecialForMain, specialExpectedHits } from './special';
 import { manualWeights, adaptiveWeights } from './weight';
+import { calibrateShrinkage } from './shrinkage';
 import { topCombosFromScores } from './version-eval';
 import {
   applyRewardPenalty,
@@ -48,7 +49,7 @@ import type {
   BranchPrediction,
 } from './types';
 
-const MAX_HISTORY_DRAWS = 1000;
+const MAX_HISTORY_DRAWS = 5000;
 
 /** 采集完成 / MCP / 定时推送使用的默认权重配置（与 PredictForm 默认值一致）。 */
 export const DEFAULT_WEIGHT_CONFIG: WeightConfig = {
@@ -273,6 +274,24 @@ export async function runPredict(
       };
     });
 
+    // 5.8 收缩系数：按回测证据确定向均匀基准的收缩强度（见 shrinkage.ts）。
+    // 公平开奖下频次/转移模型的校准比均匀分布更差，固定的 5% 平滑会让展示的概率
+    // 与「期望命中」系统性偏高。排序不受 λ 影响，只修正概率量级。
+    let lambdaEff = config.lambdaSmooth;
+    if (config.autoShrink !== false) {
+      try {
+        const shrink = calibrateShrinkage(mainDraws, {
+          gameCode,
+          maxNum,
+          positions,
+          drawPickCount: meta.mainPick,
+        });
+        lambdaEff = Math.max(config.lambdaSmooth, shrink.lambda);
+      } catch (e) {
+        console.warn(`[predict] ${gameCode} 收缩系数计算失败，沿用 lambdaSmooth：`, e);
+      }
+    }
+
     // 6. Fuse
     //
     // 袋模型（双色球 / 大乐透 / 七乐彩 / 快乐8）**保留概率量级**：
@@ -284,7 +303,7 @@ export async function runPredict(
     let fusedScores = fuse(
       { bayes: bayesProbs, markov: markovProbs, dl: dlProbs },
       weights,
-      config.lambdaSmooth,
+      lambdaEff,
       { preserveScale: bagShape, baseRate },
     );
 
@@ -311,7 +330,7 @@ export async function runPredict(
       fusedScores = fuse(
         { bayes: bayesProbs, markov: markovProbs, dl: uniformDl },
         fallbackWeights,
-        config.lambdaSmooth,
+        lambdaEff,
         { preserveScale: bagShape, baseRate },
       );
       weights = fallbackWeights;
@@ -524,6 +543,7 @@ export async function runPredict(
         : {}),
       expectedHitsBaseline: randomExpectedHitsBaseline(shape, betPick, meta.mainPick),
       rewardPenaltyUsed: { ...rewardPenaltyConfig, applied: rewardPenaltyApplied },
+      shrinkageUsed: lambdaEff,
     };
   } catch (e) {
     console.error('runPredict error:', e);

@@ -142,7 +142,9 @@ export default function CoverTool({
               <h3 id="cover-result">③ 覆盖矩阵</h3>
               <p className="muted">
                 共 <strong>{result.totalBets}</strong> 注（全排列要 {result.exhaustiveBets} 注，
-                省 {(100 - Math.round((result.totalBets / Math.max(1, result.exhaustiveBets)) * 100))}%）·
+                省 {(100 - Math.round((result.totalBets / Math.max(1, result.exhaustiveBets)) * 100))}% ·
+                理论下界 ≥ {result.lowerBound} 注
+                {result.prunedCount > 0 ? ` · 已消冗余 ${result.prunedCount} 注` : ''}）·
                 覆盖校验 {result.verified ? '通过 ✓' : '未通过 ✗'}
                 （{result.coveredCount}/{result.universeSize} 个保证组合）
               </p>

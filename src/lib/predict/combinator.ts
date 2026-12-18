@@ -1,10 +1,19 @@
 import type { RuleRanges, RuleWeights, TopCombination } from './types';
-import { computePenalties } from './rule-filter';
+import { computePenalties, identifyHotNumbers } from './rule-filter';
+import { extractFeatures } from '../lottery/features';
 import type { ScoreShape } from './shape';
+
+export interface CombinatorOptions {
+  /** 反大众热选度惩罚系数（乘以 popularity/100）；默认非数字型彩种 0.02，组选 0。 */
+  popularityWeight?: number;
+  /** MMR 组合分散度权重（抑制 topN 之间号码高度重合）；默认 0.35（0 = 关闭）。 */
+  diversityWeight?: number;
+}
 
 interface BeamState {
   combo: number[];
   partialScore: number; // Σ ln(score)
+  nextIdx?: number;
 }
 
 /**
@@ -28,6 +37,7 @@ export function generateTopCombinations(
   beamWidth: number = 100,
   numberOffset: number = 1,
   allowRepeats: boolean = false,
+  options: CombinatorOptions = {},
 ): TopCombination[] {
   const N = scores.length;
   if (N === 0 || pickCount === 0) return [];
@@ -40,39 +50,38 @@ export function generateTopCombinations(
     .slice(0, poolSize)
     .map((x) => x.i + numberOffset);
 
-  // Beam search
-  let beam: BeamState[] = [{ combo: [], partialScore: 0 }];
+  // Beam search：按 sortedIdx 递增索引枚举，天然保证每个组合/多重集只生成一次，
+  // 无需生成全排列后再 sort().join(',') 去重，也不会让排列重复挤占 beamWidth。
+  let beam: BeamState[] = [{ combo: [], partialScore: 0, nextIdx: 0 }];
   for (let slot = 0; slot < pickCount; slot++) {
     const next: BeamState[] = [];
     for (const state of beam) {
-      for (const num of sortedIdx) {
-        // 号码互异是默认约束；数字型彩种（组选）允许同号重复。
-        if (!allowRepeats && state.combo.includes(num)) continue;
+      const start = state.nextIdx ?? 0;
+      for (let i = start; i < sortedIdx.length; i++) {
+        const num = sortedIdx[i]!;
         const scoreVal = scores[num - numberOffset]!;
         const nextScore = state.partialScore + Math.log(Math.max(scoreVal, 1e-10));
-        next.push({ combo: [...state.combo, num], partialScore: nextScore });
+        next.push({
+          combo: [...state.combo, num],
+          partialScore: nextScore,
+          nextIdx: allowRepeats ? i : i + 1,
+        });
       }
     }
     next.sort((a, b) => b.partialScore - a.partialScore);
-    // 同一组号码的不同排列会得到相同的组合分数，若直接截断 beam，
-    // 有限的宽度会被排列重复占满，导致最终 topN 全是同一注组合。
-    // 这里按「号码多重集」去重（排序后拼接），让 beam 宽度用于真正不同的组合。
-    // 数字型彩种允许同号，多重集键也能把 [1,1,2] 与 [1,2,2] 区分开。
-    const seen = new Set<string>();
-    const uniqueBySet: BeamState[] = [];
-    for (const state of next) {
-      const key = [...state.combo].sort((a, b) => a - b).join(',');
-      if (seen.has(key)) continue;
-      seen.add(key);
-      uniqueBySet.push(state);
-      if (uniqueBySet.length >= beamWidth) break;
-    }
-    beam = uniqueBySet;
+    beam = next.slice(0, beamWidth);
   }
 
-  // Build TopCombinations with rule penalties
+  // 预计算热号集合：避免对 beam 中每注组合重复扫描最近 30 期。
+  const hotNumbers = ruleRanges?.hotColdRatio ? identifyHotNumbers(draws) : undefined;
+  const mainMin = numberOffset;
+  const mainMax = numberOffset + N - 1;
+  const popularityWeight = options.popularityWeight ?? (allowRepeats ? 0 : 0.02);
+  const diversityWeight = options.diversityWeight ?? 0.35;
+
+  // Build TopCombinations with rule penalties & 反大众热选度惩罚
   const full: TopCombination[] = beam.map((s) => {
-    const penalties = computePenalties(s.combo, draws, ruleRanges, ruleWeights);
+    const penalties = computePenalties(s.combo, draws, ruleRanges, ruleWeights, hotNumbers);
     const totalPenalty = penalties.reduce((a, p) => a + p.weighted, 0);
     const sortedCombo = [...s.combo].sort((a, b) => a - b);
     // 组选口径下，一注的「形态」决定它覆盖多少种开奖排列：
@@ -83,16 +92,73 @@ export function generateTopCombinations(
     // 引擎会系统性偏向「全相同」这种概率最低的形态。
     const shapeFactor = allowRepeats ? permutationCount(sortedCombo) : 1;
     const score = s.partialScore + Math.log(shapeFactor);
+    const popularity = !allowRepeats && sortedCombo.length >= 2
+      ? extractFeatures(sortedCombo, { mainMin, mainMax }).popularity
+      : undefined;
+    const popularityPenalty = popularity !== undefined ? popularityWeight * (popularity / 10) : 0;
     return {
       combo: sortedCombo,
       partialScore: score,
       penalties,
-      finalScore: score - totalPenalty,
+      finalScore: score - totalPenalty - popularityPenalty,
+      ...(popularity !== undefined ? { popularity } : {}),
     };
   });
 
   full.sort((a, b) => b.finalScore - a.finalScore);
-  return full.slice(0, topN);
+  return selectDiverseTopN(full, topN, diversityWeight);
+}
+
+/** 两个组合的 Jaccard 重合度（0..1）。 */
+function comboJaccard(a: readonly number[], b: readonly number[]): number {
+  const setA = new Set(a);
+  const setB = new Set(b);
+  let intersection = 0;
+  for (const x of setA) {
+    if (setB.has(x)) intersection += 1;
+  }
+  const union = setA.size + setB.size - intersection;
+  return union > 0 ? intersection / union : 0;
+}
+
+/**
+ * MMR（Maximal Marginal Relevance）组合分散度筛选：
+ * 在保持第 1 注得分最高的前提下，抑制后续推荐注之间号码过度重合，
+ * 再按 finalScore 降序返回。
+ */
+export function selectDiverseTopN(
+  sortedCombos: readonly TopCombination[],
+  topN: number,
+  diversityWeight: number = 0.35,
+): TopCombination[] {
+  if (topN <= 0 || sortedCombos.length === 0) return [];
+  if (diversityWeight <= 0 || sortedCombos.length <= 1 || topN === 1) {
+    return sortedCombos.slice(0, topN);
+  }
+
+  const remaining = sortedCombos.slice();
+  const selected: TopCombination[] = [remaining.shift()!];
+
+  while (selected.length < topN && remaining.length > 0) {
+    let bestIdx = 0;
+    let bestMmr = Number.NEGATIVE_INFINITY;
+    for (let i = 0; i < remaining.length; i++) {
+      const candidate = remaining[i]!;
+      let maxOverlap = 0;
+      for (const picked of selected) {
+        const j = comboJaccard(candidate.combo, picked.combo);
+        if (j > maxOverlap) maxOverlap = j;
+      }
+      const mmr = candidate.finalScore - diversityWeight * maxOverlap;
+      if (mmr > bestMmr) {
+        bestMmr = mmr;
+        bestIdx = i;
+      }
+    }
+    selected.push(remaining.splice(bestIdx, 1)[0]!);
+  }
+
+  return selected.sort((a, b) => b.finalScore - a.finalScore);
 }
 
 /**
@@ -166,8 +232,9 @@ export function generatePositionalCombinations(
     beam = next.slice(0, beamWidth);
   }
 
+  const hotNumbers = ruleRanges?.hotColdRatio ? identifyHotNumbers(draws) : undefined;
   const full: TopCombination[] = beam.map((state) => {
-    const penalties = computePenalties(state.combo, draws, ruleRanges, ruleWeights);
+    const penalties = computePenalties(state.combo, draws, ruleRanges, ruleWeights, hotNumbers);
     const totalPenalty = penalties.reduce((a, p) => a + p.weighted, 0);
     return {
       combo: state.combo,

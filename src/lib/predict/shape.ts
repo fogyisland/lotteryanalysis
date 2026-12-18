@@ -85,15 +85,26 @@ export function normalizeLogits(logits: number[], shape: ScoreShape, temperature
   }
 
   const out = new Array(shape.flatSize).fill(0);
+  const eps = 1e-12;
   for (let position = 1; position <= shape.positions; position++) {
     const start = (position - 1) * shape.poolSize;
     const slice = logits.slice(start, start + shape.poolSize);
-    const maxLogit = Math.max(...slice);
-    const scaled = slice.map((value) => value / temp);
-    const expVals = scaled.map((value) => Math.exp(value - maxLogit));
+    // 训练端按位模型最后一层也是 sigmoid（输出在 [0, 1] 概率空间）；
+    // 直接对概率做 softmax 会把 10:1 的置信度压缩成 ~1.5:1。
+    // 若切片全部落在 [0, 1]，先取 ln(p) 做幂次温度标定 p^(1/T) 再逐位归一；
+    // 若传入的是无界原始 logits（存在 <0 或 >1），走标准温度 softmax。
+    const isProbSlice = slice.every((v) => Number.isFinite(v) && v >= 0 && v <= 1);
+    const effective = isProbSlice
+      ? slice.map((p) => Math.log(Math.max(eps, p)))
+      : slice;
+    const maxLogit = Math.max(...effective);
+    const expVals = effective.map((value) => Math.exp((value - maxLogit) / temp));
     const sumExp = expVals.reduce((a, b) => a + b, 0);
+    const divisor = sumExp > 0 && Number.isFinite(sumExp) ? sumExp : shape.poolSize;
     for (let i = 0; i < shape.poolSize; i++) {
-      out[start + i] = expVals[i]! / sumExp;
+      out[start + i] = sumExp > 0 && Number.isFinite(sumExp)
+        ? expVals[i]! / divisor
+        : 1 / shape.poolSize;
     }
   }
   return out;

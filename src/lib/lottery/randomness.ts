@@ -51,6 +51,18 @@ export interface ChiSquareResult {
   severity: 'none' | 'mild' | 'clear' | 'severe';
   /** 中文说明（直接展示给用户）。 */
   note: string;
+  /**
+   * 无放回抽样（超几何）有限总体校正后的等价统计量：
+   * E[χ²_raw / df] = (C - k) / (C - 1)，校正因子 = (C - 1) / (C - k)，
+   * 二项方差 = expected * (1 - k / C)。
+   */
+  hypergeometric?: {
+    factor: number;
+    chiSquare: number;
+    pValue: number;
+    normalized: number;
+    maxSigma: number;
+  };
 }
 
 /**
@@ -168,6 +180,17 @@ export function chiSquareAgainstUniform(
         ? `${stats}：与均匀分布有明显差异，建议核对数据采集`
         : `${stats}：与均匀分布存在统计显著差异，但偏离幅度不大`;
 
+  const hyperFactor = cells > pickPerDraw && pickPerDraw > 1
+    ? (cells - 1) / (cells - pickPerDraw)
+    : 1;
+  const hgChiSquare = chiSquare * hyperFactor;
+  const hgNormalized = hgChiSquare / dof;
+  const hgPValue = hyperFactor > 1 ? chiSquareSurvival(hgChiSquare, dof) : pValue;
+  const hgSigmaScale = pickPerDraw < cells && pickPerDraw > 1
+    ? 1 / Math.sqrt(1 - pickPerDraw / cells)
+    : 1;
+  const hgMaxSigma = maxSigma * hgSigmaScale;
+
   return {
     chiSquare,
     dof,
@@ -177,6 +200,205 @@ export function chiSquareAgainstUniform(
     verdict: deviates ? 'deviates' : 'consistent',
     severity,
     note,
+    ...(hyperFactor > 1
+      ? {
+          hypergeometric: {
+            factor: hyperFactor,
+            chiSquare: hgChiSquare,
+            pValue: hgPValue,
+            normalized: hgNormalized,
+            maxSigma: hgMaxSigma,
+          },
+        }
+      : {}),
+  };
+}
+
+export interface RandomnessChangePoint {
+  /** 滑动窗口内出现最显著偏离的日期（窗口末期）。 */
+  date: string;
+  /** 窗口内超几何校正后的最小 p 值。 */
+  minPValue: number;
+  /** 窗口内最大归一化卡方 χ²/df。 */
+  maxNormalized: number;
+  /** CUSUM 累积漂移峰值（标准差单位）。 */
+  cusumPeak: number;
+  /** 是否检测到显著结构性断点（minPValue < 0.001）。 */
+  detected: boolean;
+}
+
+export interface RunsTestResult {
+  runs: number;
+  expectedRuns: number;
+  z: number;
+  pValue: number;
+  verdict: 'consistent' | 'deviates';
+}
+
+export interface SumAuditResult {
+  observedMean: number;
+  expectedMean: number;
+  z: number;
+  pValue: number;
+  verdict: 'consistent' | 'deviates';
+}
+
+export interface SerialAudit {
+  /** 每期主号和值高于/低于理论中值的游程检验（检验期与期之间的序列独立性）。 */
+  sumRuns: RunsTestResult;
+  /** 每期主号和值均值与理论均值的 Z 检验（带无放回有限总体校正）。 */
+  sumMean: SumAuditResult;
+}
+
+/**
+ * Wald-Wolfowitz 游程检验：检验二值序列是否满足前后独立同分布。
+ */
+export function runsTest(bits: readonly boolean[]): RunsTestResult {
+  const n = bits.length;
+  if (n < 20) {
+    return { runs: 0, expectedRuns: 0, z: 0, pValue: 1, verdict: 'consistent' };
+  }
+  let n1 = 0;
+  let runs = 1;
+  for (let i = 0; i < n; i++) {
+    if (bits[i]) n1 += 1;
+    if (i > 0 && bits[i] !== bits[i - 1]) runs += 1;
+  }
+  const n0 = n - n1;
+  if (n0 === 0 || n1 === 0) {
+    return { runs, expectedRuns: 1, z: 0, pValue: 1, verdict: 'consistent' };
+  }
+  const expectedRuns = 1 + (2 * n1 * n0) / n;
+  const num = 2 * n1 * n0 * (2 * n1 * n0 - n);
+  const den = n * n * (n - 1);
+  const variance = den > 0 ? num / den : 0;
+  const sd = variance > 0 ? Math.sqrt(variance) : 0;
+  const z = sd > 0 ? (runs - expectedRuns) / sd : 0;
+  const pValue = Math.min(1, Math.max(0, 2 * (1 - normalCdf(Math.abs(z)))));
+  return {
+    runs,
+    expectedRuns,
+    z,
+    pValue,
+    verdict: pValue < 0.001 ? 'deviates' : 'consistent',
+  };
+}
+
+/**
+ * 每期主号和值均值 Z 检验（对比理论均匀抽样分布；袋模型带无放回有限总体校正）。
+ */
+export function sumDistributionTest(
+  draws: ReadonlyArray<readonly number[]>,
+  minNum: number,
+  maxNum: number,
+  pickPerDraw: number,
+  positional: boolean = false,
+): SumAuditResult {
+  const T = draws.length;
+  const M = maxNum - minNum + 1;
+  const expectedMean = pickPerDraw * ((minNum + maxNum) / 2);
+  if (T < 20 || M < 2 || pickPerDraw < 1) {
+    return { observedMean: expectedMean, expectedMean, z: 0, pValue: 1, verdict: 'consistent' };
+  }
+  let sumTotal = 0;
+  for (const draw of draws) {
+    let s = 0;
+    for (const n of draw) s += n;
+    sumTotal += s;
+  }
+  const observedMean = sumTotal / T;
+  const singleVar = (M * M - 1) / 12;
+  const fpc = !positional && M > pickPerDraw && M > 1 ? (M - pickPerDraw) / (M - 1) : 1;
+  const drawVar = pickPerDraw * singleVar * fpc;
+  const se = drawVar > 0 ? Math.sqrt(drawVar / T) : 0;
+  const z = se > 0 ? (observedMean - expectedMean) / se : 0;
+  const pValue = Math.min(1, Math.max(0, 2 * (1 - normalCdf(Math.abs(z)))));
+  return {
+    observedMean,
+    expectedMean,
+    z,
+    pValue,
+    verdict: pValue < 0.001 ? 'deviates' : 'consistent',
+  };
+}
+
+/**
+ * 滑动窗口卡方 + CUSUM 结构性变点检测（Regime Shift Detection）。
+ *
+ * 按自然年分段可能把跨年发生的短暂偏差稀释；用固定宽度滑动窗口逐期推进，
+ * 可精确定位偏离峰值出现的日期与 CUSUM 漂移强度。
+ */
+export function detectRandomnessChangePoint(
+  draws: ReadonlyArray<{ draw_date: string; numbers: readonly number[] }>,
+  minNum: number,
+  maxNum: number,
+  pickPerDraw: number,
+  windowSize: number = 120,
+): RandomnessChangePoint | null {
+  const cells = maxNum - minNum + 1;
+  if (cells < 2 || draws.length < windowSize || windowSize < MIN_DRAWS_PER_SEGMENT) {
+    return null;
+  }
+
+  const counts = new Float64Array(cells);
+  for (let i = 0; i < windowSize; i++) {
+    for (const n of draws[i]!.numbers) {
+      if (n >= minNum && n <= maxNum) counts[n - minNum]! += 1;
+    }
+  }
+
+  const dof = cells - 1;
+  const expected = (windowSize * pickPerDraw) / cells;
+  const hyperFactor = cells > pickPerDraw && pickPerDraw > 1
+    ? (cells - 1) / (cells - pickPerDraw)
+    : 1;
+
+  let minPValue = 1;
+  let maxNormalized = 0;
+  let peakDate = draws[windowSize - 1]!.draw_date;
+  let cusum = 0;
+  let cusumPeak = 0;
+  // 每期归一化超几何卡方在 H0 下期望 = 1，标准差 ≈ sqrt(2 / dof)。
+  const zScale = Math.sqrt(dof / 2);
+
+  const evalWindow = (date: string): void => {
+    let rawChi = 0;
+    for (let c = 0; c < cells; c++) {
+      const diff = counts[c]! - expected;
+      rawChi += (diff * diff) / expected;
+    }
+    const hgChi = rawChi * hyperFactor;
+    const norm = hgChi / dof;
+    const pVal = chiSquareSurvival(hgChi, dof);
+    if (pVal < minPValue) {
+      minPValue = pVal;
+      peakDate = date;
+    }
+    if (norm > maxNormalized) maxNormalized = norm;
+
+    const z = (norm - 1) * zScale;
+    cusum = Math.max(0, cusum + (z - 0.5));
+    if (cusum > cusumPeak) cusumPeak = cusum;
+  };
+
+  evalWindow(draws[windowSize - 1]!.draw_date);
+
+  for (let i = windowSize; i < draws.length; i++) {
+    for (const n of draws[i]!.numbers) {
+      if (n >= minNum && n <= maxNum) counts[n - minNum]! += 1;
+    }
+    for (const n of draws[i - windowSize]!.numbers) {
+      if (n >= minNum && n <= maxNum) counts[n - minNum]! -= 1;
+    }
+    evalWindow(draws[i]!.draw_date);
+  }
+
+  return {
+    date: peakDate,
+    minPValue,
+    maxNormalized,
+    cusumPeak,
+    detected: minPValue < 0.001,
   };
 }
 
@@ -194,6 +416,8 @@ export interface RandomnessSegment {
   main: ChiSquareResult;
   /** 特别号检验（无特别号的彩种为 null）。 */
   special: ChiSquareResult | null;
+  /** 多重检验校正（Holm-Bonferroni）后的主号 p 值（仅分年检验填充）。 */
+  adjustedMainPValue?: number;
 }
 
 /** 单个彩种的随机性体检结果。 */
@@ -233,6 +457,10 @@ export interface RandomnessReport {
    * true → 是历史数据口径问题，不是开奖机制问题（结论要按这个口径说）。
    */
   legacyOnly: boolean;
+  /** 滑动窗口 + CUSUM 结构性变点检测（若样本充足）。 */
+  changePoint?: RandomnessChangePoint | null;
+  /** 序列独立性（游程检验）与和值分布审计（可信区间样本）。 */
+  serialAudit?: SerialAudit;
 }
 
 /** 参与分段检验的最少期数：低于这个数，卡方检验的 p 值没有意义。 */
@@ -243,6 +471,26 @@ interface ParsedDraw {
   draw_date: string;
   main: number[];
   special: number[];
+}
+
+/**
+ * Holm-Bonferroni 步降多重检验校正（控制族错误率 FWER）。
+ * 分年检验同时跑 M 个独立年份时，不校正会把偶发年份的噪声误判为显著偏离。
+ */
+export function holmBonferroniAdjust(pValues: readonly number[]): number[] {
+  const m = pValues.length;
+  if (m === 0) return [];
+  const order = pValues
+    .map((p, index) => ({ p: Number.isFinite(p) ? Math.min(1, Math.max(0, p)) : 1, index }))
+    .sort((a, b) => a.p - b.p);
+  const adjusted = new Array<number>(m);
+  let runningMax = 0;
+  for (let rank = 0; rank < m; rank++) {
+    const val = Math.min(1, order[rank]!.p * (m - rank));
+    runningMax = Math.max(runningMax, val);
+    adjusted[order[rank]!.index] = runningMax;
+  }
+  return adjusted;
 }
 
 /**
@@ -358,6 +606,10 @@ export async function getRandomnessReport(
       special: seg.special,
     });
   }
+  const adjustedYearPs = holmBonferroniAdjust(years.map((y) => y.main.pValue));
+  for (let i = 0; i < years.length; i++) {
+    years[i]!.adjustedMainPValue = adjustedYearPs[i]!;
+  }
 
   // 可信区段：目录里标了 trustedHistoryFrom 的彩种才需要。
   let trusted: RandomnessSegment | null = null;
@@ -384,6 +636,23 @@ export async function getRandomnessReport(
     trusted.main.verdict === 'consistent' &&
     (trusted.special === null || trusted.special.verdict === 'consistent');
 
+  const cpDraws = (trustedFrom ? draws.filter((d) => d.draw_date >= trustedFrom) : draws)
+    .map((d) => ({ draw_date: d.draw_date, numbers: d.main }));
+  const changePoint = detectRandomnessChangePoint(cpDraws, mainMin, mainMax, mainPick);
+
+  const expectedSumMid = mainPick * ((mainMin + mainMax) / 2);
+  const sumBits = cpDraws.map((d) => d.numbers.reduce((a, b) => a + b, 0) >= expectedSumMid);
+  const serialAudit: SerialAudit = {
+    sumRuns: runsTest(sumBits),
+    sumMean: sumDistributionTest(
+      cpDraws.map((d) => d.numbers),
+      mainMin,
+      mainMax,
+      mainPick,
+      Boolean(def.positional),
+    ),
+  };
+
   return {
     gameCode,
     cells: mainMax - mainMin + 1,
@@ -399,6 +668,8 @@ export async function getRandomnessReport(
     trustedFrom,
     trusted,
     legacyOnly: overallDeviates && trustedClean,
+    changePoint,
+    serialAudit,
   };
 }
 

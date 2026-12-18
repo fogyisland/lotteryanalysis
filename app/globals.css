@@ -651,7 +651,21 @@ code, pre {
 .stage-links a:hover { color: var(--fg); background: var(--surface); }
 .stage-links a.active { color: var(--jade); background: color-mix(in srgb, var(--jade) 10%, transparent); }
 .stage-actions { display: flex; align-items: center; gap: 12px; }
-.stage-admin-link { color: var(--jade); font-size: .84rem; white-space: nowrap; }
+.stage-admin-link {
+  padding: 5px 12px;
+  border: 1px solid color-mix(in srgb, var(--jade) 42%, var(--border));
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--jade) 10%, transparent);
+  color: var(--jade);
+  font-size: .82rem;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background .15s, border-color .15s;
+}
+.stage-admin-link:hover {
+  background: color-mix(in srgb, var(--jade) 18%, transparent);
+  border-color: var(--jade);
+}
 .stage-user {
   max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   color: var(--muted); font-size: .8rem;

@@ -53,7 +53,7 @@ import {
 } from '../src/lib/train/backend';
 import type { Db } from '../src/lib/db/client';
 import type { ModelTrainingMeta } from '../src/lib/predict/types';
-import type { LayersModel, Tensor } from '@tensorflow/tfjs';
+import type { LayersModel, SymbolicTensor, Tensor } from '@tensorflow/tfjs';
 import {
   DEFAULT_BATCH_SIZE, DEFAULT_EPOCHS, TrainArgsError, parseTrainArgs, type TrainArgs,
 } from '../src/lib/train/args';
@@ -553,13 +553,25 @@ export async function shouldPromote(params: PromoteParams): Promise<boolean> {
   const drawPickCount = params.drawPickCount ?? params.positions;
   const betPick = params.betPick ?? 1;
 
-  // 均匀基准门：模型若显著差于随机，说明它学到的只有噪声（过拟合）。
+  // 均匀基准门（双向）：
+  //   · 显著差于随机 → 学到的只有噪声（过拟合），不晋升；
+  //   · **必须显著优于随机**才有资格晋升。仅仅「不显著更差」说明不了任何东西：
+  //     公平开奖下噪声模型很容易通过，而一旦晋升就会以固定先验份额参与融合。
+  //   没有可用模型时 DL 分支按均匀分布参与（等价于「没有信息」），这是诚实的默认值。
   if (candidateMetrics && candidateMetrics.uniformSeries.length >= 2) {
     const vsUniform = pairedDiffStats(candidateMetrics.brierSeries, candidateMetrics.uniformSeries);
     if (vsUniform && vsUniform.mean > 0 && vsUniform.z > 1.96) {
       console.warn(
         `[train-lstm] 候选模型留出集 Brier 显著差于均匀基准`
         + `（差 ${vsUniform.mean.toFixed(6)}，z=${vsUniform.z.toFixed(2)}，n=${vsUniform.n}），不晋升`,
+      );
+      return false;
+    }
+    if (!vsUniform || !(vsUniform.z < -1.96)) {
+      console.log(
+        '[train-lstm] 候选模型在留出集上没有显著优于均匀基准'
+        + (vsUniform ? `（差 ${vsUniform.mean.toFixed(6)}，z=${vsUniform.z.toFixed(2)}，n=${vsUniform.n}）` : '')
+        + '，不晋升',
       );
       return false;
     }
@@ -841,27 +853,45 @@ export async function trainOne(
   // 窗口之间重叠 SEQUENCE_LENGTH-1 期，训练区与留出集之间再空出
   // SEQUENCE_LENGTH 个窗口（purge gap）：否则训练最后几期的标签正是
   // 留出集前几期的输入，模型「见过答案」，评估会系统性偏乐观。
+  // 三段切分：训练 | purge | 早停集 | purge | 留出集（最终评估与晋升判定）。
+  // 早停集只用来决定「在哪个 epoch 停 / 保留哪个 epoch 的权重」；
+  // 留出集**从不参与任何选择**，否则晋升判定会带选择泄漏、系统性偏乐观。
   const holdoutWindows = Math.min(
     500,
     Math.max(20, Math.floor(dataset.windowSize * 0.1)),
   );
+  const earlyStopWindows = Math.min(
+    300,
+    Math.max(20, Math.floor(dataset.windowSize * 0.1)),
+  );
   const purgeGap = SEQUENCE_LENGTH;
-  const trainWindows = dataset.windowSize - holdoutWindows - purgeGap;
+  const trainWindows = dataset.windowSize - holdoutWindows - earlyStopWindows - 2 * purgeGap;
   if (trainWindows < 50) {
     throw new Error(
       `可用训练窗口太少：${trainWindows}（总窗口 ${dataset.windowSize}）—— 历史数据不足`,
     );
   }
 
-  const valStart = trainWindows + purgeGap;
+  const esStart = trainWindows + purgeGap;
+  const valStart = esStart + earlyStopWindows + purgeGap;
   const featureWidth = dataset.featureWidth;
   const trainXData = dataset.xData.subarray(0, trainWindows * SEQUENCE_LENGTH * featureWidth);
   const trainYData = dataset.yData.subarray(0, trainWindows * featureWidth);
+  const esXData = dataset.xData.subarray(
+    esStart * SEQUENCE_LENGTH * featureWidth,
+    (esStart + earlyStopWindows) * SEQUENCE_LENGTH * featureWidth,
+  );
+  const esYData = dataset.yData.subarray(
+    esStart * featureWidth,
+    (esStart + earlyStopWindows) * featureWidth,
+  );
   const valXData = dataset.xData.subarray(valStart * SEQUENCE_LENGTH * featureWidth);
   const valYData = dataset.yData.subarray(valStart * featureWidth);
 
   const xTensor = tf.tensor3d(trainXData, [trainWindows, SEQUENCE_LENGTH, featureWidth]);
   const yTensor = tf.tensor2d(trainYData, [trainWindows, featureWidth]);
+  const xEsTensor = tf.tensor3d(esXData, [earlyStopWindows, SEQUENCE_LENGTH, featureWidth]);
+  const yEsTensor = tf.tensor2d(esYData, [earlyStopWindows, featureWidth]);
   const xValTensor = tf.tensor3d(valXData, [holdoutWindows, SEQUENCE_LENGTH, featureWidth]);
   // 留出集的标签张量不参与训练，只在需要 tf.evaluate 时用；Brier 由真实号码算。
   const yValTensor = tf.tensor2d(valYData, [holdoutWindows, featureWidth]);
@@ -902,16 +932,44 @@ export async function trainOne(
   }
 
   const model = await withSeededRandom(seed, () => {
-    // 模型：LSTM(64) → Dense(featureWidth, sigmoid)。
-    // 按位模型的输出是「位数 × maxNum」的扁平分布，每位各自 sigmoid；
-    // 袋模型的输出是 maxNum+1（0 号位占位），与推理端保持一致。
-    const m = tf.sequential();
-    m.add(tf.layers.lstm({
+    // 模型：LSTM(64) → Dropout(0.25) → Dense(featureWidth) + L2(1e-4)。
+    // · 按位模型（positions > 1）：每位独立 softmax + 逐位交叉熵，保证每位类别分布之和 = 1；
+    // · 袋模型（positions = 1）：sigmoid + binaryCrossentropy，输出各号独立开出概率。
+    const input = tf.input({ shape: [SEQUENCE_LENGTH, featureWidth] });
+    const lstmOut = tf.layers.lstm({
       units: 64,
-      inputShape: [SEQUENCE_LENGTH, featureWidth],
       returnSequences: false,
-    }));
-    m.add(tf.layers.dense({ units: featureWidth, activation: 'sigmoid' }));
+      kernelRegularizer: tf.regularizers.l2({ l2: 1e-4 }),
+    }).apply(input);
+    const dropped = tf.layers.dropout({ rate: 0.25 }).apply(lstmOut);
+
+    if (positions > 1) {
+      const logits = tf.layers.dense({
+        units: featureWidth,
+        activation: 'linear',
+        kernelRegularizer: tf.regularizers.l2({ l2: 1e-4 }),
+      }).apply(dropped);
+      const reshaped = tf.layers.reshape({ targetShape: [positions, maxNum] }).apply(logits);
+      const probs = tf.layers.softmax({ axis: -1 }).apply(reshaped);
+      const flatOut = tf.layers.reshape({ targetShape: [featureWidth] }).apply(probs);
+      const m = tf.model({ inputs: input, outputs: flatOut as SymbolicTensor });
+      m.compile({
+        optimizer: tf.train.adam(1e-3),
+        loss: (yTrue: Tensor, yPred: Tensor) => tf.tidy(() => {
+          const yt = yTrue.reshape([-1, positions, maxNum]);
+          const yp = yPred.reshape([-1, positions, maxNum]).clipByValue(1e-7, 1 - 1e-7);
+          return tf.neg(tf.sum(tf.mul(yt, tf.log(yp)), -1)).mean();
+        }),
+      });
+      return m;
+    }
+
+    const bagOut = tf.layers.dense({
+      units: featureWidth,
+      activation: 'sigmoid',
+      kernelRegularizer: tf.regularizers.l2({ l2: 1e-4 }),
+    }).apply(dropped);
+    const m = tf.model({ inputs: input, outputs: bagOut as SymbolicTensor });
     m.compile({
       optimizer: tf.train.adam(1e-3),
       loss: 'binaryCrossentropy',
@@ -919,18 +977,39 @@ export async function trainOne(
     return m;
   });
 
+  // Early Stopping：留出集 val_loss 连续 patience 轮无改善时提前停止，防止在低信噪比数据上过拟合。
+  const earlyStopPatience = Math.max(8, Math.floor(epochs * 0.2));
+  let bestValLoss = Number.POSITIVE_INFINITY;
+  let staleEpochs = 0;
+  // 早停集上最优 epoch 的权重快照：训练结束后恢复，而不是保留「最后一个 epoch」。
+  const best: { weights: Tensor[] | null } = { weights: null };
+  const disposeBestWeights = (): void => {
+    best.weights?.forEach((w) => w.dispose());
+    best.weights = null;
+  };
+
   try {
     await withSeededRandom(seed, () =>
       model.fit(xTensor, yTensor, {
         epochs,
         batchSize,
-        validationData: [xValTensor, yValTensor],
+        validationData: [xEsTensor, yEsTensor],
         callbacks: {
           onEpochEnd: (epoch: number, logs?: { loss?: number; val_loss?: number }) => {
             const loss = logs?.loss;
             const valLoss = logs?.val_loss;
             if (typeof loss === 'number' && Number.isFinite(loss)) metrics.finalLoss = loss;
-            if (typeof valLoss === 'number' && Number.isFinite(valLoss)) metrics.valLoss = valLoss;
+            if (typeof valLoss === 'number' && Number.isFinite(valLoss)) {
+              metrics.valLoss = valLoss;
+              if (valLoss < bestValLoss - 1e-5) {
+                bestValLoss = valLoss;
+                staleEpochs = 0;
+                disposeBestWeights();
+                best.weights = model.getWeights().map((w) => w.clone());
+              } else {
+                staleEpochs += 1;
+              }
+            }
             const step = epoch + 1;
 
             // ⚠ **每轮都写一行日志**（不是每 10 轮）。
@@ -947,16 +1026,32 @@ export async function trainOne(
             console.log(
               `[train-lstm] ${gameCode}: epoch ${step}/${epochs}`
               + (typeof loss === 'number' && Number.isFinite(loss) ? ` loss=${loss.toFixed(4)}` : '')
+              + (typeof valLoss === 'number' && Number.isFinite(valLoss) ? ` val_loss=${valLoss.toFixed(4)}` : '')
               + (sleptMs > 0
                 ? `  [CPU 让出 ${sleptMs}ms，上限 ${Math.round(cpuMaxRatio * 100)}%（≤ ${cpuGuard.limit.toFixed(1)} 核 / 共 ${cpuGuard.coreCount} 核）]`
                 : ''),
             );
+
+            if (step >= 10 && staleEpochs >= earlyStopPatience) {
+              console.log(
+                `[train-lstm] ${gameCode}: val_loss 连续 ${staleEpochs} 轮未改善，触发 Early Stopping`,
+              );
+              model.stopTraining = true;
+            }
           },
         },
       }),
     );
 
     if (cancelled) throw new TrainCancelledError();
+
+    // 恢复早停集上最优 epoch 的权重（最后一个 epoch 通常已经过拟合）。
+    if (best.weights) {
+      model.setWeights(best.weights);
+      metrics.valLoss = bestValLoss;
+      console.log(`[train-lstm] ${gameCode}: 已恢复早停集上最优 epoch 的权重（val_loss=${bestValLoss.toFixed(4)}）`);
+    }
+    disposeBestWeights();
 
     fs.mkdirSync(MODELS_DIR, { recursive: true });
     const tmpDir = path.join(MODELS_DIR, `.tmp-${gameCode}-${Date.now()}`);
@@ -1108,8 +1203,11 @@ export async function trainOne(
   } finally {
     xTensor.dispose();
     yTensor.dispose();
+    xEsTensor.dispose();
+    yEsTensor.dispose();
     xValTensor.dispose();
     yValTensor.dispose();
+    disposeBestWeights();
     model.dispose();
   }
 }

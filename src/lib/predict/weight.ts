@@ -4,6 +4,9 @@
 
 import type { GameCode } from '../../../app/lib/games';
 import type { ManualWeights, ScoringInput, ScoringProvider } from './types';
+import { BayesProvider } from './providers/BayesProvider';
+import { MarkovProvider } from './providers/MarkovProvider';
+import { IncrementalBayes, IncrementalMarkov } from './incremental';
 import { brierScoreShaped, scoreShape } from './shape';
 
 export function manualWeights(cfg: ManualWeights): ManualWeights {
@@ -101,6 +104,8 @@ export async function adaptiveWeights(
   positions: number = 1,
   /** 一期开几个号（袋模型的概率量级）；缺省 1。 */
   pickCount: number = 1,
+  /** EWMA Brier 指数衰减半衰尺度（期数）；缺省 100（<= 0 或 Infinity 表示等权）。 */
+  ewmaDecay: number = 100,
 ): Promise<ManualWeights> {
   if (gamma <= 0) throw new Error('adaptiveWeights: gamma must be > 0');
   if (K < 50) throw new Error('adaptiveWeights: K must be >= 50');
@@ -108,28 +113,58 @@ export async function adaptiveWeights(
   const N = Math.min(K, draws.length - 1);
   const shape = scoreShape(maxNum, positions);
   const brierSums = { bayes: 0, markov: 0 };
+  const useEwma = Number.isFinite(ewmaDecay) && ewmaDecay > 0;
+  let weightSum = 0;
 
-  for (let t = 1; t <= N; t++) {
-    const history = draws.slice(0, draws.length - t);
-    const actualDraw = draws[draws.length - t]!;
-    const input: ScoringInput = {
-      gameCode: gameCode as GameCode,
-      draws: history,
-      maxNum,
-      positions,
-      pickCount,
-    };
-    const [bayesPred, markovPred] = await Promise.all([
-      providers.bayes.score(input),
-      providers.markov.score(input),
-    ]);
-    brierSums.bayes += brierScore(bayesPred, actualDraw, shape.positions);
-    brierSums.markov += brierScore(markovPred, actualDraw, shape.positions);
+  if (providers.bayes instanceof BayesProvider && providers.markov instanceof MarkovProvider) {
+    const incBayes = new IncrementalBayes(maxNum, positions, pickCount);
+    const incMarkov = new IncrementalMarkov(gameCode as GameCode, maxNum, positions, pickCount);
+    const evalStart = draws.length - N;
+    for (let i = 0; i < evalStart; i++) {
+      const draw = draws[i]!;
+      incBayes.update(draw, 1);
+      incMarkov.pushDraw(draw);
+    }
+    const bayesBuf = new Array<number>(shape.flatSize);
+    const markovBuf = new Array<number>(shape.flatSize);
+    for (let i = evalStart; i < draws.length; i++) {
+      const actualDraw = draws[i]!;
+      const age = draws.length - 1 - i;
+      const w = useEwma ? Math.exp(-age / ewmaDecay) : 1;
+      const bayesPred = incBayes.score(bayesBuf);
+      const markovPred = incMarkov.score(markovBuf);
+      brierSums.bayes += w * brierScore(bayesPred, actualDraw, shape.positions);
+      brierSums.markov += w * brierScore(markovPred, actualDraw, shape.positions);
+      weightSum += w;
+      incBayes.update(actualDraw, 1);
+      incMarkov.pushDraw(actualDraw);
+    }
+  } else {
+    for (let t = 1; t <= N; t++) {
+      const history = draws.slice(0, draws.length - t);
+      const actualDraw = draws[draws.length - t]!;
+      const w = useEwma ? Math.exp(-(t - 1) / ewmaDecay) : 1;
+      const input: ScoringInput = {
+        gameCode: gameCode as GameCode,
+        draws: history,
+        maxNum,
+        positions,
+        pickCount,
+      };
+      const [bayesPred, markovPred] = await Promise.all([
+        providers.bayes.score(input),
+        providers.markov.score(input),
+      ]);
+      brierSums.bayes += w * brierScore(bayesPred, actualDraw, shape.positions);
+      brierSums.markov += w * brierScore(markovPred, actualDraw, shape.positions);
+      weightSum += w;
+    }
   }
 
+  const denom = weightSum > 0 ? weightSum : N;
   const bsAvg = {
-    bayes: brierSums.bayes / N,
-    markov: brierSums.markov / N,
+    bayes: brierSums.bayes / denom,
+    markov: brierSums.markov / denom,
   };
   // DL 是否有可用模型：只在 score() 成功加载过模型时 trainingMeta() 才非空
   // （run-predict 在第 3 步已经并行调用过三路 score）。

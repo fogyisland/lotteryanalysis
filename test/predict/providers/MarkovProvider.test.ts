@@ -60,22 +60,28 @@ describe('MarkovProvider', () => {
     expect(out[3]).toBeGreaterThan(out[2]!);
   });
 
-  it('uses the newest draw as the current state', async () => {
-    // 第 0 位依次是 5 → 1 → 2 → 1 → 3 → 1，最后一期是 1。
-    // 历史上 1 后面只接过 2 和 3，所以这两个号码应高于均匀值；
-    // 若误用最早一期（5）当状态，这一位会退化成均匀分布。
-    const draws: number[][] = [
-      [5, 1, 1, 1, 1, 1],
-      [1, 1, 1, 1, 1, 1],
-      [2, 1, 1, 1, 1, 1],
-      [1, 1, 1, 1, 1, 1],
-      [3, 1, 1, 1, 1, 1],
-      [1, 1, 1, 1, 1, 1],
-    ];
+  it('uses the newest draw as the conditioning state (bag co-occurrence, strong prior)', async () => {
+    // 号码 7 每次出现，下一期都有 20；最新一期含 7。
+    // 号码 20 的条件概率应高于其它号码，但强先验下不会离谱地偏离基准。
+    const draws: number[][] = [];
+    for (let i = 0; i < 80; i++) {
+      draws.push(i % 2 === 0 ? [7, 8, 9, 10, 11, 12] : [20, 21, 22, 23, 24, 25]);
+    }
+    draws.push([7, 8, 9, 10, 11, 12]);
     const out = await provider.score({ gameCode: 'ssq', draws, maxNum: 33 });
-    const uniform = 1 / 33;
-    expect(out[1]!).toBeGreaterThan(uniform * 2); // 2 (idx 1)
-    expect(out[2]!).toBeGreaterThan(uniform * 2); // 3 (idx 2)
+    expect(out[19]!).toBeGreaterThan(out[0]!);
+    const sum = out.reduce((a, b) => a + b, 0);
+    expect(sum).toBeCloseTo(6, 8);
+    // 强先验：没有足够证据的号码不应被压成 0。
+    expect(out[0]!).toBeGreaterThan(0.02);
+  });
+
+  it('shrinks sparse transitions toward the base rate', async () => {
+    // 仅 3 次转移的稀疏数据：结果应非常接近 pick/N，而不是被原始计数牵着走。
+    const draws: number[][] = [[1, 2, 3, 4, 5, 6], [7, 8, 9, 10, 11, 12], [1, 2, 3, 4, 5, 6], [7, 8, 9, 10, 11, 12]];
+    const out = await provider.score({ gameCode: 'ssq', draws, maxNum: 33 });
+    const base = 6 / 33;
+    for (const value of out) expect(Math.abs(value - base)).toBeLessThan(0.1);
   });
 
   it('honours pickCount override for the special zone', async () => {

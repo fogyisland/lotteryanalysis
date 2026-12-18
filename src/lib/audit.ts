@@ -23,6 +23,8 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'model.import': '导入模型',
   'collect_plan_run': '采集计划刷新',
   'train_plan_run': '训练计划执行',
+  'db.schema.repair': '校验并补齐数据库结构',
+  'db.table.analyze': '更新数据表统计信息',
 };
 
 export function auditActionLabel(action: string): string {

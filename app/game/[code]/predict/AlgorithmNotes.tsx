@@ -28,10 +28,9 @@ export default function AlgorithmNotes({ gameCode }: { gameCode: string }) {
       <details open>
         <summary>1. 数据窗口与方向</summary>
         <p>
-          每次预测读取最近 1000 期，按开奖日期<strong>从旧到新</strong>排列。主号和特别号
+          每次预测读取最近 5000 期，按开奖日期<strong>从旧到新</strong>排列。主号和特别号
           （{specialLabel}）分开读取：{specialLabel}存在 <code>numbers_special</code>，
-          与主号池不混用。最近一期在数组末尾，因此所有“上一期 → 下一期”的转移和
-          时间衰减都以末尾为基准。
+          与主号池不混用。最近一期在数组末尾，因此所有“上一期 → 下一期”的转移都以末尾为基准。
         </p>
         <ul>
           <li>主号范围：{meta.mainMin}–{meta.mainMax}，每期 {meta.mainPick} 个。</li>
@@ -43,51 +42,61 @@ export default function AlgorithmNotes({ gameCode }: { gameCode: string }) {
       </details>
 
       <details>
-        <summary>2. 贝叶斯分支（频率 + 时间衰减）</summary>
+        <summary>2. 贝叶斯分支（James-Stein 多项分布收缩）</summary>
         <p>
-          先验是拉普拉斯平滑后的频次：<code>P(i) = (count(i) + α) / (total + α·N)</code>，
-          α = 1。再乘上带指数衰减的似然：最近一期权重为 1，往前每期按
-          <code>e^(-距离/50)</code> 递减，距离 50 期时约剩 37%。最后归一化成概率。
-          它回答的是“历史上哪些号码更常出现，且最近更活跃”。
+          基于 Hausser &amp; Strimmer (2009) 的 James-Stein 多项分布经验贝叶斯估计，
+          按样本量与偏离均匀分布的方差比自动计算最优收缩强度
+          <code>λ* ∈ [0, 1]</code>，将全历史频率向均匀目标 <code>1/N</code> 收缩。
+          袋模型彩种再乘以每期开号数，还原为“每个号码开出来的概率”；按位彩种每位独立归一。
+          若历史偏离只是抽样噪声，<code>λ*</code> 自动趋近 1；只有长期频次真的偏离基频时才会拉开差距。
         </p>
       </details>
 
       <details>
-        <summary>3. 马尔可夫分支（位置转移）</summary>
+        <summary>3. 马尔可夫分支（条件共现 / 按位转移）</summary>
         <p>
-          对主号按位置建转移矩阵：<code>T_k[i][j] = count(第 k 位 j 紧跟 i) / count(第 k 位 i)</code>，
-          加 0.01 平滑后取<strong>最近一期</strong>对应位置的号码作为状态，得到下一期每个号码的
-          转移概率；袋模型彩种把多个位置取平均，数字型彩种（3D / 排列3 / 排列5 / 七星彩）
-          保留每位各自的分布。快乐8没有固定位置，改用同期共现。{specialLabel}
-          单独用一套更短的位宽（{hasSpecial ? meta.specialPick : 0} 位）。
+          {positional ? (
+            <>
+              数字型彩种（3D / 排列3 / 排列5 / 七星彩）按位建模：每位建立独立的转移矩阵
+              <code>T_k[i][j] = count(第 k 位 j 紧跟 i) / count(第 k 位 i)</code>，
+              加 0.01 平滑后取最近一期对应位置的号码作为状态，输出分位分布。
+            </>
+          ) : (
+            <>
+              袋模型彩种（双色球 / 大乐透 / 七乐彩 / 快乐8 等）号码无序，统一计算号码级条件共现
+              <code>P(下期出现 j | 最新一期包含 i)</code>，并加入强先验（强度 50）向基准概率收缩，
+              避免稀疏转移计数过拟合。
+            </>
+          )}
+          {hasSpecial && ` ${specialLabel}区同样使用独立号池的条件共现与强先验。`}
         </p>
       </details>
 
       <details>
         <summary>4. 深度学习分支（LSTM，可缺省）</summary>
         <p>
-          把最近 20 期编码成多热向量，输入 LSTM 得到 logits，再用温度参数做 softmax。
+          把最近 20 期编码成多热向量，输入 LSTM 得到输出，再用温度参数标定。
           袋模型彩种是“每个号码是否出现”，数字型彩种是“每一位取哪个数字”的分位编码；
-          训练时最后 10% 的窗口留作留出集，新模型只有在留出集 Brier 不差于当前模型时
-          才替换 <code>data/models/&lt;彩种&gt;-model.json</code>。
+          训练采用「训练集 / 早停集 / 留出集」三段切分（中间留出隔离窗口），
+          训练结束恢复早停集最优 epoch 权重，且新模型必须在留出集上<strong>显著优于均匀基准</strong>
+          （z &lt; -1.96）及当前模型才替换 <code>data/models/&lt;彩种&gt;-model.json</code>。
           {specialLabel}区若单独训练过，会加载独立的 <code>&lt;彩种&gt;-special-model.json</code>。
-          未训练/未加载时使用<strong>均匀分布</strong>代替随机采样，保证同一份数据得到可复现的结果。
+          未训练/未加载时使用<strong>均匀分布</strong>代替，保证同一份数据得到可复现的结果。
         </p>
       </details>
 
       <details>
-        <summary>5. 权重与融合</summary>
+        <summary>5. 权重、融合与自动均匀收缩</summary>
         <p>
-          手动模式直接使用三者权重（和为 1）。自适应模式回看 K 期，对每个模型计算
-          Brier Score：<code>BS = (1/K) Σ (P(i) - y(i))²</code>，再用
-          <code>w = e^(-γ·BS) / Σ e^(-γ·BS)</code> 反比分配权重——回测误差小的模型权重更高。
-          融合分数为 <code>S = Σ w_m·P_m</code>，再做均匀平滑
-          <code>S_final = (1-λ)·S + λ/N</code>，避免某个号码被压到 0。
+          手动模式直接使用三者权重（和为 1）。自适应模式对可回测分支（贝叶斯、马尔可夫）回看 K 期，
+          计算 Brier Score：<code>BS = (1/K) Σ (P(i) - y(i))²</code>，用
+          <code>w ∝ e^(-γ·BS)</code> 分配份额；深度学习分支在有可用模型时固定占 1/3 先验份额。
+          融合后先经过历史 walk-forward 校准回归自动确定收缩比例 <code>λ</code>（取与设定下限的较大值），
+          执行 <code>S_final = (1-λ)·S + λ·baseRate</code>，防止公平开奖下的抽样噪声虚高「期望命中」。
         </p>
         <p>
           {specialLabel}区有独立模型时融合贝叶斯、马尔可夫与深度学习三路；
-          没有独立模型时只融合贝叶斯与马尔可夫两路，手动模式下按两者原始权重归一化，
-          自适应模式使用同样的 Brier 回测。
+          没有独立模型时只融合贝叶斯与马尔可夫两路，并同样做自动均匀收缩。
         </p>
       </details>
 

@@ -61,6 +61,7 @@ const SECTIONS: NavSection[] = [
       { href: '/admin/validate', label: '模型验证', icon: 'validate' },
       { href: '/admin/model-transfer', label: '模型迁移', icon: 'backup' },
       { href: '/admin/settings', label: '通知与调度', icon: 'settings' },
+      { href: '/admin/database', label: '数据库管理', icon: 'data' },
       { href: '/admin/system', label: '系统状态', icon: 'system' },
     ],
   },

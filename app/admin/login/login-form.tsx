@@ -27,6 +27,7 @@ const ERROR_LABELS: Record<string, string> = {
 export function LoginForm({
   initialMode = 'signin',
   setupRequired = false,
+  nextPath = '',
 }: {
   initialMode?: 'register' | 'signin';
   /**
@@ -35,6 +36,7 @@ export function LoginForm({
    * 未初始化时账号只能由向导第 ② 页创建。
    */
   setupRequired?: boolean;
+  nextPath?: string;
 }) {
   const [mode, setMode] = useState<'register' | 'signin'>(setupRequired ? 'signin' : initialMode);
   const action = mode === 'register' ? registerAction : signInAction;
@@ -49,6 +51,7 @@ export function LoginForm({
   return (
     <div className="login-form-wrap">
       <form key={formKey} action={formAction} className="login-form">
+        {nextPath ? <input type="hidden" name="next" value={nextPath} /> : null}
         <h1>{labels.title}</h1>
         <p className="muted">{labels.hint}</p>
         <label>邮箱地址<input type="email" name="email" required autoComplete="email" /></label>

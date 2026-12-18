@@ -49,8 +49,12 @@ export async function checkStageAuth(request: NextRequest): Promise<NextResponse
 
   // 未登录：个人区与后台都去登录页
   if (!session) {
+    const target = `${path}${request.nextUrl.search}`;
+    if (target && target !== '/') {
+      loginUrl.searchParams.set('next', target);
+    }
     const res = NextResponse.redirect(loginUrl, 302);
-    // 记录原始目标，登录后可回跳（登录 action 默认跳 /app）
+    // 记录原始目标，登录后可回跳
     res.headers.set('x-lottery-redirect', path);
     return res;
   }

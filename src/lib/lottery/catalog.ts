@@ -288,11 +288,14 @@ export const CATALOG: LotteryGameDefinition[] = [
     mainMax: 9,
     special: { min: 0, max: 14, count: 1, label: '特别号' },
     sources: ['sporttery'],
-    ruleRanges: { sumRange: [0, 54], span: [0, 9] },
+    ruleRanges: { sumRange: [14, 40], span: [4, 9] },
     baguaApplicable: true,
     allowRepeats: true,
     positional: true,
     drawSchedule: { drawTime: '21:25', drawDays: [2, 5, 0] },
+    // 2020-10-11（第 20100 期）新七星彩改版：第 7 位由 0–9 改为 0–14；
+    // 更早历史第 7 位永远不会出现 10–14，混入会导致特别号频次、随机性检验与模型训练严重失真。
+    trustedHistoryFrom: '2020-10-11',
   },
 ];
 

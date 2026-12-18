@@ -11,11 +11,11 @@ export function l1Normalize(scores: number[]): number[] {
 }
 
 export function softmaxWithTemperature(logits: number[], T: number): number[] {
-  // Numerical safety: max-subtract before exp to prevent overflow.
+  if (logits.length === 0) return [];
+  // Numerical safety: subtract maxLogit BEFORE dividing by T to avoid overflow/NaN when T < 1.
   const temp = Math.max(T, 1e-5);
   const maxLogit = Math.max(...logits);
-  const scaled = logits.map((l) => l / temp);
-  const expVals = scaled.map((s) => Math.exp(s - maxLogit));
+  const expVals = logits.map((l) => Math.exp((l - maxLogit) / temp));
   const sumExp = expVals.reduce((a, b) => a + b, 0);
   return expVals.map((e) => e / sumExp);
 }

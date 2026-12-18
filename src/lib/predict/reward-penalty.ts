@@ -10,13 +10,20 @@
 // 因此可以原样放进滚动回测（src/lib/predict/backtest.ts）里检验是否真的有用。
 
 import type { GameCode } from '../../../app/lib/games';
-import { BayesProvider } from './providers/BayesProvider';
+import { IncrementalBayes } from './incremental';
 import { isPositional, normalizeSlices, scoreShape, type ScoreShape } from './shape';
 import type { RewardPenaltyConfig } from './types';
 
-/** 默认回测奖惩：保守强度，默认开启；效果以滚动回测为准。 */
+/**
+ * 默认回测奖惩：**默认关闭**。
+ *
+ * 实测（双色球 3488 期 walk-forward）：红球 top-6 命中差 = 0.000，蓝球的微弱正差属于多重比较噪声。
+ * 残差量级（≈ ±0.03）远大于各号码基线概率的差距（≈ ±0.01），它实际上把排序替换成
+ * 「近期热号」，而热手效应在独立同分布的开奖里没有依据。
+ * 需要时由用户显式开启，并以 rollingBacktest 的配对检验为准。
+ */
 export const DEFAULT_REWARD_PENALTY: RewardPenaltyConfig = {
-  enabled: true,
+  enabled: false,
   lookback: 50,
   decay: 50,
   reward: 0.5,
@@ -54,47 +61,54 @@ export async function computeRewardPenaltyResiduals(
   const historyLimit = Math.max(0, input.historyLimit ?? 1000);
   if (lookback < 2) return residuals;
 
-  const provider = new BayesProvider();
+  const bayes = new IncrementalBayes(input.maxNum, positions, input.drawPickCount);
   const lastIndex = draws.length - 1;
+  const startJ = Math.max(1, draws.length - lookback);
+  const initFrom = historyLimit > 0 ? Math.max(0, startJ - historyLimit) : 0;
+  for (let i = initFrom; i < startJ; i++) {
+    bayes.update(draws[i]!, 1);
+  }
+
+  const probs = new Array<number>(flatSize);
   let weightSum = 0;
 
-  for (let j = draws.length - lookback; j < draws.length; j++) {
-    if (j <= 0) continue;
-    const from = historyLimit > 0 ? Math.max(0, j - historyLimit) : 0;
-    const history = draws.slice(from, j);
-    if (history.length === 0) continue;
-    const probs = await provider.score({
-      gameCode: input.gameCode,
-      draws: history,
-      maxNum: input.maxNum,
-      positions: positions > 1 ? positions : undefined,
-      pickCount: input.drawPickCount,
-    });
-    const weight = Math.exp(-(lastIndex - j) / decay);
-    weightSum += weight;
-    const actual = draws[j]!;
+  for (let j = startJ; j < draws.length; j++) {
+    const windowStart = historyLimit > 0 ? Math.max(0, j - historyLimit) : 0;
+    if (j > windowStart) {
+      bayes.score(probs);
+      const weight = Math.exp(-(lastIndex - j) / decay);
+      weightSum += weight;
+      const actual = draws[j]!;
 
-    if (!isPositional(shape)) {
-      const actualSet = new Set(actual);
-      for (let i = 0; i < flatSize; i++) {
-        const y = actualSet.has(i + 1) ? 1 : 0;
-        const p = probs[i];
-        if (typeof p === 'number' && Number.isFinite(p)) {
-          residuals[i] = residuals[i]! + weight * (y - p);
+      if (!isPositional(shape)) {
+        const actualSet = new Set(actual);
+        for (let i = 0; i < flatSize; i++) {
+          const y = actualSet.has(i + 1) ? 1 : 0;
+          const p = probs[i];
+          if (typeof p === 'number' && Number.isFinite(p)) {
+            residuals[i] = residuals[i]! + weight * (y - p);
+          }
+        }
+      } else {
+        for (let position = 0; position < shape.positions; position++) {
+          const value = actual[position];
+          const base = position * shape.poolSize;
+          for (let i = 0; i < shape.poolSize; i++) {
+            const y = value === i + 1 ? 1 : 0;
+            const p = probs[base + i];
+            if (typeof p === 'number' && Number.isFinite(p)) {
+              residuals[base + i] = residuals[base + i]! + weight * (y - p);
+            }
+          }
         }
       }
-      continue;
     }
 
-    for (let position = 0; position < shape.positions; position++) {
-      const value = actual[position];
-      const base = position * shape.poolSize;
-      for (let i = 0; i < shape.poolSize; i++) {
-        const y = value === i + 1 ? 1 : 0;
-        const p = probs[base + i];
-        if (typeof p === 'number' && Number.isFinite(p)) {
-          residuals[base + i] = residuals[base + i]! + weight * (y - p);
-        }
+    bayes.update(draws[j]!, 1);
+    if (historyLimit > 0) {
+      const evictIdx = j - historyLimit;
+      if (evictIdx >= initFrom) {
+        bayes.update(draws[evictIdx]!, -1);
       }
     }
   }

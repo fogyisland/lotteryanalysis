@@ -131,4 +131,27 @@ describe('特别号关联分析的表格', () => {
     expect(text).toContain('蓝球评分分布');
     expect(text).toContain('与主号评分分布是两套独立统计');
   });
+
+  it('展示均匀收缩比例、期望命中差值与默认关闭的奖惩状态', () => {
+    const html = renderToString(createElement(PredictOutput, {
+      result: baseResult({
+        expectedHits: 1.09,
+        expectedHitsBaseline: 1.09,
+        shrinkageUsed: 0.95,
+        rewardPenaltyUsed: {
+          enabled: false,
+          lookback: 50,
+          decay: 50,
+          reward: 0.5,
+          penalty: 0.5,
+          applied: false,
+        },
+      }),
+      gameCode: 'ssq',
+    }));
+    const text = html.replace(/<!-- -->/g, '');
+    expect(text).toContain('均匀收缩：95%（历史接近均匀）');
+    expect(text).toContain('差值 +0.00');
+    expect(text).toContain('回测奖惩：未启用（默认关闭）');
+  });
 });

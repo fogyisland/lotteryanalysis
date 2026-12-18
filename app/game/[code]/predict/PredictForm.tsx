@@ -48,7 +48,8 @@ export default function PredictForm({
   const [K, setK] = useState(200);
   const [topN, setTopN] = useState(10);
   // 回测奖惩：默认开启；只影响号码评分，不改变中奖概率。
-  const [rewardEnabled, setRewardEnabled] = useState(true);
+  // 默认关闭：实测回测奖惩只是在追近期热号，没有可检出的提升（见 reward-penalty.ts）。
+  const [rewardEnabled, setRewardEnabled] = useState(false);
   const [rewardLookback, setRewardLookback] = useState(50);
   const [rewardDecay, setRewardDecay] = useState(50);
   const [rewardStrength, setRewardStrength] = useState(0.5);
@@ -212,54 +213,54 @@ export default function PredictForm({
       )}
 
       <fieldset className="predict-fieldset">
-        <legend>回测奖惩</legend>
+        <legend>回测奖惩（实验性）</legend>
         <label>
           <input
             type="checkbox"
             checked={rewardEnabled}
             onChange={(e) => setRewardEnabled(e.target.checked)}
           />
-          启用奖惩调整
+          启用奖惩调整（默认关闭）
         </label>
-        <label>
-          回看期数 <output>{rewardLookback}</output>
-          <input
-            type="range" min="10" max="200" step="10" value={rewardLookback}
-            aria-label="奖惩回看期数" aria-valuetext={`${rewardLookback} 期`}
-            disabled={!rewardEnabled}
-            onChange={(e) => setRewardLookback(Number(e.target.value))}
-          />
-        </label>
-        <label>
-          衰减常数 <output>{rewardDecay}</output>
-          <input
-            type="range" min="10" max="200" step="10" value={rewardDecay}
-            aria-label="奖惩衰减常数" aria-valuetext={`${rewardDecay} 期`}
-            disabled={!rewardEnabled}
-            onChange={(e) => setRewardDecay(Number(e.target.value))}
-          />
-        </label>
-        <label>
-          奖励强度 <output>{rewardStrength.toFixed(2)}</output>
-          <input
-            type="range" min="0" max="1" step="0.05" value={rewardStrength}
-            aria-label="奖励强度" aria-valuetext={rewardStrength.toFixed(2)}
-            disabled={!rewardEnabled}
-            onChange={(e) => setRewardStrength(Number(e.target.value))}
-          />
-        </label>
-        <label>
-          惩罚强度 <output>{penaltyStrength.toFixed(2)}</output>
-          <input
-            type="range" min="0" max="1" step="0.05" value={penaltyStrength}
-            aria-label="惩罚强度" aria-valuetext={penaltyStrength.toFixed(2)}
-            disabled={!rewardEnabled}
-            onChange={(e) => setPenaltyStrength(Number(e.target.value))}
-          />
-        </label>
+        {rewardEnabled && (
+          <>
+            <label>
+              回看期数 <output>{rewardLookback}</output>
+              <input
+                type="range" min="10" max="200" step="10" value={rewardLookback}
+                aria-label="奖惩回看期数" aria-valuetext={`${rewardLookback} 期`}
+                onChange={(e) => setRewardLookback(Number(e.target.value))}
+              />
+            </label>
+            <label>
+              衰减常数 <output>{rewardDecay}</output>
+              <input
+                type="range" min="10" max="200" step="10" value={rewardDecay}
+                aria-label="奖惩衰减常数" aria-valuetext={`${rewardDecay} 期`}
+                onChange={(e) => setRewardDecay(Number(e.target.value))}
+              />
+            </label>
+            <label>
+              奖励强度 <output>{rewardStrength.toFixed(2)}</output>
+              <input
+                type="range" min="0" max="1" step="0.05" value={rewardStrength}
+                aria-label="奖励强度" aria-valuetext={rewardStrength.toFixed(2)}
+                onChange={(e) => setRewardStrength(Number(e.target.value))}
+              />
+            </label>
+            <label>
+              惩罚强度 <output>{penaltyStrength.toFixed(2)}</output>
+              <input
+                type="range" min="0" max="1" step="0.05" value={penaltyStrength}
+                aria-label="惩罚强度" aria-valuetext={penaltyStrength.toFixed(2)}
+                onChange={(e) => setPenaltyStrength(Number(e.target.value))}
+              />
+            </label>
+          </>
+        )}
         <p className="field-hint">
-          用最近若干期「只用历史」的滚动回测残差（实际开出 − 贝叶斯基线预测）给号码加减分：
-          历史低估的号奖励加分、高估的号惩罚扣分。调整后保持原概率量级。
+          用最近若干期「只用历史」的滚动回测残差（实际开出 − 贝叶斯基线预测）给号码加减分。
+          实测在独立摇奖下未见稳定提升，因此默认关闭；勾选后可展开调节参数。
         </p>
       </fieldset>
 
@@ -346,12 +347,15 @@ export default function PredictForm({
           />
         </label>
         <label>
-          均匀平滑 <output>{lambdaSmooth.toFixed(2)}</output>
+          均匀平滑下限 <output>{lambdaSmooth.toFixed(2)}</output>
           <input
             type="range" min="0" max="0.5" step="0.01" value={lambdaSmooth}
-            aria-label="均匀平滑" aria-valuetext={lambdaSmooth.toFixed(2)}
+            aria-label="均匀平滑下限" aria-valuetext={lambdaSmooth.toFixed(2)}
             onChange={(e) => setLambdaSmooth(Number(e.target.value))}
           />
+          <span className="field-hint">
+            引擎会结合历史 walk-forward 校准自动加大收缩比例，实际收缩不低于此值。
+          </span>
         </label>
         <label>
           推荐组合数 <output>{topN}</output>

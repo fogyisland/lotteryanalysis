@@ -2,18 +2,20 @@
 //
 // 特别号与主号是两次独立的摇奖，混进主号池会扭曲冷热分布，所以这里使用
 // 独立的分区范围、独立的号码归一化和独立的模型权重：
-//   - 贝叶斯：带指数时间衰减的频次后验；
-//   - 马尔可夫：按位上一位 → 下一位的转移；
-//   - 融合：两路加权 + 均匀平滑（没有深度学习分支，模型文件仅覆盖主号）。
+//   - 贝叶斯：带平滑的全历史频次估计（早先的指数时间衰减已移除）；
+//   - 马尔可夫：号码级条件共现（强先验）；
+//   - 融合：两路加权 + 按回测证据确定强度的均匀收缩（模型文件只覆盖主号，特别号有独立模型时再加深度学习分支）。
 
 import { GAME_META } from './game-meta';
 import { BayesProvider } from './providers/BayesProvider';
 import { MarkovProvider } from './providers/MarkovProvider';
 import { DlProvider } from './providers/DlProvider';
+import { IncrementalBayes, IncrementalMarkov } from './incremental';
 import { listUsableModels, modelFilesPresent } from './model-versions';
 import { l1Normalize } from './normalize';
 import { normalizeLogits, scoreShape } from './shape';
 import { brierScore, evidenceWeights } from './weight';
+import { calibrateShrinkage } from './shrinkage';
 import {
   applyRewardPenalty,
   computeRewardPenaltyResiduals,
@@ -89,27 +91,29 @@ async function adaptiveSpecialWeights(
   }
 
   const N = zone.max - zone.min + 1;
-  const bayes = new BayesProvider();
-  const markov = new MarkovProvider();
+  const incBayes = new IncrementalBayes(N, 1, zone.pickCount);
+  const incMarkov = new IncrementalMarkov(gameCode, N, 1, zone.pickCount);
+  const evalStart = normalizedDraws.length - K;
+  for (let i = 0; i < evalStart; i++) {
+    const draw = normalizedDraws[i]!;
+    incBayes.update(draw, 1);
+    incMarkov.pushDraw(draw);
+  }
+
   let bayesBrier = 0;
   let markovBrier = 0;
+  const bayesBuf = new Array<number>(N);
+  const markovBuf = new Array<number>(N);
 
   // DL 不参与回测：模型权重见过历史，回测必然前视（见 weight.ts 的说明）。
-  for (let t = 1; t <= K; t++) {
-    const history = normalizedDraws.slice(0, normalizedDraws.length - t);
-    const actual = normalizedDraws[normalizedDraws.length - t]!;
-    const input = {
-      gameCode,
-      draws: history,
-      maxNum: N,
-      pickCount: zone.pickCount,
-    };
-    const [bayesPred, markovPred] = await Promise.all([
-      bayes.score(input),
-      markov.score(input),
-    ]);
+  for (let i = evalStart; i < normalizedDraws.length; i++) {
+    const actual = normalizedDraws[i]!;
+    const bayesPred = incBayes.score(bayesBuf);
+    const markovPred = incMarkov.score(markovBuf);
     bayesBrier += brierScore(bayesPred, actual);
     markovBrier += brierScore(markovPred, actual);
+    incBayes.update(actual, 1);
+    incMarkov.pushDraw(actual);
   }
 
   const weights = evidenceWeights(
@@ -284,7 +288,20 @@ export async function predictSpecial(
       markov.score(input),
     ]);
 
-    const lambda = clamp01(config.lambdaSmooth);
+    let lambda = clamp01(config.lambdaSmooth);
+    if (config.autoShrink !== false) {
+      try {
+        const shrink = calibrateShrinkage(normalizedDraws, {
+          gameCode,
+          maxNum: N,
+          positions: 1,
+          drawPickCount: zone.pickCount,
+        });
+        lambda = Math.max(lambda, shrink.lambda);
+      } catch (e) {
+        console.warn(`[predict] ${gameCode} 特别号收缩系数计算失败，沿用 lambdaSmooth：`, e);
+      }
+    }
     // 均匀项的基准要与三路同量级（「每号开出来的概率」= 一期开号数 / 号码池大小），
     // 不能写成份额 1/N：pickCount=2 的后区那样会把平滑项额外缩小 2 倍。
     const uniform = zone.pickCount / N;
@@ -349,64 +366,21 @@ export async function predictSpecial(
 }
 
 /**
- * 特别号推荐值。
+ * 特别号推荐值：取分数最高的 pickCount 个号。
  *
- * pickCount > 1（大乐透后区选 2 个）时用**联合分**而不是各自取前 2：
- * 后区两个号是一起摇出来的，历史共现高的组合更合理。联合分 =
- * Σ ln p_i + β · ln((共现次数 + 1) / (总期数 + 1))。
+ * 独立抽样下后区两个号的「历史共现次数」纯属噪声，不再计入打分
+ * （原实现用 0.5·ln(共现+1) 加分并做束搜索）。
  */
 function selectSpecialTopPicks(
   scores: number[],
   zone: SpecialZone,
-  normalizedDraws: number[][],
+  _normalizedDraws: number[][],
 ): number[] {
-  const N = zone.max - zone.min + 1;
-  if (zone.pickCount <= 1) {
-    return scores
-      .map((score, index) => ({ num: zone.min + index, score }))
-      .sort((a, b) => b.score - a.score || a.num - b.num)
-      .slice(0, 1)
-      .map((entry) => entry.num);
-  }
-
-  const totalDraws = normalizedDraws.length;
-  const coOccurrence = new Map<string, number>();
-  for (const draw of normalizedDraws) {
-    const values = [...new Set(draw.filter((value) => value >= 1 && value <= N))].sort((a, b) => a - b);
-    for (let i = 0; i < values.length; i++) {
-      for (let j = i + 1; j < values.length; j++) {
-        const key = `${values[i]}-${values[j]}`;
-        coOccurrence.set(key, (coOccurrence.get(key) ?? 0) + 1);
-      }
-    }
-  }
-
-  const candidates = scores
-    .map((score, index) => ({ num: index + 1, score }))
-    .sort((a, b) => b.score - a.score)
-    .slice(0, Math.min(N, zone.pickCount + 10));
-
-  interface PickState { picks: number[]; score: number }
-  let beam: PickState[] = [{ picks: [], score: 0 }];
-  for (let slot = 0; slot < zone.pickCount; slot++) {
-    const next: PickState[] = [];
-    for (const state of beam) {
-      for (const candidate of candidates) {
-        if (state.picks.includes(candidate.num)) continue;
-        let increment = Math.log(Math.max(scores[candidate.num - 1]!, 1e-10));
-        for (const picked of state.picks) {
-          const key = `${Math.min(picked, candidate.num)}-${Math.max(picked, candidate.num)}`;
-          increment += 0.5 * Math.log(((coOccurrence.get(key) ?? 0) + 1) / (totalDraws + 1));
-        }
-        next.push({ picks: [...state.picks, candidate.num], score: state.score + increment });
-      }
-    }
-    next.sort((a, b) => b.score - a.score);
-    beam = next.slice(0, 20);
-  }
-
-  return beam[0]!.picks
-    .map((value) => zone.min + value - 1)
+  return scores
+    .map((score, index) => ({ num: zone.min + index, score }))
+    .sort((a, b) => b.score - a.score || a.num - b.num)
+    .slice(0, Math.max(1, zone.pickCount))
+    .map((entry) => entry.num)
     .sort((a, b) => a - b);
 }
 

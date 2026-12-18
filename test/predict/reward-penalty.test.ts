@@ -78,7 +78,7 @@ describe('applyRewardPenalty', () => {
     const residuals = new Array<number>(10).fill(0);
     residuals[0] = 0.2;
     residuals[1] = -0.2;
-    const out = applyRewardPenalty(base, residuals, { ...DEFAULT_REWARD_PENALTY }, shape);
+    const out = applyRewardPenalty(base, residuals, { ...DEFAULT_REWARD_PENALTY, enabled: true }, shape);
     expect(out[0]).toBeGreaterThan(base[0]!);
     expect(out[1]).toBeLessThan(base[1]!);
     const sum = out.reduce((a, b) => a + b, 0);

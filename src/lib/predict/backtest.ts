@@ -8,7 +8,7 @@
 // 以及调整强度会不会过头。
 
 import type { GameCode } from '../../../app/lib/games';
-import { BayesProvider } from './providers/BayesProvider';
+import { IncrementalBayes, IncrementalMarkov } from './incremental';
 import { MarkovProvider } from './providers/MarkovProvider';
 import {
   applyRewardPenalty,
@@ -186,7 +186,8 @@ export async function rollingBacktest(options: BacktestOptions): Promise<Rolling
   const wTotal = wbRaw + wmRaw;
   const wb = wTotal > 0 ? wbRaw / wTotal : 0.5;
   const wm = wTotal > 0 ? wmRaw / wTotal : 0.5;
-  const config: RewardPenaltyConfig = { ...DEFAULT_REWARD_PENALTY, ...(options.rewardPenalty ?? {}) };
+  // 回测的目的就是比较「有/无奖惩」，所以默认开启（即使产品默认关闭奖惩）。
+  const config: RewardPenaltyConfig = { ...DEFAULT_REWARD_PENALTY, enabled: true, ...(options.rewardPenalty ?? {}) };
 
   const draws = options.draws;
   const requested = options.lookback && options.lookback > 0 ? options.lookback : 100;
@@ -196,44 +197,69 @@ export async function rollingBacktest(options: BacktestOptions): Promise<Rolling
     throw new Error('rollingBacktest: 历史期数不足（至少需要 2 期）');
   }
 
-  const bayes = new BayesProvider();
   const markov = new MarkovProvider();
+  const incBayes = new IncrementalBayes(options.maxNum, positions, drawPickCount);
+  const incMarkov = new IncrementalMarkov(options.gameCode, options.maxNum, positions, drawPickCount);
+  const startJ = draws.length - periods;
+  const initFrom = Math.max(0, startJ - historyLimit);
+  for (let i = initFrom; i < startJ; i++) {
+    incBayes.update(draws[i]!, 1);
+  }
+  const canUseIncMarkov = draws.length <= historyLimit;
+  if (canUseIncMarkov) {
+    for (let i = 0; i < startJ; i++) {
+      incMarkov.pushDraw(draws[i]!);
+    }
+  }
+
+  const bayesBuf = new Array<number>(shape.flatSize);
+  const markovBuf = new Array<number>(shape.flatSize);
   const baseScores: PeriodScore[] = [];
   const adjustedScores: PeriodScore[] = [];
 
-  for (let j = draws.length - periods; j < draws.length; j++) {
-    const history = draws.slice(Math.max(0, j - historyLimit), j);
-    if (history.length === 0) continue;
-    const input = {
-      gameCode: options.gameCode,
-      draws: history,
-      maxNum: options.maxNum,
-      positions,
-      pickCount: drawPickCount,
-    };
-    const [bayesProbs, markovProbs] = await Promise.all([
-      bayes.score(input),
-      markov.score(input),
-    ]);
-    const baseProbs = bayesProbs.map((p, i) => wb * p + wm * (markovProbs[i] ?? p));
-    const actual = draws[j]!;
+  for (let j = startJ; j < draws.length; j++) {
+    const windowStart = Math.max(0, j - historyLimit);
+    const history = draws.slice(windowStart, j);
+    if (history.length > 0) {
+      const bayesProbs = incBayes.score(bayesBuf);
+      const markovProbs = canUseIncMarkov
+        ? incMarkov.score(markovBuf)
+        : await markov.score({
+          gameCode: options.gameCode,
+          draws: history,
+          maxNum: options.maxNum,
+          positions,
+          pickCount: drawPickCount,
+        });
+      const baseProbs = bayesProbs.map((p, i) => wb * p + wm * (markovProbs[i] ?? p));
+      const actual = draws[j]!;
 
-    let adjustedProbs = baseProbs;
-    if (config.enabled && (config.reward > 0 || config.penalty > 0)) {
-      const residuals = await computeRewardPenaltyResiduals(history, {
-        gameCode: options.gameCode,
-        maxNum: options.maxNum,
-        positions,
-        drawPickCount,
-        lookback: config.lookback,
-        decay: config.decay,
-        historyLimit,
-      });
-      adjustedProbs = applyRewardPenalty(baseProbs, residuals, config, shape);
+      let adjustedProbs = baseProbs;
+      if (config.enabled && (config.reward > 0 || config.penalty > 0)) {
+        const residuals = await computeRewardPenaltyResiduals(history, {
+          gameCode: options.gameCode,
+          maxNum: options.maxNum,
+          positions,
+          drawPickCount,
+          lookback: config.lookback,
+          decay: config.decay,
+          historyLimit,
+        });
+        adjustedProbs = applyRewardPenalty(baseProbs, residuals, config, shape);
+      }
+
+      baseScores.push(scorePeriod(baseProbs, actual, shape, betPick));
+      adjustedScores.push(scorePeriod(adjustedProbs, actual, shape, betPick));
     }
 
-    baseScores.push(scorePeriod(baseProbs, actual, shape, betPick));
-    adjustedScores.push(scorePeriod(adjustedProbs, actual, shape, betPick));
+    incBayes.update(draws[j]!, 1);
+    const evictIdx = j - historyLimit;
+    if (evictIdx >= initFrom) {
+      incBayes.update(draws[evictIdx]!, -1);
+    }
+    if (canUseIncMarkov) {
+      incMarkov.pushDraw(draws[j]!);
+    }
   }
 
   if (baseScores.length === 0) {

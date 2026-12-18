@@ -99,8 +99,27 @@ export default function RandomnessCard({ report }: { report: RandomnessReport | 
       {rows.map((row) => (
         <p key={row.label} className="muted" style={{ marginTop: '0.75rem' }}>
           <strong>{row.label}</strong>：{row.result.note}
+          {row.result.hypergeometric && (
+            <span>
+              {' '}（无放回超几何校正：χ²/df = {row.result.hypergeometric.normalized.toFixed(3)}，
+              最大偏离 {row.result.hypergeometric.maxSigma.toFixed(2)}σ，
+              p = {formatP(row.result.hypergeometric.pValue)}）
+            </span>
+          )}
         </p>
       ))}
+
+      {report.changePoint && (
+        <p
+          className={report.changePoint.detected ? 'admin-hint-note' : 'muted'}
+          style={{ marginTop: '0.5rem' }}
+        >
+          <strong>滑动窗口变点检测</strong>：
+          {report.changePoint.detected
+            ? `在 ${report.changePoint.date} 附近检测到显著分布偏离（最小 p = ${formatP(report.changePoint.minPValue)}，最大 χ²/df = ${report.changePoint.maxNormalized.toFixed(3)}，CUSUM 峰值 ${report.changePoint.cusumPeak.toFixed(1)}）。`
+            : `未发现结构性漂移（120 期滑动窗口最小 p = ${formatP(report.changePoint.minPValue)}，CUSUM 峰值 ${report.changePoint.cusumPeak.toFixed(1)}）。`}
+        </p>
+      )}
 
       {report.legacyOnly && report.trusted && (
         <p className="admin-hint-note" style={{ marginTop: '0.75rem' }}>

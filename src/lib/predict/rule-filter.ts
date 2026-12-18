@@ -6,7 +6,7 @@ import type { RulePenalty, RuleRanges, RuleWeights } from './types';
 const HOT_LOOKBACK = 30;
 const HOT_PERCENTILE = 0.33;
 
-function identifyHotNumbers(draws: number[][]): Set<number> {
+export function identifyHotNumbers(draws: number[][]): Set<number> {
   const recent = draws.slice(-HOT_LOOKBACK);
   if (recent.length === 0) return new Set();
   const counts = new Map<number, number>();
@@ -24,13 +24,14 @@ export function computePenalties(
   combo: number[],
   draws: number[][],
   ranges: RuleRanges | null,
-  weights: RuleWeights
+  weights: RuleWeights,
+  precomputedHot?: Set<number>,
 ): RulePenalty[] {
   if (!ranges) return [];
   const penalties: RulePenalty[] = [];
 
   if (ranges.hotColdRatio) {
-    const hot = identifyHotNumbers(draws);
+    const hot = precomputedHot ?? identifyHotNumbers(draws);
     const hotCount = combo.filter((n) => hot.has(n)).length;
     const lo = ranges.hotColdRatio[0];
     const hi = ranges.hotColdRatio[1];

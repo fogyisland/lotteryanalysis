@@ -3,6 +3,9 @@ import { describe, it, expect } from 'vitest';
 import {
   chiSquareAgainstUniform,
   chiSquareSurvival,
+  holmBonferroniAdjust,
+  runsTest,
+  sumDistributionTest,
 } from '../../src/lib/lottery/randomness';
 
 describe('卡方分布右尾概率', () => {
@@ -103,5 +106,31 @@ describe('均匀性检验', () => {
     const result = chiSquareAgainstUniform(counts, 3300, 6);
     expect(result.note).toContain('χ²/df');
     expect(result.note).toContain('标准差');
+  });
+});
+
+describe('多维随机性审计（游程 / 和值 / 多重校正）', () => {
+  it('runsTest：严格交替序列游程过多，判定偏离', () => {
+    const alt = Array.from({ length: 100 }, (_, i) => i % 2 === 0);
+    const res = runsTest(alt);
+    expect(res.verdict).toBe('deviates');
+    expect(res.pValue).toBeLessThan(0.001);
+  });
+
+  it('sumDistributionTest：均匀抽样和值均值接近期望', () => {
+    // 构造和值均值为 102（ssq 理论均值 6 * 17 = 102）的样本
+    const draws = Array.from({ length: 100 }, () => [1, 2, 16, 18, 32, 33]);
+    const res = sumDistributionTest(draws, 1, 33, 6, false);
+    expect(res.expectedMean).toBe(102);
+    expect(res.observedMean).toBe(102);
+    expect(res.verdict).toBe('consistent');
+  });
+
+  it('holmBonferroniAdjust：按单调不降步降校正且保持在 [0, 1]', () => {
+    const adj = holmBonferroniAdjust([0.005, 0.04, 0.02, 0.5]);
+    expect(adj[0]).toBeCloseTo(0.02, 10);
+    expect(adj[2]).toBeCloseTo(0.06, 10);
+    expect(adj[1]).toBeCloseTo(0.08, 10);
+    expect(adj[3]).toBeCloseTo(0.5, 10);
   });
 });

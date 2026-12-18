@@ -164,6 +164,8 @@ export interface WeightConfig {
   adaptive?: AdaptiveWeights;
   temperature: number;
   lambdaSmooth: number;
+  /** 是否按回测证据自动加大向均匀基准的收缩（默认 true；false = 只用 lambdaSmooth）。 */
+  autoShrink?: boolean;
   ruleWeights: RuleWeights;
   topN: number;
   /** 可选的复式加号配置；缺省或全 0 时不生成复式票。 */
@@ -213,6 +215,8 @@ export interface TopCombination {
   partialScore: number;
   penalties: RulePenalty[];
   finalScore: number;
+  /** 反大众热选度 0–100（越低越不易与他人撞号分奖）。 */
+  popularity?: number;
   /** 与主号组合搭配的特别号（双色球蓝球 / 大乐透后区）。无特别号彩种缺省。 */
   special?: number[];
   /**
@@ -413,6 +417,8 @@ export interface PredictResult {
   expectedHitsBaseline?: number;
   /** 回测奖惩是否生效（未传配置时默认开启）。 */
   rewardPenaltyUsed?: RewardPenaltyUsage;
+  /** 实际使用的向均匀基准收缩系数 λ（0 = 不收缩，1 = 完全均匀）；见 shrinkage.ts。 */
+  shrinkageUsed?: number;
 }
 
 export type PredictError =

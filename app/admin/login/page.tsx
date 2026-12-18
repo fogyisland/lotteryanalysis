@@ -12,7 +12,7 @@ const LUOSHU_GRID = [4, 9, 2, 3, 5, 7, 8, 1, 6];
 export default async function LoginPage({
   searchParams,
 }: {
-  searchParams: Promise<{ mode?: string }>;
+  searchParams: Promise<{ mode?: string; next?: string }>;
 }) {
   // 会话密钥缺失时 getSession() 会抛（sessionOptions 要求 ≥32 字节）。
   //
@@ -49,9 +49,18 @@ export default async function LoginPage({
       </main>
     );
   }
-  // 已登录 → 直接进个人空间
-  if (session) redirect('/app');
-  const { mode } = await searchParams;
+  const { mode, next } = await searchParams;
+  // 已登录 → 管理员默认进后台（或安全回跳到 next），普通成员进个人空间
+  if (session) {
+    const safeNext = typeof next === 'string' && next.startsWith('/') && !next.startsWith('//') && !next.startsWith('/\\')
+      && next !== '/admin/login' && next !== '/admin/logout'
+      ? next
+      : null;
+    if (session.role === 'admin') {
+      redirect(safeNext ?? '/admin');
+    }
+    redirect(safeNext && !safeNext.startsWith('/admin') ? safeNext : '/app');
+  }
   const initialMode = mode === 'register' ? 'register' : 'signin';
   // 「还没初始化」的判据是 .env 里的 SETUP_COMPLETED 标记（向导第 ④ 页写），
   // **不是**「users 表里有没有人」—— 向导第 ② 页刚建完管理员时初始化其实
@@ -101,7 +110,7 @@ export default async function LoginPage({
           <a href="/" className="login-mobile-brand">
             <span aria-hidden="true">洛</span> {siteName}
           </a>
-          <LoginForm initialMode={initialMode} setupRequired={needsSetup} />
+          <LoginForm initialMode={initialMode} setupRequired={needsSetup} nextPath={next} />
           {needsSetup && (
             <p className="setup-hint">
               首次部署？<a href="/setup">使用初始化向导创建管理员</a>
