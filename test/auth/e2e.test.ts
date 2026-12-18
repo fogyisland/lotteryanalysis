@@ -31,8 +31,33 @@ process.env.LOTTERY_ENV_FILE = tmpEnvFile;
 
 let server: ChildProcess;
 
+/**
+ * dev server 的输出（尾部 200 条）。
+ *
+ * 放在模块作用域而不是 beforeAll 内部：断言失败时要把「为什么没跳转」
+ * 连同 server 的日志一起打出来 —— server action 返回 {ok:false,error:...}
+ * 时状态码是 200，光看状态码完全猜不到是哪个环节失败。
+ */
+const serverLog: string[] = [];
+
 beforeAll(async () => {
   if (existsSync(tmpDb)) unlinkSync(tmpDb);
+
+  // 共享 schema 的 users 表必须先清空 —— 本文件是**唯一**不做 truncate 的
+  // 测试文件，却依赖「一个用户都没有」才能当首个用户注册
+  // （registerUser 把第一个用户设成 admin）。
+  //
+  // 不清的话：上一个测试文件留在 users 表里的行会让注册返回
+  // {ok:false,error:'email_taken'} → server action 返回 200 而不是 303，
+  // 而断言只看状态码，看不出是「邮箱重复」——表现为这个用例**随机**挂，
+  // 且只在全量跑（文件顺序不同）时出现。
+  //
+  // 只能放在 beforeAll，不能放 beforeEach：本文件 5 个用例互相依赖
+  // （第 4 个「用正确凭据登录」要用第 2 个用例刚注册出来的账号）。
+  const { getTestPool } = await import('../setup.js');
+  const { truncateAllTables } = await import('../_lib/truncate.js');
+  await truncateAllTables(getTestPool());
+
   // 检测 PORT 是否被占 — 如果上次测试残留了 dev server
   const { createServer } = await import('node:net');
   const portFree = await new Promise<boolean>((resolve) => {
@@ -56,7 +81,6 @@ beforeAll(async () => {
   // `stdio: 'pipe'` 必须持续排空。Next dev 会往 stdout/stderr 写大量编译警告，
   // 没人读取时管道缓冲区写满，子进程阻塞在日志写入上，后续请求全部挂起
   // （表现为后半段用例 30s 超时）。这里只保留尾部日志，失败时报出来。
-  const serverLog: string[] = [];
   const keepTail = (chunk: Buffer): void => {
     serverLog.push(chunk.toString());
     if (serverLog.length > 200) serverLog.splice(0, serverLog.length - 200);
@@ -154,6 +178,21 @@ async function postServerAction(
   });
 }
 
+/**
+ * 断言「server action 成功 → 3xx 重定向」。
+ *
+ * 失败时把**响应体**和 dev server 的日志尾部一起打出来：server action
+ * 返回 {ok:false,error:'...'} 时 HTTP 状态码是 200，光看状态码根本猜不到
+ * 是哪个环节失败（口令没写、邮箱重复、配额限流、DB 写入失败…）。
+ */
+async function expectRedirect(r: Response, what: string): Promise<void> {
+  if ([302, 303, 307].includes(r.status)) return;
+  const body = await r.text().catch(() => '(响应体读不出来)');
+  console.error(`[e2e] ${what}：期望 3xx 重定向，实际 ${r.status}`);
+  console.error(`[e2e] 响应体：${body.slice(0, 800)}`);
+  console.error(`[e2e] dev server 日志尾部：\n${serverLog.join('').slice(-3000)}`);
+}
+
 describe('e2e auth flow', () => {
   it('redirects unauthenticated /admin to /admin/login', async () => {
     const r = await fetch(`http://localhost:${PORT}/admin`, { redirect: 'manual' });
@@ -168,6 +207,7 @@ describe('e2e auth flow', () => {
       email: 'admin@example.com',
       password: 'hunter2-correct',
     });
+    await expectRedirect(r, '注册首个用户');
     // server action 成功后 redirect → 303
     expect([302, 303, 307]).toContain(r.status);
     const setCookie = r.headers.get('set-cookie') ?? '';
@@ -180,6 +220,7 @@ describe('e2e auth flow', () => {
       email: 'other@example.com',
       password: 'another-pass',
     });
+    await expectRedirect(r, '注册第二个用户');
     // 注册成功 → 重定向到个人空间，并下发会话 cookie
     expect([302, 303, 307]).toContain(r.status);
     expect(r.headers.get('location')).toBe('/app');
