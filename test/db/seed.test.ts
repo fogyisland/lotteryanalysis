@@ -61,7 +61,7 @@ describe('seedGames', () => {
     expect(row.special_max).toBe(14);
     expect(row.special_count).toBe(1);
     expect(row.special_label).toBe('特别号');
-    expect(JSON.parse(String(row.rule_ranges))).toEqual({ sumRange: [0, 54], span: [0, 9] });
+    expect(JSON.parse(String(row.rule_ranges))).toEqual({ sumRange: [14, 40], span: [4, 9] });
   });
 
   it('刷新玩法元数据，但保留采集得到的 source', async () => {

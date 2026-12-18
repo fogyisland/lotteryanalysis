@@ -22,8 +22,22 @@ describe('数据分片', () => {
     expect(legacy!.note).toContain('不参与');
   });
 
+  it('七星彩切成两片：现行（2020-10-11 改版起）与改版前遗留', () => {
+    const shards = getDataShards('qxc');
+    expect(shards).toHaveLength(2);
+
+    const current = shards.find((s) => s.id === 'current');
+    expect(current).toMatchObject({ from: '2020-10-11', to: null, participates: true });
+
+    const legacy = shards.find((s) => s.id === 'legacy');
+    expect(legacy).toMatchObject({ from: null, to: '2020-10-11', participates: false });
+    // 没有单独写成因说明时也要有兜底理由，不能是空
+    expect(legacy!.note).toBeTruthy();
+    expect(hasLegacyShard('qxc')).toBe(true);
+  });
+
   it('没有可信起点的彩种只有一片，且全部参与运算', () => {
-    for (const code of ['ssq', '3d', 'qlc', 'kl8', 'pl3', 'pl5', 'qxc']) {
+    for (const code of ['ssq', '3d', 'qlc', 'kl8', 'pl3', 'pl5']) {
       const shards = getDataShards(code);
       expect(shards).toHaveLength(1);
       expect(shards[0]).toMatchObject({ id: 'current', participates: true, from: null, to: null });
@@ -35,13 +49,19 @@ describe('数据分片', () => {
     expect(getShardOfDraw('dlt', '2013-12-31')).toBe('legacy');
     expect(getShardOfDraw('dlt', '2014-01-01')).toBe('current');
     expect(getShardOfDraw('dlt', '2026-12-09')).toBe('current');
+    // 七星彩：改版当日算现行，改版前算遗留
+    expect(getShardOfDraw('qxc', '2020-10-10')).toBe('legacy');
+    expect(getShardOfDraw('qxc', '2020-10-11')).toBe('current');
     // 没有分片的彩种永远算现行
     expect(getShardOfDraw('ssq', '2003-02-23')).toBe('current');
   });
 
-  it('全平台遗留分片清单只包含有边界声明的彩种', () => {
+  it('全平台遗留分片清单包含所有有边界声明的彩种', () => {
     const boundaries = listLegacyBoundaries();
-    expect(boundaries).toEqual([{ code: 'dlt', legacyBefore: '2014-01-01' }]);
+    expect(boundaries).toEqual([
+      { code: 'dlt', legacyBefore: '2014-01-01' },
+      { code: 'qxc', legacyBefore: '2020-10-11' },
+    ]);
   });
 
   it('未知彩种不会抛错（返回单片）', () => {
