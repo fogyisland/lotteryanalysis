@@ -80,13 +80,18 @@ tar -xzf lottery-up-20261213-dbc656c.tar.gz && cp -a Up/. . && rm -rf Up
 # 解包即到位，第 ④ 页会自动找到并导入（不用另外 scp）。
 chown -R lottery:lottery /www/lottery
 
-# 2. 装依赖 + 构建（纯 JS 后端：0 漏洞、少 390MB）
+# 2. 装依赖（纯 JS 后端：0 漏洞、少 390MB）
 rm -rf node_modules && sudo -u lottery npm ci --omit=optional
-sudo -u lottery npm run build
 
 # 2b. 可选：装原生训练后端（训练快 3 倍；需要能连 storage.googleapis.com，
 #     连不上就用脚本的代理/镜像/本地包模式，见「两种训练后端」一节）
+#     ⚠ 必须在 npm run build 之前装（装完再构建）
 sudo -u lottery bash scripts/install-tfjs-node.sh
+
+# 2c. 构建：必须在装完 tfjs-node 之后
+#     （Turbopack 在 build 时决定可选模块能否解析；先 build 后装会一直报
+#      Cannot find module '@tensorflow/tfjs-node'，页面显示「包已安装但加载失败」）
+sudo -u lottery npm run build
 
 # 3. 纯 JS 后端要手动开训练开关（见下方「两种训练后端」）
 grep -q LOTTERY_ALLOW_SLOW_TRAINING .env || echo "LOTTERY_ALLOW_SLOW_TRAINING=1" >> .env
@@ -199,7 +204,9 @@ chmod 600 /www/lottery/.env
 ```bash
 cd /www/lottery
 sudo -u lottery bash scripts/install-tfjs-node.sh
-# 重启应用（训练子进程才认得到新依赖）：宝塔面板里重启该项目
+# ⚠ 装完必须重新构建再重启应用（训练子进程才认得到新依赖，且 Next 构建产物
+#   里才会真正解析到 tfjs-node）：先 npm run build，再在宝塔面板重启该项目
+sudo -u lottery npm run build
 ```
 
 脚本做四件事，每一步都有明确输出：
@@ -233,15 +240,20 @@ sudo -u lottery bash scripts/install-tfjs-node.sh
 
 - 装上之后训练日志会打「TensorFlow 后端：tfjs-node（原生）」，
   `/admin/train` 的「训练后端」一栏也会显示「原生（tfjs-node）可用」
+- ⚠ **装完必须重新 `npm run build` 再重启应用**：Turbopack 在 build 时就把
+  可选 import `@tensorflow/tfjs-node` 编译成了固定占位（没装时是「Cannot find
+  module」桩）。先 build 后装包的话，包在 `node_modules` 里（页面会显示
+  「原生后端包已安装，但当前加载失败：Cannot find module」），运行时却永远找不到 ——
+  重新 build 一次即可。
 - ⚠ **与 `npm ci` 互斥，顺序不能反**：`npm ci` 会把整个 `node_modules` 删掉重装，
   手动装的 `@tensorflow/tfjs-node` 会被一起清掉。
   - 装了 tfjs-node 之后 → **不要再跑 `npm ci`**（除非 `package.json` /
-    `package-lock.json` 变了 —— 本项目的交付包没变过），跑了就得重跑一次
-    安装脚本（还要重新下 140 MB）；
-  - 要重装依赖 → 顺序必须是 `npm ci` **先**、装 tfjs-node **后**：
+    `package-lock.json` 变了 —— 本项目的交付包没变过），跑了就得重装并重新 build；
+  - 要重装依赖 → 顺序必须是 `npm ci` **先**、装 tfjs-node **后**、`npm run build` **最后**：
     ```bash
     sudo -u lottery npm ci --omit=optional \
-      && sudo -u lottery bash scripts/install-tfjs-node.sh
+      && sudo -u lottery bash scripts/install-tfjs-node.sh \
+      && sudo -u lottery npm run build
     ```
   - `npm i --no-save` **不会**改写 `package.json` / `package-lock.json`
     （npm 11 实测），所以 `npm ci` 本身不会因此报「lock 与 package.json 不同步」。
@@ -268,6 +280,7 @@ sudo -u lottery node -e "import('@tensorflow/tfjs-node').then(()=>console.log('O
 
 | 报错关键词 | 原因 | 处理 |
 |---|---|---|
+| `Cannot find module '@tensorflow/tfjs-node'`（页面显示「包已安装但加载失败」） | 包是在 `npm run build` 之后才装的；构建产物里只有「找不到模块」的占位桩 | 重新 `sudo -u lottery npm run build` 再重启应用 |
 | `Cannot find module '.../tfjs_binding.node'` | addon 没下载/没摆对 | 跑 `scripts/install-tfjs-node.sh`（它会检查并补齐） |
 | `libtensorflow.so.2: cannot open shared object file` | 动态库没摆对 | 同上；脚本会把 `deps/lib/` 补齐 |
 | `libstdc++.so.6: cannot open shared object file` | 缺运行时库 | `apt-get install -y libstdc++6` |
@@ -861,7 +874,7 @@ sudo -u lottery npm ci --omit=optional && sudo -u lottery npm run build
 ```
 
 > ⚠ 用了原生训练后端的话，`npm ci` 会把 tfjs-node 清掉，回滚/升级后要重跑
-> `sudo -u lottery bash scripts/install-tfjs-node.sh` 并重启项目。
+> `sudo -u lottery bash scripts/install-tfjs-node.sh`，并重新 `npm run build` 再重启项目。
 
 业务数据在 MySQL `lottery` 库里，不在 git 内 — 回滚代码不影响数据。
 SQLite 归档 `data/lottery.db` 仅在仓库 checkout 时存在（被 .gitignore 排除，
@@ -881,7 +894,8 @@ sudo -u lottery npm run build
 ```
 
 > ⚠ 用了原生训练后端的话，`npm ci` 之后要重跑
-> `sudo -u lottery bash scripts/install-tfjs-node.sh`（顺序不能反）。
+> `sudo -u lottery bash scripts/install-tfjs-node.sh`，再执行 `npm run build`
+> （顺序不能反：npm ci → 装 tfjs-node → build）。
 >
 > 如果用交付包覆盖升级而不是 `git pull`，先按「宝塔部署」一节的说明删掉旧
 > `app src content scripts deploy docs .next` 再拷新包 —— 否则旧文件（如已下线的
@@ -1067,7 +1081,7 @@ npx tsx --env-file=.env src/scripts/collect.ts --replay
 | `ER_TRUNCATED_WRONG_VALUE` for DATETIME | 见下方「MySQL 部署 → 已知问题」 |
 | **训练任务几秒就失败、错误是「watchdog: 进程已退出」、日志为空** | 多半是训练脚本**拒绝训练**（没有可用的 tfjs-node 原生后端，且配置里没开纯 JS 训练）。在配置文件里加 `LOTTERY_ALLOW_SLOW_TRAINING=1` 后重启服务；或装上原生后端（`sudo -u lottery bash scripts/install-tfjs-node.sh`）。新版会在任务行里直接写出这条原因 |
 | **训练任务几秒就失败、错误是「没有可用的 tfjs-node 原生后端」，但 tfjs-node 明明装了** | 「装了」≠「能用」：原生 binding 加载失败（下载不到 / Node ABI / glibc / 内存），`loadTf()` 静默退回纯 JS。用上面的「原生后端装了却用不了」一节探一次，拿到确切原因 |
-| **`npm ci` 之后 tfjs-node 不见了（训练又变慢或被拒绝）** | `npm ci` 会清空整个 `node_modules`。顺序必须是 `npm ci` 先、`sudo -u lottery bash scripts/install-tfjs-node.sh` 后；已经装好时不要重复跑 `npm ci` |
+| **`npm ci` 之后 tfjs-node 不见了（训练又变慢或被拒绝）** | `npm ci` 会清空整个 `node_modules`。顺序必须是 `npm ci` 先、`sudo -u lottery bash scripts/install-tfjs-node.sh` 后、`npm run build` 最后；已经装好时不要重复跑 `npm ci` |
 | `npm test` 4 个 e2e 失败 | `test/auth/e2e.test.ts` 的 4 个 — pre-existing，与本次迁移无关 |
 | `npm run typecheck` 33 errors | `app/admin/*` / `app/game/*` / `src/lib/jobs/log-stream.ts` 内的 pre-existing 类型错误，与本次迁移无关 |
 

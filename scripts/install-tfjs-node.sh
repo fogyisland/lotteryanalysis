@@ -36,8 +36,11 @@
 #   TFJS_NODE_ADDON_TARBALL=/tmp/addon.tar.gz \
 #   sudo -u lottery bash scripts/install-tfjs-node.sh
 #
-# 装完必须**重启应用**（宝塔面板重启该项目），
-# 否则训练子进程还是旧的那份依赖。
+# 装完必须**重新构建并重启应用**：先 `npm run build`（让 Next/Turbopack
+# 把 tfjs-node 解析进产物），再在宝塔面板重启该项目。
+# ⚠ 如果先 build 后装包：Turbopack 在 build 时就把可选 import 编成了
+#   `Cannot find module '@tensorflow/tfjs-node'` 的占位模块 —— 页面会显示
+#   「包已安装但加载失败」，必须重新 build 才生效。
 
 set -euo pipefail
 
@@ -190,7 +193,10 @@ if [ "$PROBE_RC" -ne 0 ]; then
 fi
 
 log "原生后端可用 ✓"
-log "下一步：重启应用（宝塔面板重启该项目），"
-log "        然后在 /admin/train 训练 —— 训练日志第一行应显示「TensorFlow 后端：tfjs-node（原生）」。"
+log "下一步：重新构建并重启应用（顺序不能少）："
+log "        sudo -u lottery npm run build"
+log "        然后在宝塔面板重启该项目 —— 训练日志第一行应显示「TensorFlow 后端：tfjs-node（原生）」。"
+log "⚠ 先 build 后装包的话必须再 build 一次：否则构建产物里没有 tfjs-node，"
+log "  页面会显示「原生后端包已安装，但当前加载失败（Cannot find module）」。"
 log "注意：原生后端只在「手动 npm i --no-save」的前提下存在；"
-log "      任何一次 npm ci 之后都要重跑本脚本。"
+log "      任何一次 npm ci 之后都要重跑本脚本（并重新 build）。"

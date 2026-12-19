@@ -103,10 +103,11 @@ export default async function TrainSettingsPage() {
               {backend.reason && <span className="train-backend-reason">原因：{backend.reason}</span>}
             </p>
             <p className="muted">
-              常见原因：原生 binding 没下载下来（服务器连不上 storage.googleapis.com）
-              或与当前 Node 版本不匹配 —— 重装一次即可：
-              <code>sudo -u lottery bash scripts/install-tfjs-node.sh</code>；
-              或直接用纯 JS 训练：在配置文件里加 <code>LOTTERY_ALLOW_SLOW_TRAINING=1</code>。
+              常见原因：原生 binding 没下载下来（服务器连不上 storage.googleapis.com）、
+              与当前 Node 版本不匹配，或装包发生在 <code>npm run build</code> 之后（必须重新 build）。
+              重装并重新构建：
+              <code>sudo -u lottery bash scripts/install-tfjs-node.sh && sudo -u lottery npm run build</code>
+              （再重启应用）；或直接用纯 JS 训练：在配置文件里加 <code>LOTTERY_ALLOW_SLOW_TRAINING=1</code>。
             </p>
           </>
         ) : (
@@ -115,7 +116,8 @@ export default async function TrainSettingsPage() {
             <p className="muted">
               想要原生后端（训练快 3 倍）：
               <code>sudo -u lottery bash scripts/install-tfjs-node.sh</code>
-              （需能连 storage.googleapis.com；重新 npm ci 后要再装一次）。
+              （需能连 storage.googleapis.com），然后重新 <code>npm run build</code> 并重启应用；
+              重新 npm ci 后要再装一次并重新 build。
               纯 JS 下训练还需要在配置文件里加 <code>LOTTERY_ALLOW_SLOW_TRAINING=1</code>。
             </p>
           </>

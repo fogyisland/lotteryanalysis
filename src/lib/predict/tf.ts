@@ -163,9 +163,19 @@ export function loadTf(): Promise<TfRuntime> {
         return { tf, native: true, nativeError: null };
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
+        const missingModule = /Cannot find package|Cannot find module|ERR_MODULE_NOT_FOUND/.test(message);
+        let nativeError = message;
         // 「压根没装」是**正常状态**（纯 JS 部署），「装了但原生后端起不来」才是问题。
         // 分开说：前者用 log 一句话带过，别每次启动都甩一段警告。
-        if (/Cannot find package|Cannot find module|ERR_MODULE_NOT_FOUND/.test(message)) {
+        // 还有一种容易踩的情况：包是在 `npm run build` **之后**才装的 ——
+        // Turbopack 在 build 时就把可选 import 编成了固定的
+        // `Cannot find module '@tensorflow/tfjs-node'` 占位模块，
+        // 于是文件检测看到包在（installed=true），运行时却永远找不到，
+        // 必须重新 build 才生效。
+        if (missingModule && nativeBackendInstalled()) {
+          nativeError = `${message} —— 包已安装在 node_modules，但当前 .next 构建产物是在未安装时生成的；请重新执行 npm run build 后重启应用`;
+          console.warn('[tf] tfjs-node 加载失败：', nativeError);
+        } else if (missingModule) {
           console.log(
             '[tf] 未安装 @tensorflow/tfjs-node —— 使用纯 JS 后端'
             + '（功能一致：训练慢 3 倍，但单次推理快 5.6 倍；且依赖树里少 390 MB 与一批安装期漏洞）',
@@ -177,7 +187,7 @@ export function loadTf(): Promise<TfRuntime> {
           );
         }
         const tf = await import('@tensorflow/tfjs');
-        return { tf, native: false, nativeError: message };
+        return { tf, native: false, nativeError };
       }
     })().catch((error: unknown) => {
       // 失败不缓存，下一次调用可以重试（例如依赖刚被修复）。
