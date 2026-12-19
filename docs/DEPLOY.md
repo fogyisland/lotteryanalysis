@@ -69,7 +69,13 @@ scp lottery-up-*.tar.gz user@server:/opt/
 
 ```bash
 # 1. 解包 + 覆盖应用目录
-cd /www/lottery && tar -xzf lottery-up-20261213-dbc656c.tar.gz && cp -a Up/. . && rm -rf Up
+# ⚠ 先删旧的代码目录再拷贝：Up 里没有「已经删掉的旧文件」，只做 cp -a 覆盖
+#    会把旧版页面/脚本留在服务器上，Next 依然会去编译它们 —— 典型报错：
+#    旧 app/game/[code]/numbers/page.tsx 还在，引用已被移除的导出 → build 失败。
+#    不要删 .env（配置）与 data/（模型、备份、存档等运行数据）。
+cd /www/lottery
+rm -rf app src content scripts deploy docs .next
+tar -xzf lottery-up-20261213-dbc656c.tar.gz && cp -a Up/. . && rm -rf Up
 # 交付包是**自包含**的：开奖历史数据包就在包内的 data/backups/ 里，
 # 解包即到位，第 ④ 页会自动找到并导入（不用另外 scp）。
 chown -R lottery:lottery /www/lottery
@@ -868,6 +874,7 @@ SQLite 归档 `data/lottery.db` 仅在仓库 checkout 时存在（被 .gitignore
 ```bash
 # 宝塔面板：先「停止」项目
 cd /opt/lottery && git pull
+rm -rf .next
 sudo -u lottery npm ci --omit=optional
 sudo -u lottery npm run build
 # 宝塔面板：「启动」项目
@@ -875,6 +882,10 @@ sudo -u lottery npm run build
 
 > ⚠ 用了原生训练后端的话，`npm ci` 之后要重跑
 > `sudo -u lottery bash scripts/install-tfjs-node.sh`（顺序不能反）。
+>
+> 如果用交付包覆盖升级而不是 `git pull`，先按「宝塔部署」一节的说明删掉旧
+> `app src content scripts deploy docs .next` 再拷新包 —— 否则旧文件（如已下线的
+> `app/game/[code]/numbers/page.tsx`）会留在服务器上继续参与构建。
 
 升级后如果新增了表/列（例如用户会话版本、登录记录、审计日志），
 `npm run build` 不会改数据库结构。正常重启时应用会自动执行幂等建表/迁移
