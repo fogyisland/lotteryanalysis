@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState, useTransition } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import type { Job, JobStatusCount } from '../../src/lib/jobs/db';
 import { jobStatusBadge, jobDuration } from '../../src/lib/jobs/status';
@@ -201,9 +202,9 @@ export function JobsCenter({
         </label>
         <div className="admin-filter-actions">
           <button type="submit" className="btn">筛选</button>
-          <a className="btn" href={buildHref({ ...query, status: 'all' }, { game: null, from: null, to: null })}>
+          <Link className="btn" href={buildHref({ ...query, status: 'all' }, { game: null, from: null, to: null })}>
             重置
-          </a>
+          </Link>
         </div>
       </form>
 
@@ -211,7 +212,7 @@ export function JobsCenter({
         {FILTERS.map((item) => {
           const active = query.status === item.key;
           return (
-            <a
+            <Link
               key={item.key}
               href={buildHref({ ...query, status: item.key }, { page: null })}
               /*
@@ -224,7 +225,7 @@ export function JobsCenter({
             >
               {item.label}
               <span className="admin-filter-count">{counts[item.key]}</span>
-            </a>
+            </Link>
           );
         })}
       </div>
@@ -273,11 +274,11 @@ export function JobsCenter({
                       <td className="num" data-label="运行时长">{jobDuration(job.startedAt, job.finishedAt)}</td>
                       <td data-label="操作">
                         <span className="row-actions">
-                          <a
+                          <Link
                             href={`/admin/logs/${encodeURIComponent(job.jobUuid)}`}
                             className="btn btn-collect"
                             title="查看任务日志"
-                          >日志</a>
+                          >日志</Link>
                           {(job.status === 'running' || job.status === 'pending') && (
                             <button
                               type="button"
@@ -313,13 +314,13 @@ export function JobsCenter({
               {page <= 1 ? (
                 <span className="btn is-disabled" aria-disabled="true">上一页</span>
               ) : (
-                <a className="btn" href={buildHref(query, { page: page - 1 })}>上一页</a>
+                <Link className="btn" href={buildHref(query, { page: page - 1 })}>上一页</Link>
               )}
               <span className="admin-pagination-info">第 {page} / {totalPages} 页</span>
               {page >= totalPages ? (
                 <span className="btn is-disabled" aria-disabled="true">下一页</span>
               ) : (
-                <a className="btn" href={buildHref(query, { page: page + 1 })}>下一页</a>
+                <Link className="btn" href={buildHref(query, { page: page + 1 })}>下一页</Link>
               )}
             </nav>
           )}

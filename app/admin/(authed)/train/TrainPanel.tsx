@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   cancelTrainAction, cancelTrainQueueAction, startTrainAction, startTrainByPlanAction, startTrainQueueAction,
@@ -177,10 +178,19 @@ export function TrainPanel({
   const hasRunning = games.some((game) => game.runningJobUuid !== null)
     || jobs.some((job) => job.status === 'running' || job.status === 'pending');
 
+  // 当前生效的轮数：选了预设就按预设，否则用手动填的。
+  const effectiveEpochs = planCode
+    ? (plans.find((plan) => plan.code === planCode)?.epochs ?? epochs)
+    : epochs;
+  const epochsValid = Number.isInteger(effectiveEpochs)
+    && effectiveEpochs >= MIN_EPOCHS
+    && effectiveEpochs <= MAX_EPOCHS;
+
   // 顺序训练队列：还有排队中 / 训练中的项就算「进行中」。
   const queueActive = queue.items.some(
     (item) => item.status === 'queued' || item.status === 'running',
   );
+  const runningQueueItem = queue.items.find((item) => item.status === 'running');
   const queueDone = queue.items.filter((item) => item.status === 'done').length;
   const queueFailed = queue.items.filter((item) => item.status === 'failed').length;
   /** 一次全量顺序训练的任务数：每个彩种 1 个主号区 + 有特别号的再加 1 个。 */
@@ -197,12 +207,13 @@ export function TrainPanel({
 
   const onStart = async (game: TrainGameView, zone: 'main' | 'special' = 'main'): Promise<void> => {
     if (pendingKey !== null || game.runningJobUuid !== null) return;
+    if (!epochsValid) {
+      setError(`训练轮数需为 ${MIN_EPOCHS}–${MAX_EPOCHS} 的整数。`);
+      return;
+    }
     const key = `${game.code}|${zone}`;
 
     // 高轮数会长时间占用 CPU（虽然有配额兜底），先确认一次。
-    const effectiveEpochs = planCode
-      ? (plans.find((plan) => plan.code === planCode)?.epochs ?? epochs)
-      : epochs;
     if (effectiveEpochs > LONG_RUN_EPOCHS) {
       const confirmed = confirm(
         `训练轮数较高（${effectiveEpochs} 轮）。\n\n`
@@ -270,10 +281,11 @@ export function TrainPanel({
   /** 「按顺序训练全部模型」：一次性入队，由调度器一个接一个推进。 */
   const onStartQueue = async (): Promise<void> => {
     if (pendingQueue !== null || queueActive) return;
+    if (!epochsValid) {
+      setError(`训练轮数需为 ${MIN_EPOCHS}–${MAX_EPOCHS} 的整数。`);
+      return;
+    }
 
-    const effectiveEpochs = planCode
-      ? (plans.find((plan) => plan.code === planCode)?.epochs ?? epochs)
-      : epochs;
     const specialCount = queueTotal - games.length;
     const confirmed = confirm(
       `将按顺序重训全部模型，共 ${queueTotal} 个任务`
@@ -392,8 +404,10 @@ export function TrainPanel({
             </select>
           </label>
         </div>
-        <p className="train-toolbar-hint">
-          {epochs > 0 && (
+        <p className="train-toolbar-hint" role={epochsValid ? undefined : 'alert'}>
+          {!epochsValid ? (
+            <>训练轮数需为 <strong>{MIN_EPOCHS}–{MAX_EPOCHS}</strong> 的整数（当前输入：{String(effectiveEpochs)}）。</>
+          ) : epochs > 0 && (
             <>
               当前 <strong>{epochs} 轮</strong>
               {epochs >= 50 && (
@@ -425,14 +439,15 @@ export function TrainPanel({
                 {backend.reason && <span className="train-backend-reason">原因：{backend.reason}</span>}
                 常见原因：原生 binding 没下载下来（服务器连不上 storage.googleapis.com）
                 或与当前 Node 版本不匹配 —— 重装一次即可：
-                <code>sudo -u lottery npm i @tensorflow/tfjs-node@^4.22.0 --no-save</code>
-                ；或直接用纯 JS 训练：在配置文件里加 <code>LOTTERY_ALLOW_SLOW_TRAINING=1</code>。
+                <code>sudo -u lottery bash scripts/install-tfjs-node.sh</code>
+                （装完重启应用）；或直接用纯 JS 训练：在配置文件里加 <code>LOTTERY_ALLOW_SLOW_TRAINING=1</code>。
               </>
             ) : (
               <>
                 <strong>纯 JS（NodeJS 版）</strong> —— 功能一致，训练慢约 3 倍，单次推理快 5.6 倍。
-                想要原生后端（训练快 3 倍）：<code>sudo -u lottery npm i @tensorflow/tfjs-node@^4.22.0 --no-save</code>
-                （需能连 storage.googleapis.com；重新 npm ci 后要再装一次）
+                想要原生后端（训练快 3 倍）：
+                <code>sudo -u lottery bash scripts/install-tfjs-node.sh</code>
+                （需能连 storage.googleapis.com，装完重启应用；重新 npm ci 后要再装一次）
               </>
             )}
           </p>
@@ -453,7 +468,7 @@ export function TrainPanel({
             type="button"
             className="btn btn-collect"
             onClick={() => void onStartQueue()}
-            disabled={queueActive || pendingQueue !== null}
+            disabled={queueActive || pendingQueue !== null || !epochsValid}
           >
             {pendingQueue === 'start' ? '入队中…' : '按顺序训练全部模型'}
           </button>
@@ -468,9 +483,12 @@ export function TrainPanel({
             </button>
           )}
           {queue.items.length > 0 && (
-            <span className="train-queue-progress">
+            <span className="train-queue-progress" role="status" aria-live="polite">
               进度 {queueDone}/{queue.items.length}
               {queueFailed > 0 ? ` · 失败 ${queueFailed}` : ''}
+              {runningQueueItem
+                ? ` · 正在训练：${runningQueueItem.gameName}${runningQueueItem.zone === 'special' ? '（特别号区）' : '（主号区）'}`
+                : ''}
             </span>
           )}
         </div>
@@ -488,7 +506,7 @@ export function TrainPanel({
                   </span>
                   <span className={badge.className}>{badge.label}</span>
                   {item.status === 'running' && item.jobUuid && (
-                    <a href={`/admin/train/${encodeURIComponent(item.jobUuid)}`}>日志</a>
+                    <Link href={`/admin/train/${encodeURIComponent(item.jobUuid)}`}>日志</Link>
                   )}
                   {item.error && item.status === 'failed' && (
                     <span className="train-row-error" title={item.error}>{item.error}</span>
@@ -530,7 +548,7 @@ export function TrainPanel({
                     ? '…'
                     : Math.max(0, Math.floor((nowMs - Date.parse(game.runningSince)) / 60000))} 分钟
                   {' · '}
-                  <a href={`/admin/train/${encodeURIComponent(game.runningJobUuid ?? '')}`}>看日志</a>
+                  <Link href={`/admin/train/${encodeURIComponent(game.runningJobUuid ?? '')}`}>看日志</Link>
                 </p>
               )}
               {meta ? (
@@ -576,7 +594,7 @@ export function TrainPanel({
                   type="button"
                   className="btn btn-collect"
                   onClick={() => void onStart(game, 'main')}
-                  disabled={isRunning || pendingKey !== null}
+                  disabled={isRunning || pendingKey !== null || !epochsValid}
                 >
                   {isStarting ? '启动中…' : isRunning ? '训练中…' : trained ? '重新训练' : '开始训练'}
                 </button>
@@ -585,7 +603,7 @@ export function TrainPanel({
                     type="button"
                     className="btn btn-collect"
                     onClick={() => void onStart(game, 'special')}
-                    disabled={isRunning || pendingKey !== null}
+                    disabled={isRunning || pendingKey !== null || !epochsValid}
                   >
                     {pendingKey === `${game.code}|special`
                       ? '启动中…'
@@ -594,12 +612,12 @@ export function TrainPanel({
                 )}
                 {trained && (
                   <>
-                    <a
+                    <Link
                       className="btn btn-collect"
                       href={`/app/games/${encodeURIComponent(game.code)}/predict`}
                     >
                       去生成号码分析
-                    </a>
+                    </Link>
                     <a
                       className="btn btn-collect"
                       href={`/admin/train/export?game=${encodeURIComponent(game.code)}`}
@@ -619,9 +637,9 @@ export function TrainPanel({
                   </>
                 )}
                 {isRunning && game.runningJobUuid && (
-                  <a className="btn btn-collect" href={`/admin/train/${encodeURIComponent(game.runningJobUuid)}`}>
+                  <Link className="btn btn-collect" href={`/admin/train/${encodeURIComponent(game.runningJobUuid)}`}>
                     日志
-                  </a>
+                  </Link>
                 )}
               </div>
             </article>
@@ -678,10 +696,10 @@ export function TrainPanel({
                     <td className="num" data-label="耗时">{jobDuration(job.startedAt, job.finishedAt)}</td>
                     <td data-label="操作">
                       <span className="row-actions">
-                        <a
+                        <Link
                           className="btn btn-collect"
                           href={`/admin/train/${encodeURIComponent(job.jobUuid)}`}
-                        >日志</a>
+                        >日志</Link>
                         {isActive && (
                           <button
                             type="button"

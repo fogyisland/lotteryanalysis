@@ -10,9 +10,9 @@ export type DbConfigSource = 'override' | 'env' | 'file' | 'missing';
 /**
  * 进程内的连接覆盖。
  *
- * 初始化向导第 ① 页写完 .env 后，当前进程的环境变量还是旧的（systemd /
- * Next 只在启动时读一次 .env），所以需要一个进程内的覆盖值让新配置立刻生效。
- * 它是**临时**的：重启后由 .env / EnvironmentFile 提供权威值。
+ * 初始化向导第 ① 页写完 .env 后，当前进程的环境变量还是旧的（Next
+ * 只在启动时读一次 .env），所以需要一个进程内的覆盖值让新配置立刻生效。
+ * 它是**临时**的：重启后由 .env 提供权威值。
  */
 let connectionOverride: DbConnectionConfig | null = null;
 

@@ -60,13 +60,19 @@ export function SmtpConfigPanel({
       to: recipients.split(/[\n,;，；]/).map((x) => x.trim()).filter(Boolean),
     };
     startTransition(async () => {
-      const r = await saveSmtpConfigAction(JSON.stringify(payload));
-      if (r.ok) {
-        setSaved(true);
-        // 与代理一致：保存成功后清空密码框，别让明文停在浏览器里。
-        setPass('');
-      } else {
-        setError(r.error);
+      try {
+        const r = await saveSmtpConfigAction(JSON.stringify(payload));
+        if (r.ok) {
+          setSaved(true);
+          // 与代理一致：保存成功后清空密码框，别让明文停在浏览器里。
+          setPass('');
+        } else {
+          setError(r.error);
+          setSaved(false);
+        }
+      } catch (actionError) {
+        console.error('[ui] 操作请求失败：', actionError);
+        setError('请求失败，请稍后重试');
         setSaved(false);
       }
     });
@@ -75,8 +81,13 @@ export function SmtpConfigPanel({
   function onTest(): void {
     setTestMsg(null);
     startTransition(async () => {
-      const r = await sendSmtpTestAction();
-      setTestMsg(r.ok ? '测试邮件已发送' : `发送失败：${r.error}`);
+      try {
+        const r = await sendSmtpTestAction();
+        setTestMsg(r.ok ? '测试邮件已发送' : `发送失败：${r.error}`);
+      } catch (actionError) {
+        console.error('[ui] 操作请求失败：', actionError);
+        setTestMsg('请求失败，请稍后重试');
+      }
     });
   }
 

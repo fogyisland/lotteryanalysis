@@ -21,8 +21,7 @@ export default defineConfig({
     // script (globalSetup) in a single file.
     globalSetup: ['./test/global-setup.ts'],
     setupFiles: ['./test/setup.ts'],
-    // `output: 'standalone'` 会把整个项目（含 test/）复制到 .next/standalone/,
-    // 不排除的话 vitest 会把这些副本当成真实用例再跑一遍。
+    // 排除构建产物目录，避免 vitest 把构建产物里的副本当成真实用例再跑一遍。
     exclude: ['**/node_modules/**', '**/dist/**', '.next/**'],
     // Deviation from Task 10 brief (added by Task 11): all test files share
     // the single per-run schema, and `beforeEach` TRUNCATEs every table. With

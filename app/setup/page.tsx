@@ -58,7 +58,7 @@ export default async function SetupPage() {
   };
 
   return (
-    <main className="setup-shell">
+    <main id="main-content" className="setup-shell">
       <div className="setup-card">
         <div className="setup-brand">
           <span aria-hidden="true">洛</span>

@@ -40,7 +40,7 @@ export default async function SettingsPage() {
   const proxyInitial = splitProxyCredentials(proxy.url);
 
   return (
-    <section className="admin-main">
+    <section>
       <header className="page-intro">
         <div>
           <span className="eyebrow">通知与自动化</span>

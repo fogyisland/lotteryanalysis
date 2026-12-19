@@ -32,7 +32,7 @@ export default async function BackupPage() {
   ]);
 
   return (
-    <section className="admin-main">
+    <section>
       <header className="page-intro">
         <div>
           <span className="eyebrow">数据维护</span>

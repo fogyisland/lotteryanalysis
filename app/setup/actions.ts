@@ -295,7 +295,7 @@ function setupFailureDetail(kind: 'connect' | 'schema' | 'init'): string {
   if (kind === 'schema') {
     return '建表失败：请确认该数据库账号具备 CREATE / ALTER / INDEX 权限';
   }
-  return '初始化失败：详细原因见服务端日志（宝塔 Node 项目日志或 journalctl）';
+  return '初始化失败：详细原因见服务端日志（宝塔 Node 项目日志）';
 }
 
 /** 第 ② 页：创建首个管理员账号并建立会话。 */

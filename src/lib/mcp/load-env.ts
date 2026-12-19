@@ -7,11 +7,9 @@
 // - 非引号值剥离行内注释（`KEY=value  # 说明` → `value`）
 //
 // 加载顺序：`.env.local` → `LOTTERY_ENV_FILE` → `.env`。
-// 中间那个是生产环境的配置文件（systemd 的 EnvironmentFile 指向它，
-// 与 setup-config.ts 写配置的位置一致）—— 服务器上应用目录里没有 .env，
-// 配置只在 /var/lib/lottery/lottery.env（root 可读、lottery 组可写）。
-// 不读它的话，SSH 手工跑的 `npm run train:lstm` 会连不上库
-// （systemd 起的 Web 进程不受影响：它由 systemd 注入环境变量）。
+// 中间那个是显式指定的配置文件（与 setup-config.ts 写配置的位置一致）。
+// 这样 SSH 手工跑的 `npm run train:lstm` 也能读到同一份配置。
+// 另外保留旧部署的 `/var/lib/lottery/lottery.env` 作为兜底（不存在就跳过）。
 
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -20,22 +18,19 @@ import { parseEnvFile } from '../db/setup-config';
 /**
  * 解析环境变量文件内容。
  *
- * **直接复用 db/setup-config 的 parseEnvFile** —— 同一个 .env 文件会被四个
- * 解析器读（Next.js 的 dotenv、systemd 的 EnvironmentFile、setup-config、
- * 以及这里），规则必须完全一致。各自写一套解析器早晚会漂移
- * （引号与转义的处理尤其容易不一致）。
+ * **直接复用 db/setup-config 的 parseEnvFile** —— 同一个 .env 文件会被多个
+ * 解析器读（Next.js 的 dotenv、setup-config、以及这里），规则必须完全一致。
+ * 各自写一套解析器早晚会漂移（引号与转义的处理尤其容易不一致）。
  */
 export function parseEnvContent(content: string): Record<string, string> {
   return parseEnvFile(content);
 }
 
 /**
- * 平台部署约定的生产配置文件位置。
+ * 旧部署约定的配置文件位置（保留作兜底，不存在就跳过）。
  *
- * systemd 单元用它（`EnvironmentFile` + `Environment=LOTTERY_ENV_FILE`），
  * 手工跑命令行脚本时环境里通常没有 `LOTTERY_ENV_FILE` —— 所以把它作为
- * 最后的兜底候选，服务器上不用额外设环境变量也能读到同一份配置。
- * 开发机上这个路径不存在，直接跳过。
+ * 最后的兜底候选。开发机上这个路径不存在，直接跳过。
  */
 export const PLATFORM_ENV_FILE = '/var/lib/lottery/lottery.env';
 
@@ -43,8 +38,8 @@ export const PLATFORM_ENV_FILE = '/var/lib/lottery/lottery.env';
  * 加载环境变量文件，不覆盖已存在的变量。
  *
  * 依次尝试：`<cwd>/.env.local` → `LOTTERY_ENV_FILE` 指向的文件 → `<cwd>/.env`
- * → 平台部署约定位置（`/var/lib/lottery/lottery.env`）。
- * 变量已存在于 process.env 的一律不覆盖（shell / systemd 注入的优先）。
+ * → 旧部署约定位置（`/var/lib/lottery/lottery.env`）。
+ * 变量已存在于 process.env 的一律不覆盖（shell 注入的优先）。
  */
 export function loadEnvFiles(cwd: string = process.cwd()): void {
   const candidates: string[] = [join(cwd, '.env.local')];

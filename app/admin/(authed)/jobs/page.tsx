@@ -62,7 +62,7 @@ export default async function JobsPage({ searchParams }: JobsPageProps) {
   const globalTotal = globalCounts.reduce((sum, entry) => sum + entry.count, 0);
 
   return (
-    <section className="admin-main">
+    <section>
       <header className="page-intro">
         <div>
           <span className="eyebrow">运营</span>

@@ -19,7 +19,9 @@ function fmtDate(d: string | null): string {
 
 function fmtFetchedAt(iso: string | null): string {
   if (iso === null) return '—';
-  return iso.slice(0, 16).replace('T', ' ');
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso.slice(0, 16).replace('T', ' ');
+  return date.toLocaleString('zh-CN', { hour12: false });
 }
 
 function statusBadge(fetchedAt: string | null): { className: string; label: string } {

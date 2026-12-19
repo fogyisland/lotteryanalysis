@@ -47,7 +47,6 @@ beforeEach(() => {
 
 afterEach(() => {
   delete process.env.LOTTERY_ENV_FILE;
-  delete process.env.__NEXT_PRIVATE_STANDALONE_CONFIG;
   rmSync(tmpDir, { recursive: true, force: true });
   vi.restoreAllMocks();
 });
@@ -102,29 +101,15 @@ describe('.env 路径解析', () => {
     expect(envFilePath()).toBe(envPath);
   });
 
-  it('没设 LOTTERY_ENV_FILE → 用当前工作目录下的 .env', async () => {
+  it('没设 LOTTERY_ENV_FILE → 存在 .env.local 时优先用它（与 Next 一致）', async () => {
     const { envFilePath } = await loadModule();
     delete process.env.LOTTERY_ENV_FILE;
-    expect(envFilePath()).toBe(join(process.cwd(), '.env'));
+    expect(envFilePath()).toBe(join(process.cwd(), '.env.local'));
   });
 
-  it('standalone 产物里没设 LOTTERY_ENV_FILE → 警告（写对了地方也白搭）', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    delete process.env.LOTTERY_ENV_FILE;
-    process.env.__NEXT_PRIVATE_STANDALONE_CONFIG = '{}';
-
-    const mod = await loadModule();
-    expect(mod.isStandaloneRuntime()).toBe(true);
-    mod.envFilePath();
-
-    expect(warn).toHaveBeenCalled();
-    expect(String(warn.mock.calls[0]?.[0] ?? '')).toContain('LOTTERY_ENV_FILE');
-  });
-
-  it('非 standalone → 不告警', async () => {
+  it('`envFilePath` 解析不会打警告（标准 next start 下本来就有默认 .env）', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const mod = await loadModule();
-    expect(mod.isStandaloneRuntime()).toBe(false);
     mod.envFilePath();
     expect(warn).not.toHaveBeenCalled();
   });

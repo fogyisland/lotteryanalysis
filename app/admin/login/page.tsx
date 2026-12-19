@@ -1,4 +1,5 @@
 ﻿import { redirect } from 'next/navigation';
+import Link from 'next/link';
 import { getSession } from '../../../src/lib/auth/session';
 import { getSiteNameCached } from '../../lib/site';
 import { isSetupCompletedInEnvFile } from '../../../src/lib/db/setup-config';
@@ -25,7 +26,7 @@ export default async function LoginPage({
     const message = error instanceof Error ? error.message : String(error);
     if (!message.includes('SESSION_SECRET')) throw error;
     return (
-      <main className="login-shell">
+      <main id="main-content" className="login-shell">
         <section className="login-panel">
           <div className="login-panel-inner">
             <h1 style={{ fontSize: 20, marginBottom: 12 }}>系统尚未完成配置</h1>
@@ -34,7 +35,7 @@ export default async function LoginPage({
               所以登录页打不开。
             </p>
             <p style={{ lineHeight: 1.8, opacity: 0.85 }}>
-              解决办法：访问 <a href="/setup">/setup 初始化向导</a> 的第 ① 页 ——
+              解决办法：访问 <Link href="/setup">/setup 初始化向导</Link> 的第 ① 页 ——
               它会自动生成一个密钥并写进配置文件；如果数据库也已配好，
               这一步能立刻完成，无需重启。
             </p>
@@ -68,7 +69,7 @@ export default async function LoginPage({
   const siteName = await getSiteNameCached();
 
   return (
-    <main className="login-shell">
+    <main id="main-content" className="login-shell">
       {/* 阶段一品牌展示：PC 端左栏，移动端隐藏 */}
       <aside className="login-aside" aria-hidden="true">
         <div className="login-aside-top">
@@ -106,16 +107,16 @@ export default async function LoginPage({
       {/* 表单区 */}
       <section className="login-panel">
         <div className="login-panel-inner">
-          <a href="/" className="login-mobile-brand">
+          <Link href="/" className="login-mobile-brand">
             <span aria-hidden="true">洛</span> {siteName}
-          </a>
+          </Link>
           <LoginForm initialMode={initialMode} setupRequired={needsSetup} nextPath={next} />
           {needsSetup && (
             <p className="setup-hint">
-              首次部署？<a href="/setup">使用初始化向导创建管理员</a>
+              首次部署？<Link href="/setup">使用初始化向导创建管理员</Link>
             </p>
           )}
-          <a href="/" className="login-back">返回首页</a>
+          <Link href="/" className="login-back">返回首页</Link>
         </div>
       </section>
     </main>

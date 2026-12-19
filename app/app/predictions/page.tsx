@@ -107,7 +107,7 @@ export default async function PredictionsPage({ searchParams }: PredictionsPageP
         <Link
           href={listHref(undefined, 1)}
           className={gameCode ? undefined : 'active'}
-          aria-current={gameCode ? undefined : 'true'}
+          aria-current={gameCode ? undefined : 'page'}
         >
           全部彩种
         </Link>
@@ -116,7 +116,7 @@ export default async function PredictionsPage({ searchParams }: PredictionsPageP
             key={game.code}
             href={listHref(game.code, 1)}
             className={game.code === gameCode ? 'active' : undefined}
-            aria-current={game.code === gameCode ? 'true' : undefined}
+            aria-current={game.code === gameCode ? 'page' : undefined}
           >
             {game.name}
           </Link>

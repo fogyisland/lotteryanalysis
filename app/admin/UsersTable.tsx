@@ -46,14 +46,19 @@ export function UsersTable({
     setNotice(null);
     setPendingId(userId);
     startTransition(async () => {
-      const result = await action();
-      setPendingId(null);
-      if (!result.ok) {
-        setError(ERROR_LABELS[result.error ?? ''] ?? '操作失败');
-        return;
+      try {
+        const result = await action();
+        setPendingId(null);
+        if (!result.ok) {
+          setError(ERROR_LABELS[result.error ?? ''] ?? '操作失败');
+          return;
+        }
+        setNotice(successText);
+        router.refresh();
+      } catch (actionError) {
+        console.error('[ui] 操作请求失败：', actionError);
+        setError('请求失败，请稍后重试');
       }
-      setNotice(successText);
-      router.refresh();
     });
   };
 
@@ -211,13 +216,18 @@ function ResetPasswordForm({
       return;
     }
     startTransition(async () => {
-      const result = await resetPasswordAction(userId, password);
-      if (!result.ok) {
-        onError(ERROR_LABELS[result.error] ?? '重置失败');
-        return;
+      try {
+        const result = await resetPasswordAction(userId, password);
+        if (!result.ok) {
+          onError(ERROR_LABELS[result.error] ?? '重置失败');
+          return;
+        }
+        setPassword('');
+        onSaved(`已重置 ${email} 的密码，其所有登录会话已失效`);
+      } catch (actionError) {
+        console.error('[ui] 操作请求失败：', actionError);
+        onError('请求失败，请稍后重试');
       }
-      setPassword('');
-      onSaved(`已重置 ${email} 的密码，其所有登录会话已失效`);
     });
   };
 

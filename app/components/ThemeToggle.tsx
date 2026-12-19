@@ -22,6 +22,19 @@ type Theme = typeof THEMES[number];
 
 const STORAGE_KEY = 'theme';
 
+/** 与 globals.css 里各主题的 --bg 保持一致（用于同步 <meta name="theme-color">）。 */
+const THEME_COLORS: Record<Theme, string> = {
+  dark: '#0b1011',
+  light: '#f2f4f1',
+  ocean: '#08191d',
+  forest: '#0b1711',
+};
+
+function syncThemeColor(theme: Theme): void {
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', THEME_COLORS[theme]);
+}
+
 const THEME_LABELS: Record<Theme, string> = {
   dark: '玄黑',
   light: '浅色',
@@ -47,16 +60,23 @@ export default function ThemeToggle() {
 
   useLayoutEffect(() => {
     const current = document.documentElement.dataset.theme;
-    if (isTheme(current)) setTheme(current);
+    if (isTheme(current)) {
+      setTheme(current);
+      syncThemeColor(current);
+    }
 
     // 重挂载后把 data-theme 重写回去（生产环境等价于一次无害的幂等写入）。
     const stored = localStorage.getItem(STORAGE_KEY);
-    if (isTheme(stored)) document.documentElement.setAttribute('data-theme', stored);
+    if (isTheme(stored)) {
+      document.documentElement.setAttribute('data-theme', stored);
+      syncThemeColor(stored);
+    }
   }, []);
 
   function apply(next: Theme) {
     setTheme(next);
     document.documentElement.dataset.theme = next;
+    syncThemeColor(next);
     try {
       localStorage.setItem(STORAGE_KEY, next);
     } catch {

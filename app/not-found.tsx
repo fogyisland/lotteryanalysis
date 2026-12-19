@@ -4,7 +4,7 @@ import Link from 'next/link';
 // 站内链接集中在个人空间与后台，直接列出来比让用户自己猜路径有用。
 export default function NotFound() {
   return (
-    <main className="fallback-shell">
+    <main id="main-content" className="fallback-shell">
       <div className="fallback-card">
         <h1 className="fallback-title">找不到这个页面</h1>
         <p className="fallback-text">

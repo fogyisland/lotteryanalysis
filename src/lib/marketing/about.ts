@@ -31,12 +31,12 @@ export const ABOUT_FACTS: AboutFact[] = [
 
 /** 技术栈：用了什么，为什么用它。 */
 export const ABOUT_STACK: AboutStackItem[] = [
-  { name: 'Next.js 16', role: 'App Router 服务端渲染与 API 路由，产物用 standalone 模式自包含部署' },
+  { name: 'Next.js 16', role: 'App Router 服务端渲染与 API 路由，标准 next start 进程部署' },
   { name: 'React 19 + TypeScript', role: '严格模式全量类型检查，杜绝「跑起来才知道」' },
   { name: 'MySQL 8', role: '开奖数据、奖级、中奖地区、预测快照、任务与审计日志' },
   { name: 'TensorFlow.js', role: 'LSTM 序列模型；原生后端不可用时自动退回纯 JS 实现（慢但结果一致）' },
   { name: 'MCP SDK', role: '把 8 个 lottery_* 工具暴露给 AI 客户端，HTTP 与 stdio 两种传输' },
-  { name: 'systemd', role: '进程守护、CPU 配额（给系统留 10% 余量）与文件系统加固' },
+  { name: '宝塔面板 / Nginx', role: '反向代理与 HTTPS，Node 项目托管（npm run start）' },
 ];
 
 /** 数据来源与更新机制。 */

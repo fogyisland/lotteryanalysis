@@ -42,15 +42,25 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export const viewport = {
-  themeColor: '#0a0a0f',
-  colorScheme: 'dark',
+  themeColor: '#0b1011',
 };
 
 /**
  * 预水合主题脚本：在 React 接管前把用户上次选择的 data-theme 写回 <html>，
- * 避免深色页面闪白（FOUC）。必须同步执行、必须在 <head> 内、必须加 suppressHydrationWarning。
+ * 同步 theme-color 元信息，避免深色页面闪白（FOUC）。必须同步执行、必须在
+ * <head> 内、必须加 suppressHydrationWarning。
+ *
+ * 颜色与 globals.css 的四个主题 --bg 保持一致。
  */
-const THEME_BOOTSTRAP = `(function(){try{var t=localStorage.getItem('theme');if(t)document.documentElement.setAttribute('data-theme',t)}catch(e){}})()`;
+const THEME_BOOTSTRAP =
+  `(function(){try{` +
+  `var c={dark:'#0b1011',light:'#f2f4f1',ocean:'#08191d',forest:'#0b1711'};` +
+  `var t=localStorage.getItem('theme');` +
+  `if(t&&c[t])document.documentElement.setAttribute('data-theme',t);` +
+  `var apply=function(){var cur=document.documentElement.getAttribute('data-theme')||'dark';` +
+  `var m=document.querySelector('meta[name="theme-color"]');if(m&&c[cur])m.setAttribute('content',c[cur]);};` +
+  `apply();if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',apply);` +
+  `}catch(e){}})()`;
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (

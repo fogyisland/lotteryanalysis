@@ -29,16 +29,31 @@ const TABS: { key: TabKey; label: string }[] = [
   { key: 'bagua', label: '八卦选号' },
 ];
 
+/** 把当前选项卡同步到地址栏（?tab=bagua），支持分享 / 刷新保留 / 后退。 */
+function syncTabUrl(tab: TabKey): void {
+  if (typeof window === 'undefined') return;
+  const url = new URL(window.location.href);
+  if (tab === 'ensemble') url.searchParams.delete('tab');
+  else url.searchParams.set('tab', tab);
+  window.history.replaceState(
+    window.history.state,
+    '',
+    `${url.pathname}${url.search}${url.hash}`,
+  );
+}
+
 export default function PredictClient({
   gameCode,
   models,
   issues,
+  initialTab = 'ensemble',
 }: {
   gameCode: string;
   models: PredictModelOption[];
   issues: ModelIssueRow[];
+  initialTab?: TabKey;
 }) {
-  const [tab, setTab] = useState<TabKey>('ensemble');
+  const [tab, setTab] = useState<TabKey>(initialTab);
   const [result, setResult] = useState<PredictResult | null>(null);
   const [historyId, setHistoryId] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
@@ -85,6 +100,7 @@ export default function PredictClient({
    */
   const selectTab = (next: TabKey) => {
     setTab(next);
+    syncTabUrl(next);
     tabRefs.current[next]?.focus();
   };
 
@@ -120,7 +136,10 @@ export default function PredictClient({
               tabIndex={active ? 0 : -1}
               aria-controls={`predict-panel-${entry.key}`}
               className={`predict-tab ${active ? 'active' : ''}`}
-              onClick={() => setTab(entry.key)}
+              onClick={() => {
+                setTab(entry.key);
+                syncTabUrl(entry.key);
+              }}
               onKeyDown={(event) => onTabKeyDown(event, entry.key)}
             >
               {entry.label}

@@ -1,4 +1,5 @@
 import { notFound, redirect } from 'next/navigation';
+import Link from 'next/link';
 import { open, stat } from 'node:fs/promises';
 import { getJob } from '../../../../src/lib/jobs/db';
 import { jobStatusBadge } from '../../../../src/lib/jobs/status';
@@ -76,7 +77,7 @@ export default async function LogPage({
     <section className="admin-main log-page">
       <header className="log-header">
         <div className="log-topline">
-          <a href="/admin" className="btn btn-collect">← 返回控制台</a>
+          <Link href="/admin" className="btn btn-collect">← 返回控制台</Link>
           <span className={jobStatusBadge(job.status).className}>{jobStatusBadge(job.status).label}</span>
         </div>
         <h1 className="page-title">Job 日志</h1>

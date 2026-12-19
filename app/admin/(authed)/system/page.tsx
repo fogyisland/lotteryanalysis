@@ -1,4 +1,5 @@
 import { pool } from '../../../../src/lib/db/client';
+import Link from 'next/link';
 import { queryDatabaseInfo, queryDataStats, type DatabaseInfo } from '../../../lib/admin-data';
 import { countJobsByStatus, listRunningJobs, type JobStatusCount } from '../../../../src/lib/jobs/db';
 import {
@@ -76,7 +77,7 @@ export default async function SystemPage() {
   const totalJobs = jobCounts.reduce((sum, entry) => sum + entry.count, 0);
 
   return (
-    <section className="admin-main">
+    <section>
       <header className="page-intro">
         <div>
           <span className="eyebrow">系统</span>
@@ -213,7 +214,7 @@ export default async function SystemPage() {
                   <td className="num">{job.pid ?? '—'}</td>
                   <td>{formatDateTime(job.startedAt)}</td>
                   <td>
-                    <a className="btn btn-collect" href={`/admin/logs/${encodeURIComponent(job.jobUuid)}`}>日志</a>
+                    <Link className="btn btn-collect" href={`/admin/logs/${encodeURIComponent(job.jobUuid)}`}>日志</Link>
                   </td>
                 </tr>
               ))}

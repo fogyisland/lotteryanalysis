@@ -1,4 +1,5 @@
 import { notFound } from 'next/navigation';
+import Link from 'next/link';
 import { readFile, stat } from 'node:fs/promises';
 import { getTrainJob, stderrLogPath } from '../../../../../src/lib/train/db';
 import { jobDuration } from '../../../../../src/lib/jobs/status';
@@ -65,7 +66,7 @@ export default async function TrainLogPage({
     <section className="admin-main log-page">
       <header className="log-header">
         <div className="log-topline">
-          <a href="/admin/train" className="btn btn-collect">← 返回模型训练</a>
+          <Link href="/admin/train" className="btn btn-collect">← 返回模型训练</Link>
           <span className={badge.className}>{badge.label}</span>
         </div>
         <h1 className="page-title">训练日志</h1>

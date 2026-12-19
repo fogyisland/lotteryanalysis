@@ -147,7 +147,7 @@ export default async function ValidatePage({ searchParams }: ValidatePageProps) 
   }
 
   return (
-    <section className="admin-main">
+    <section>
       <header className="page-intro">
         <div>
           <span className="eyebrow">系统</span>

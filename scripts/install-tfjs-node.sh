@@ -36,7 +36,7 @@
 #   TFJS_NODE_ADDON_TARBALL=/tmp/addon.tar.gz \
 #   sudo -u lottery bash scripts/install-tfjs-node.sh
 #
-# 装完必须**重启应用**（systemctl restart lottery 或宝塔面板重启），
+# 装完必须**重启应用**（宝塔面板重启该项目），
 # 否则训练子进程还是旧的那份依赖。
 
 set -euo pipefail
@@ -190,7 +190,7 @@ if [ "$PROBE_RC" -ne 0 ]; then
 fi
 
 log "原生后端可用 ✓"
-log "下一步：重启应用（systemctl restart lottery 或宝塔面板重启），"
+log "下一步：重启应用（宝塔面板重启该项目），"
 log "        然后在 /admin/train 训练 —— 训练日志第一行应显示「TensorFlow 后端：tfjs-node（原生）」。"
 log "注意：原生后端只在「手动 npm i --no-save」的前提下存在；"
 log "      任何一次 npm ci 之后都要重跑本脚本。"

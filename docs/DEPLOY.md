@@ -43,25 +43,8 @@ python scripts/copy-to-up.py --with-build
 python scripts/make-tar.py lottery-up-20261213-758fe02.tar.gz
 
 scp lottery-up-*.tar.gz user@server:/opt/
-# 服务器 —— 推荐用部署脚本（解包→构建→拷 static→自检→重启→复检，带回滚）
-sudo bash /www/lottery/scripts/deploy.sh /www/lottery/lottery-up-20261215.tar.gz
+# 服务器 —— 宝塔面板「NodeJS 项目」，步骤见下一节
 ```
-
-> 🤖 **以后就用 `scripts/deploy.sh` 吧** —— 手工步骤漏一行就会整站白屏
-> （现场漏过两次：漏拷 static → ChunkLoadError；漏 `rm -rf .next` → 新旧 chunk 混用）。
-> 脚本把正确顺序固化下来，每步都有检查，任何一步不过就**自动回滚**到上一个构建。
->
-> 手工步骤（脚本内部就是这些，别再漏）：
->
-> ```bash
-> cd /www/lottery
-> tar -xzf lottery-up-*.tar.gz && cp -a Up/. . && rm -rf Up
-> rm -rf .next
-> sudo -u lottery npm run build
-> sudo -u lottery cp -r .next/static .next/standalone/.next/
-> sudo -u lottery bash scripts/verify-standalone.sh
-> sudo systemctl restart lottery
-> ```
 
 > 📦 **交付包是自包含的**：开奖历史数据包（`data/backups/lottery-backup*.zip`，
 > 3.8 万期）就在包里 —— 解包即到位，初始化向导第 ④ 页会自动找到并导入，
@@ -69,15 +52,20 @@ sudo bash /www/lottery/scripts/deploy.sh /www/lottery/lottery-up-20261215.tar.gz
 > 包名里带 git 短 SHA（`lottery-up-<日期>-<sha>.tar.gz`）：同名不同版是
 > 最容易踩的坑，核对版本一律用 `sha256sum`。
 
-> ⚠ **服务由 systemd 托管后，不要再手动 `npm run start`** —— 实例已经在跑，
-> 手动再起一个会撞端口（`EADDRINUSE`）。要看日志用
-> `journalctl -u lottery -f`，要重启用 `sudo systemctl restart lottery`。
-> 应用端口固定 **6660**（dev / nginx upstream / systemd 单元三处一致）。
+> ✅ **不需要拷 `.next/static`**：本项目是标准 `next start` 模式（没有
+> `output: 'standalone'`），Next 直接从项目根的 `.next/` 提供页面与静态资源。
+> 之前文档里的 `cp -r .next/static .next/standalone/.next/` 与配套的
+> `scripts/deploy.sh` / `scripts/verify-standalone.sh` 已随 standalone 一起删除。
 
-### 用宝塔面板的 NodeJS 项目部署（不用 systemd）
+> ⚠ **应用端口固定 6660**（`package.json` 的 `next start -p 6660` 与宝塔的端口配置
+> 必须一致）。
 
-宝塔的「NodeJS 项目」自己拉起 `npm run start`，所以**不要**再装 systemd 单元
-（两个守护进程会抢同一个端口）。
+### 用宝塔面板的 NodeJS 项目部署（推荐）
+
+宝塔的「NodeJS 项目」自己拉起 `npm run start`（即 `next start -p 6660`）。
+原先仓库里那套 systemd 单元 + 部署脚本（`deploy/lottery.service`、
+`scripts/install-systemd.sh`、`scripts/deploy.sh`、`scripts/verify-standalone.sh`）
+已随 `output: 'standalone'` 一起删除，**不需要再装任何守护进程**。
 
 ```bash
 # 1. 解包 + 覆盖应用目录
@@ -94,7 +82,7 @@ sudo -u lottery npm run build
 #     连不上就用脚本的代理/镜像/本地包模式，见「两种训练后端」一节）
 sudo -u lottery bash scripts/install-tfjs-node.sh
 
-# 3. 纯 JS 后端要手动开训练开关（install-systemd.sh 在这里用不上）
+# 3. 纯 JS 后端要手动开训练开关（见下方「两种训练后端」）
 grep -q LOTTERY_ALLOW_SLOW_TRAINING .env || echo "LOTTERY_ALLOW_SLOW_TRAINING=1" >> .env
 
 # 4. 换掉可能公开的密钥（.env.example 的占位串长 40 ≥ 32，会被当合法密钥）
@@ -205,8 +193,7 @@ chmod 600 /www/lottery/.env
 ```bash
 cd /www/lottery
 sudo -u lottery bash scripts/install-tfjs-node.sh
-# 重启应用（训练子进程才认得到新依赖）
-sudo systemctl restart lottery
+# 重启应用（训练子进程才认得到新依赖）：宝塔面板里重启该项目
 ```
 
 脚本做四件事，每一步都有明确输出：
@@ -361,7 +348,7 @@ npm 为了消掉 `tar` 的公告，会认为「降级 tfjs-node」是修复手�
 
 ## 前置条件
 
-- Ubuntu 22.04+ / Debian 12+（任意 systemd + Node 22+ 发行版）
+- Ubuntu 22.04+ / Debian 12+（Node 22+ 即可，不依赖 systemd）
 - Node.js **22.9+**（`npm run seed / migrate:schema / backup:export` 用的
   `tsx --env-file-if-exists=…` 这个 flag 是 v22.9 / v20.18 才加的；
   更老的 Node 上那几个脚本会直接报 `bad option`）
@@ -382,25 +369,22 @@ sudo -u lottery npm ci --omit=optional
 
 ### 2. 配置环境变量
 
-> **配置文件在 `/var/lib/lottery/lottery.env`，不在 `/opt/lottery`。**
-> 因为 `ProtectSystem=strict` 会把应用目录整个挂成只读，而初始化向导第 ① 页
-> 需要把数据库连接**写回**配置文件；systemd 的 `ReadWritePaths=` 对单个文件
-> 不生效（只 bind mount、不重挂 rw，实测写 `.env` 报 EROFS），只有目录才行。
-> `/var/lib/lottery` 已经是可写目录（原始数据也在那），所以配置放那儿。
+> **配置文件就在应用目录下的 `.env`（宝塔部署）。** 不要设 `LOTTERY_ENV_FILE` ——
+> 宝塔不用 systemd 的 `EnvironmentFile`，设了会让「向导写哪」和「进程读哪」
+> 分成两个文件，重启就丢。向导第 ① 页会把数据库连接**写回**这个文件，
+> 所以它必须对运行用户可写。
 
 ```bash
-sudo mkdir -p /var/lib/lottery
-sudo cp .env.example /var/lib/lottery/lottery.env
-sudo chown lottery:lottery /var/lib/lottery/lottery.env
-sudo nano /var/lib/lottery/lottery.env
-sudo chmod 600 /var/lib/lottery/lottery.env
+cd /opt/lottery
+sudo -u lottery cp .env.example .env
+sudo -u lottery nano .env
+sudo chown lottery:lottery .env && sudo chmod 600 .env
 ```
 
 配置文件必须包含：
 
 ```bash
 NODE_ENV=production
-PORT=6660
 DATA_DIR=/var/lib/lottery
 SESSION_SECRET=<openssl rand -base64 48>   # ≥32 字节
 LOTTERY_RAW_ROOT=/var/lib/lottery/raw
@@ -438,15 +422,14 @@ openssl rand -base64 48
 ```
 
 > ⚠ **不要在值后面写行尾注释**（`MYSQL_HOST=1.2.3.4 # 生产库`）。
-> systemd 的 `EnvironmentFile` 解析器**不剥离行尾注释**，会把整段当成值 ——
+> 应用自己的解析器**不剥离行尾注释**，会把整段当成值 ——
 > 结果是数据库地址变成 `1.2.3.4 # 生产库`，连接报「unknown host」。
 > 注释必须单独占一行（`.env.example` 已经按这个规则写）。
 >
-> 同一份配置会被**四个解析器**读，格式必须四方一致：
+> 同一份配置会被**三个解析器**读，格式必须三方一致：
 > | 解析器 | 谁在用 |
 > |---|---|
 > | Next.js 的 dotenv 16.x | `next start` / `next dev` 加载 `.env` |
-> | systemd 的 `EnvironmentFile=` | systemd 单元注入环境变量 |
 > | `src/lib/db/setup-config.ts` 的 `parseEnvFile` | 应用自己读配置（兜底） |
 > | `src/lib/mcp/load-env.ts` 的 `parseEnvContent` | 命令行脚本（已复用上面那个） |
 >
@@ -461,15 +444,16 @@ openssl rand -base64 48
 >
 > | 值里含 | 写成 | 为什么 |
 > |---|---|---|
-> | 什么都没有 | `'value'` | 单引号在 dotenv 与 systemd 里都是**纯字面量** |
+> | 什么都没有 | `'value'` | 单引号在 dotenv 里是**纯字面量** |
 > | 空格 / `#` / `"` / `\` | `'value'` | 同上（单引号里全是字面量） |
-> | `$` | `"pa\$ss"` | ⚠ **单引号挡不住 dotenv-expand 的展开**：实测 `K='pa$ss'` 被 Next.js 读成 **`pa`**（`$ss` 被当成变量展开成空串）→ 「写 A 读成 B」→ 连不上库。`\$` 是 dotenv 与 systemd 都认的转义 |
+> | `$` | `"pa\$ss"` | ⚠ **单引号挡不住 dotenv-expand 的展开**：实测 `K='pa$ss'` 被 Next.js 读成 **`pa`**（`$ss` 被当成变量展开成空串）→ 「写 A 读成 B」→ 连不上库。`\$` 是 dotenv 认的转义 |
 > | 换行 / 单引号 | `"a\nb"` / `"a'b"` | 单引号装不下这两种内容 → 退双引号（只转义 `\n` `\r` `\$`） |
-> | `$` 或换行或单引号 **且**还有 `"` 或 `\` | **写不了** | 双引号形式里 dotenv **不解** `\"` 与 `\\`（systemd 解）→ 两边读出的值必然不同。向导会直接报错，请改用宝塔「环境变量」传 `MYSQL_PASSWORD` |
+> | `$` 或换行或单引号 **且**还有 `"` 或 `\` | **写不了** | 双引号形式里 dotenv **不解** `\"` 与 `\\` → 写进去和读出来必然不同。向导会直接报错，请改用宝塔「环境变量」传 `MYSQL_PASSWORD` |
 >
-> 为什么用单引号：实测 **dotenv 与 systemd 对 `\"` `\\` 的转义规则相反**
-> （dotenv 只解 `\n` `\r`，systemd 还解 `\"` `\\` `\t`）——
-> 而**单引号在两边都是纯字面量** → 引号内的空格、`#`、反斜杠、制表符都原样保留。
+> 为什么用单引号：单引号内的一切在 dotenv 里都是纯字面量（空格、`#`、反斜杠、
+> 制表符原样保留），而双引号形式会触发展开与转义解释，规则面大得多、容易写错。
+> （早先还要求与 systemd 的 `EnvironmentFile` 兼容 —— 那套部署已删除，
+> 写入规则保留原样，行为不变。）
 >
 > 手写配置时也建议照上面的表：`MYSQL_PASSWORD='my #pass'`；
 > 含 `$` 的密码要写成 `MYSQL_PASSWORD="pa\$ss"`。
@@ -507,40 +491,15 @@ sudo chown -R lottery:lottery /var/lib/lottery
 ### 5. 构建
 
 ```bash
-# 把配置读进构建环境（配置文件不在项目根目录，Next 不会自动加载它）
-set -a && . /var/lib/lottery/lottery.env && set +a
 sudo -u lottery npm run build
-sudo -u lottery cp -r .next/static .next/standalone/.next/
-sudo -u lottery bash scripts/verify-standalone.sh   # 部署自检（见下方说明）
 ```
 
-> 🤖 不想手敲这四行就用 `sudo bash scripts/deploy.sh <包路径>`：它会自己
-> 停服务 → 备份旧构建 → 解包 → 构建 → 拷 static → 自检 → 启动 → 复检，
-> **任何一步不过就自动回滚**到上一个构建（`.next.prev`）。
+产物在 `.next/`（标准模式），宝塔用 `npm run start` 直接拉起，**不需要**再拷
+`.next/static` 到别处。
 
-产物在 `.next/standalone/`，自带 `server.js`。
-
-> ⚠ **第三步（cp static）漏了 = 整站白屏**，而且报错完全看不出原因：
-> 页面 HTML 能正常返回，但引用的每个 JS chunk 都取不到（500 / MIME `text/plain`），
-> 浏览器报 `ChunkLoadError: Failed to load chunk …`，后台所有页面一起挂。
-> 官方文档也写明 standalone 产物**默认不含** `.next/static`：
-> 「does not copy the public or .next/static folders by default」。
->
-> 所以每次部署后都跑一次 `scripts/verify-standalone.sh`：它会核对
-> static 是否拷全、BUILD_ID 是否与本次 build 一致，并直接请求一个线上 chunk
-> 看是不是 200 —— 有问题会直接指出差在哪，不用等浏览器报错。
-
-> 第一行是 `set -a && . 文件 && set +a`：把配置文件里的变量导出到当前 shell，
-> 构建期的 `next build` 才能看到 `SESSION_SECRET` 等。配置文件不在项目根目录
-> （Next 只会自动加载项目根的 `.env`），所以得手动导一次。**这一步是可选的** ——
-> 构建本身不查库、不需要数据库连接；但缺了它，构建期渲染的静态页如果碰会话
-> 会报 `SESSION_SECRET must be ≥ 32 bytes`。
-
-> **必须执行第二条 `cp`。** Next.js standalone 默认*不*把 `.next/static/`
-> 复制进 `.next/standalone/`（官方设计是让 CDN 托管这些静态资源）。
-> 少了这一步，页面 HTML 能返回 200，但所有 CSS/JS chunk 会 404 —
-> 结果是无样式、未 hydrate 的页面。本项目没有 `public/` 目录，
-> 所以只需要复制 `static`。每次重新 build 后都要重复这一步。
+> 配置就在应用目录的 `.env` 里，`next build` 会自动加载，**不用**再手动
+> `set -a && . 文件 && set +a` 导一次（早先配置放在项目外、systemd 用
+> `EnvironmentFile` 注入时才需要那一步）。构建本身不查库、不需要数据库连接。
 
 > **不要在 dev server 运行时 build。** 两者共用 `.next/`，dev 生成的
 > `.next/dev/types/*.d.ts` 会被 build 的类型检查读到，构建会报一堆
@@ -548,71 +507,27 @@ sudo -u lottery bash scripts/verify-standalone.sh   # 部署自检（见下方�
 > （`scripts/copy-to-up.py`）检测到 dev server 在跑会直接拒绝打包，
 > 就是为了避免这个坑。
 
-> **node 路径**：单元里的 `ExecStart=/usr/bin/node …` 是 apt 装 node 时的路径。
-> 如果 node 是用 **nvm** 装的（`/home/<用户>/.nvm/versions/node/…`），这个路径
-> 不存在，服务会报 `Command /usr/bin/node is not executable`。
-> `scripts/install-systemd.sh` 会按当前 shell 里实际的 `node` 绝对路径自动改写
-> 这一行；手动装单元的话，把 `ExecStart` 里的路径改成 `command -v node` 的输出。
-
-构建产物的体积：`.next/standalone/` 里 `node_modules` 占大头（约 280 MB，
-standalone 会把运行时依赖复制进去）。`data/`（采集存档、模型、备份）、
+构建产物的体积：`.next/` 里 `cache/` 占大头。`data/`（采集存档、模型、备份）、
 `test/`（测试夹具）、`Up/`（交付包目录）**不**进产物 —— 这是
 `next.config.ts` 里 `outputFileTracingExcludes` 显式排除的：不排除的话，
 本地构建会把几十 MB 的 `data/raw` 复制进产物，服务器每次重新构建都再胀一圈。
 这三个目录都是运行时状态（模型靠「模型迁移 ZIP」导入，其余由程序自建），
 排除后不影响运行。
 
-### 6. 安装 systemd 服务
+### 6. 启动应用
+
+宝塔「NodeJS 项目」里点「启动 / 重启」即可（启动命令 `npm run start`，
+即 `next start -p 6660`）。命令行确认：
 
 ```bash
-sudo scripts/install-systemd.sh
-```
-
-**用这个脚本装，不要手工 `cp deploy/lottery.service /etc/systemd/system/`。**
-单元模板里写的是默认路径 `/opt/lottery`，脚本会把它**整体改写成你实际的部署目录**
-（`WorkingDirectory`、`ExecStart`、`ReadWritePaths` 三处一起改）—— 应用装在
-`/www/lottery`、`/srv/lottery` 等任何位置都能用。手工 cp 的话路径全是错的，
-症状是「服务起不来」或「起来了但一写文件就 EROFS」。
-
-脚本另外会做三件事：按 `nproc` 换算 `CPUQuota`（核数 × 90%）、按
-`command -v node` 改写 `ExecStart` 里的 node 路径、创建并授权 `data/` 目录
-（`ReadWritePaths` 指向的目录必须存在，否则 systemd 会直接拒绝启动）。
-
-单元里 `ProtectSystem=strict` 会把应用目录变成只读，但**模型导入**
-（后台「模型迁移」）和**定时备份归档**都要往 `<cwd>/data/` 写文件，所以
-`ReadWritePaths` 必须同时放开 `data/`：
-
-```ini
-ReadWritePaths=/var/lib/lottery /opt/lottery/data   # 路径随实际部署目录改写
-```
-
-少了这一条，导入模型会 EROFS 失败、备份归档也写不出来（服务本身照常启动，
-只有这两个功能报错，容易漏掉）。
-
-单元里另外固定了两件事：
-
-```ini
-Environment=PORT=6660        # 应用端口（standalone 不设就是 3000）
-Environment=HOSTNAME=127.0.0.1 # 只绑回环，对外一律走 nginx
-```
-
-`HOSTNAME` 显式写死是有必要的：standalone 默认绑 `0.0.0.0`，而部分环境里
-`HOSTNAME` 会被设成机器名，那样它会绑那个名字解析出来的地址、甚至直接启动失败。
-改端口的话要**三处一起改**：本单元的 `PORT`、`package.json` 的
-`"start": "next start -p 6660"`、`deploy/nginx.conf` 的 upstream。
-
-### 7. 启动
-
-```bash
-sudo systemctl start lottery.service
-sudo systemctl status lottery.service
 sudo ss -ltnp | grep 6660      # 确认在监听
+curl -sS http://127.0.0.1:6660/api/health
 ```
 
-**不要手动跑 `npm run start`。** systemd 已经拉起了 `.next/standalone/server.js`，
-手动再起一个会撞端口报 `EADDRINUSE`（生产端口是 6660，不是 3000）。
+**不要再手动跑一次 `npm run start`** —— 宝塔已经拉起了一个实例，
+手动再起会撞端口报 `EADDRINUSE`（生产端口是 6660，不是 3000）。
 
-### 8. 初始化向导（`/setup`）
+### 7. 初始化向导（`/setup`）
 
 首次访问 `/setup` 走**四步**向导：
 
@@ -641,7 +556,7 @@ sudo ss -ltnp | grep 6660      # 确认在监听
 > nginx 默认 `proxy_read_timeout` 是 60 秒，都在范围内；超时了点「重新初始化」即可
 > （建表与播种都是幂等的）。
 
-### 8.1 「初始化完成」标记在 .env 里
+### 7.1 「初始化完成」标记在 .env 里
 
 第 ④ 页成功时，会往配置文件里写一行：
 
@@ -679,10 +594,10 @@ SETUP_COMPLETED=true
 > **重做初始化**（比如清库重来）时，记得把配置文件里这行删掉，
 > 否则 `/setup` 会直接把你送去登录页：
 > ```bash
-> sed -i '/^SETUP_COMPLETED=/d' /path/to/lottery.env
+> sed -i '/^SETUP_COMPLETED=/d' /www/lottery/.env
 > ```
 
-### 8.1 把开奖历史作为种子灌进去
+### 7.2 把开奖历史作为种子灌进去
 
 种子只写彩种元数据与默认设置，**不含开奖历史**（3.8 万期）。想让新服务器一步到位，
 把导出的备份 ZIP 放进**约定的种子目录**，第 ④ 页会自动发现并导入：
@@ -721,52 +636,37 @@ sudo chown lottery:lottery /var/lib/lottery/seed/lottery-history.zip
 
 三件事需要知道：
 
-- **配置只有一份**。第 ① 页写的是 `/var/lib/lottery/lottery.env`
-  （systemd 单元里是 `EnvironmentFile=/var/lib/lottery/lottery.env`，同一份文件）：
-  只替换 `MYSQL_*` 这几个键，`SESSION_SECRET` 等原样保留；权限 600。
-  **当前进程立刻生效**（连接池懒创建 + 可重置，不用重启服务），下次重启由
-  systemd 读同一份文件。
+- **配置只有一份**：应用目录下的 `.env`。第 ① 页只替换 `MYSQL_*` 这几个键，
+  `SESSION_SECRET` 等原样保留；权限 600。**当前进程立刻生效**（连接池懒创建 +
+  可重置，不用重启服务），下次启动由 `next start` 读同一份文件。
 - **优先级**：进程内覆盖（向导刚写的）> 进程环境变量 > 配置文件。
-  进程环境变量优先，是因为 systemd 的 `EnvironmentFile` 已经在启动时读了
-  那个文件；直接 `node .next/standalone/server.js` 启动（standalone 不会自动读
-  文件）时，才由运行时去读。第 ① 页顶部会显示**当前生效的来源**，
-  免得改了文件却不生效。
+  进程环境变量优先，是因为 `next start` 启动时已经用 dotenv 读过 `.env`；
+  宝塔「环境变量」里显式设的值又比 `.env` 优先。第 ① 页顶部会显示
+  **当前生效的来源**，免得改了文件却不生效。
 - **第 ④ 页是幂等的**：建表（缺表补表 / 缺列补列 / 缺索引补索引）、播种（彩种
   元数据、默认设置、采集与训练计划）与历史数据导入（只补缺失期号）重复执行
   都不会破坏已有数据。
 
-第 ① 页要写配置文件，所以 systemd 单元里有两处配套设置（`deploy/lottery.service`）：
+第 ① 页要写配置文件，所以它必须**可写**：
 
-```ini
-EnvironmentFile=/var/lib/lottery/lottery.env
-Environment=LOTTERY_ENV_FILE=/var/lib/lottery/lottery.env
-ReadWritePaths=/var/lib/lottery /opt/lottery/data
-```
-
-- 配置文件必须在**可写目录**里。`ProtectSystem=strict` 让 `/opt/lottery` 只读；
-  `ReadWritePaths=` 对**单个文件**不生效（systemd 只 bind mount、不重挂 rw ——
-  实测 systemd 255，写 `.env` 报 `Read-only file system`），只有目录才会被重挂
-  成可写。所以配置放 `/var/lib/lottery`（本来就在可写列表里）。
-- `LOTTERY_ENV_FILE` 把「向导写哪」和「systemd 读哪」钉成同一个文件。standalone
-  的 `server.js` 会 `process.chdir(__dirname)`，不指过去的话向导会把配置写进
-  `.next/standalone/.env` —— systemd 读不到，**重启就丢**。
+- 配置文件必须在**可写目录**里。宝塔部署下就是应用目录下的 `.env`
+  （属主 `lottery`、权限 600）—— 向导第 ① 页要往里写 `MYSQL_*` 与
+  `SESSION_SECRET`。
+- **不要设 `LOTTERY_ENV_FILE`**：宝塔不用 systemd 的 `EnvironmentFile`，
+  设了反而让「向导写哪」和「进程读哪」分成两个文件，重启就丢。
 - 父目录可写 → 写入走「临时文件 + rename」的原子替换；万一父目录不可写，
   应用会自动退化为「就地覆写」并在日志里记一笔。
 
-> 三个坑，按出现顺序：
+> 两个坑，按出现顺序：
 >
-> 1. **配置文件必须存在**，否则 systemd 起不来：`EnvironmentFile=` 指向的文件
->    缺失会加载失败。`scripts/install-systemd.sh` 会在缺文件时从 `.env.example`
->    复制一份（600，属主 lottery）。
+> 1. **`.env` 权限**：属主不是 `lottery` 或权限不是 600 时，向导会提示「写入失败」。
+>    `chown lottery:lottery .env && chmod 600 .env` 即可。
 > 2. **`.env.local` 优先级高于 `.env`**（Next 的规则）。如果服务器上同时存在
 >    `.env.local` 且里面有 `MYSQL_*`，第 ① 页写进配置文件的值会被它盖住 ——
 >    遇到这种部署，两处一起改。
-> 3. **构建产物里有一份 `.env` 副本**：Next 16 会把项目根目录的 `.env` 拷进
->    `.next/standalone/`（`next/dist/build/index.js` 里的固定行为）。它**不会**
->    被 standalone 运行时读取（运行时只认 systemd 的 `EnvironmentFile`），但确实
->    是第二份密钥副本 —— 权限随源文件（`copyFile` 保留 mode），别把 `.next/`
->    打进 tar 包到处传。生产上项目根目录**没有** `.env`（配置在
->    `/var/lib/lottery/`），所以产物里也不会有这份副本。
+>
+> （早先 standalone 模式还会往 `.next/standalone/` 里拷一份 `.env` 副本，
+> 现在是标准 `next start`，不再产生第二份密钥副本。）
 
 > **种子不含开奖历史**。第 ④ 页完成后，到「后台 → 备份与迁移」导入开奖数据 ZIP，
 > 否则所有分析页都是空的。导入只补缺失期号，不覆盖已有数据。
@@ -775,7 +675,10 @@ ReadWritePaths=/var/lib/lottery /opt/lottery/data
 > （「为什么选洛书数洛」那类）与配色**不随它变**。改完立刻生效 —— 首页与分享图
 > 都是按请求渲染的（不烘焙在构建产物里）。
 
-### 8. 配置 nginx（可选）
+### 8. 配置 nginx
+
+宝塔的「网站 → 反向代理」会自己生成 nginx 配置，通常不用手动改。仓库里的
+`deploy/nginx.conf` 留作参考（upstream 指向 `127.0.0.1:6660`）；真要手动装：
 
 ```bash
 sudo cp deploy/nginx.conf /etc/nginx/sites-available/lottery
@@ -783,6 +686,9 @@ sudo ln -s /etc/nginx/sites-available/lottery /etc/nginx/sites-enabled/
 sudo certbot --nginx -d your.domain.example.com
 sudo systemctl reload nginx
 ```
+
+> 用宝塔时只需要关注下面「SSE / 实时日志」那一段 —— 宝塔生成的反代默认
+> **不会**关 `proxy_buffering`，日志流会卡顿。
 
 #### SSE / 实时日志
 
@@ -817,8 +723,11 @@ location /admin/logs/ {
 }
 ```
 
-如果用 systemd 单元跑在非 3000 端口（例如 6660），把 `proxy_pass` 改成实际端口，
+如果应用跑在非 3000 端口（本项目就是 6660），把 `proxy_pass` 改成实际端口，
 或直接引用 `upstream lottery_app`（与通用 `/` 同名）。
+
+> 本项目的应用端口是 **6660**（`next start -p 6660`），把上面示例里的
+> `127.0.0.1:3000` 换成 `127.0.0.1:6660`，或直接写 `proxy_pass http://lottery_app;`。
 
 #### 安全响应头（由应用自己下发）
 
@@ -938,13 +847,15 @@ SELECT version, applied_at, note FROM schema_migrations ORDER BY version DESC;
 ## 回滚
 
 ```bash
-sudo systemctl stop lottery.service
+# 宝塔面板：先「停止」项目（或命令行停掉进程）
 # 切回旧 build：
 cd /opt/lottery && git checkout <previous-commit>
 sudo -u lottery npm ci --omit=optional && sudo -u lottery npm run build
-sudo -u lottery cp -r .next/static .next/standalone/.next/
-sudo systemctl start lottery.service
+# 宝塔面板：「启动」项目
 ```
+
+> ⚠ 用了原生训练后端的话，`npm ci` 会把 tfjs-node 清掉，回滚/升级后要重跑
+> `sudo -u lottery bash scripts/install-tfjs-node.sh` 并重启项目。
 
 业务数据在 MySQL `lottery` 库里，不在 git 内 — 回滚代码不影响数据。
 SQLite 归档 `data/lottery.db` 仅在仓库 checkout 时存在（被 .gitignore 排除，
@@ -955,13 +866,15 @@ SQLite 归档 `data/lottery.db` 仅在仓库 checkout 时存在（被 .gitignore
 ## 升级
 
 ```bash
-sudo systemctl stop lottery.service
+# 宝塔面板：先「停止」项目
 cd /opt/lottery && git pull
 sudo -u lottery npm ci --omit=optional
 sudo -u lottery npm run build
-sudo -u lottery cp -r .next/static .next/standalone/.next/
-sudo systemctl start lottery.service
+# 宝塔面板：「启动」项目
 ```
+
+> ⚠ 用了原生训练后端的话，`npm ci` 之后要重跑
+> `sudo -u lottery bash scripts/install-tfjs-node.sh`（顺序不能反）。
 
 升级后如果新增了表/列（例如用户会话版本、登录记录、审计日志），
 `npm run build` 不会改数据库结构。正常重启时应用会自动执行幂等建表/迁移
@@ -978,7 +891,7 @@ sudo -u lottery npm run migrate:schema
 - **调度时间** (`schedule.fireAt`)：下一次 60s tick 即生效，无需重启
 - **报警 webhook URL / enabled**：下一次 60s tick 或下一次报警触发即生效，无需重启
 - **轮询间隔** (`poll.logPollMs` / `poll.heartbeatMs`)：新打开的日志页 / 下一次 `tailLog` 实例生效
-- 升级 `instrumentation.ts` / `src/lib/scheduler/*` 代码后需要重启 systemd 服务
+- 升级 `instrumentation.ts` / `src/lib/scheduler/*` 代码后需要重启应用（宝塔重启项目）
 
 ## 备份
 
@@ -1110,14 +1023,14 @@ Clash 默认 mixed 7890 · V2Ray 默认 http 10809 · sing-box 默认 2080
 > 备份导出）本来就不出网，不受影响。
 
 ```bash
-# 命令行同样默认最近 3 期（服务器上的配置文件在 /var/lib/lottery/）
-npx tsx --env-file=/var/lib/lottery/lottery.env src/scripts/collect.ts
+# 命令行同样默认最近 3 期（配置就在应用目录的 .env 里）
+npx tsx --env-file=.env src/scripts/collect.ts
 
 # 需要全量历史时显式指定
-npx tsx --env-file=/var/lib/lottery/lottery.env src/scripts/collect.ts --full
+npx tsx --env-file=.env src/scripts/collect.ts --full
 
 # 从 raw/ 存档完整重建（不受期数限制）
-npx tsx --env-file=/var/lib/lottery/lottery.env src/scripts/collect.ts --replay
+npx tsx --env-file=.env src/scripts/collect.ts --replay
 ```
 
 `/var/lib/lottery/data/lottery.db` 保留为归档（应用不再读，但留个底）。
@@ -1127,21 +1040,19 @@ npx tsx --env-file=/var/lib/lottery/lottery.env src/scripts/collect.ts --replay
 
 | 症状 | 检查 |
 |---|---|
-| 启动失败 exit 1 | `journalctl -u lottery.service -n 50` |
-| **`EADDRINUSE`（端口被占）** | 服务其实已经起来了，**不要再手动跑 `npm run start`** —— systemd 管的实例正占着 6660。改用 `sudo systemctl status lottery` 确认。端口是 6660（不是 3000）；`ss -ltnp \| grep 6660` 看是谁占着 |
-| 启动报 `Command /usr/bin/node is not executable` | node 用 nvm 装的 → 用 `sudo scripts/install-systemd.sh` 装单元（它会按 `command -v node` 改写 ExecStart） |
-| 502 Bad Gateway | `systemctl status lottery`；6660 端口是否监听（`ss -ltnp \| grep 6660`）；nginx upstream 端口要与应用的 6660 一致 |
+| 启动失败 exit 1 | 宝塔面板该项目的「日志」页（应用自己的 stdout/stderr）；`ss -ltnp \| grep 6660` 确认端口 |
+| **`EADDRINUSE`（端口被占）** | 服务其实已经起来了，**不要再手动跑 `npm run start`** —— 宝塔拉起的实例正占着 6660。端口是 6660（不是 3000）；`ss -ltnp \| grep 6660` 看是谁占着 |
+| 502 Bad Gateway | 6660 端口是否监听（`ss -ltnp \| grep 6660`）；宝塔反代的 upstream 端口要与应用的 6660 一致；应用是否已启动 |
 | SESSION_SECRET 报错 | 配置文件里 `SESSION_SECRET` ≥32 字节 |
 | `/admin/login` 返回 500 + 日志里 `SESSION_SECRET must be ≥ 32 bytes` | 配置文件里没有 `SESSION_SECRET`。**走一遍 `/setup` 第 ① 页即可**（它会自动生成并写进配置 + 当前进程立即生效）；或手动加一行 `SESSION_SECRET=<openssl rand -base64 48>` 后重启 |
 | /admin 无限重定向 | 浏览器清 cookie；MySQL `users` 表是否被清 |
-| 页面无样式 / 按钮点击无反应 | 漏了 `cp -r .next/static .next/standalone/.next/`；看浏览器 console 是否 `/_next/static/...` 404 |
-| **整站白屏、报 `ChunkLoadError: Failed to load chunk …` / chunk 返回 500（`text/plain`）** | 同上：static 没拷进 standalone（Next 的 standalone 产物默认不含 `.next/static`）。跑 `sudo -u lottery bash scripts/verify-standalone.sh` 自检，再 `cp -r .next/static .next/standalone/.next/` 并重启 |
+| 页面无样式 / 按钮点击无反应 | 看浏览器 console 是否 `/_next/static/...` 404：多半是 build 没跑完，或反代把 `/_next/static` 拦到了别的目录 |
+| **整站白屏、报 `ChunkLoadError: Failed to load chunk …`** | 同上：`/_next/static` 取不到。确认 `npm run build` 成功、`.next/static` 存在，且反代没有覆盖该路径。（早先 standalone 模式下还要拷 static，现在已不需要） |
 | MySQL 连接错误（`ETIMEDOUT` / `ECONNREFUSED`） | `MYSQL_HOST` / `MYSQL_PORT`；`systemctl status mysql` 或 `mysqladmin ping` |
 | `ER_ACCESS_DENIED_ERROR` | 配置文件里 `MYSQL_USER` / `MYSQL_PASSWORD` 与 MySQL 用户匹配 |
 | `ER_BAD_DB_ERROR`（database doesn't exist） | `MYSQL_DATABASE` 库未建；`mysql -e "CREATE DATABASE lottery DEFAULT CHARSET utf8mb4 COLLATE utf8mb4_unicode_ci;"` |
-| 启动报 `Failed to load environment files` | `/var/lib/lottery/lottery.env` 不存在 → `cp .env.example /var/lib/lottery/lottery.env && chmod 600 … && chown lottery:lottery …` |
-| 数据库地址变成 `1.2.3.4 # 生产库` | 配置里写了行尾注释 —— systemd 的 `EnvironmentFile` 不剥注释，注释另起一行 |
-| 向导提示「写入失败」 | `/var/lib/lottery/lottery.env` 不可写（属主不是 lottery / 权限不是 600） |
+| 数据库地址变成 `1.2.3.4 # 生产库` | 配置里写了行尾注释 —— 解析器不剥行尾注释，注释另起一行 |
+| 向导提示「写入失败」 | 应用目录下的 `.env` 不可写（属主不是 lottery / 权限不是 600） |
 | `ER_TRUNCATED_WRONG_VALUE` for DATETIME | 见下方「MySQL 部署 → 已知问题」 |
 | **训练任务几秒就失败、错误是「watchdog: 进程已退出」、日志为空** | 多半是训练脚本**拒绝训练**（没有可用的 tfjs-node 原生后端，且配置里没开纯 JS 训练）。在配置文件里加 `LOTTERY_ALLOW_SLOW_TRAINING=1` 后重启服务；或装上原生后端（`sudo -u lottery bash scripts/install-tfjs-node.sh`）。新版会在任务行里直接写出这条原因 |
 | **训练任务几秒就失败、错误是「没有可用的 tfjs-node 原生后端」，但 tfjs-node 明明装了** | 「装了」≠「能用」：原生 binding 加载失败（下载不到 / Node ABI / glibc / 内存），`loadTf()` 静默退回纯 JS。用上面的「原生后端装了却用不了」一节探一次，拿到确切原因 |
@@ -1202,8 +1113,7 @@ sudo -u lottery npm run migrate:mysql
 ```
 
 脚本在单事务内：失败自动 rollback。`prize_tiers` 22 万行可能慢，
-分批插入（`BATCH_SIZE=5000`），有进度日志。失败时检查
-`journalctl` / 控制台报错，常见原因见下方「故障排查」。
+分批插入（`BATCH_SIZE=5000`），有进度日志。失败时检查宝塔该项目日志 / 控制台报错，常见原因见下方「故障排查」。
 
 迁移完成后用 MySQL 客户端核对行数（应等于上面 dry-run 期望值）：
 
@@ -1219,8 +1129,8 @@ UNION ALL SELECT 'settings', COUNT(*) FROM settings;
 
 ### 启动 Next.js
 
-回到上方「安装 → 5. 构建 → 6. systemd → 7. 启动」流程。配置文件
-（`/var/lib/lottery/lottery.env`）里 6 个 `MYSQL_*` 变量必须齐全；缺了不会让
+回到上方「安装 → 5. 构建 → 6. 启动应用」流程。配置文件
+（应用目录下的 `.env`）里 6 个 `MYSQL_*` 变量必须齐全；缺了不会让
 服务起不来（懒加载），但第一次查库时会报明确的错（如
 `Error: MYSQL_HOST is required`）。`SESSION_SECRET` 同理：必须在 32 字节以上，
 否则登录会话不可用。
@@ -1301,17 +1211,17 @@ optionalDependency：没有对应平台预编译 binding 时（例如 Windows + 
 > 正常路径：服务器上 `/admin/train` →「开始训练」，或在服务器上执行
 > `npm run train:lstm -- <彩种>`。
 >
-> 手工跑命令行训练时，数据库连接来自 `LOTTERY_ENV_FILE` 指向的配置文件
-> （systemd 的 `EnvironmentFile` 指向同一个文件），训练脚本会自动读它 ——
-> 应用目录里没有 `.env`，所以这一步不能省。若用的是别的路径，显式指定：
+> 手工跑命令行训练时，数据库连接来自应用目录的 `.env`（`LOTTERY_ENV_FILE`
+> 没设时的默认值），训练脚本会自动读它。若用的是别的路径，显式指定：
 >
 > ```bash
-> LOTTERY_ENV_FILE=/var/lib/lottery/lottery.env npm run train:lstm -- ssq
+> LOTTERY_ENV_FILE=/www/lottery/.env npm run train:lstm -- ssq
 > ```
 >
-> 手工训练**不走** systemd 的 `nice +10` 与 `CPUQuota`（那两条只约束 systemd
-> 起的进程），4 核机器上它会跟 Web 服务抢核。手工跑时用 `CpuGuard` 的占空比
-> 兜底（默认 90%），建议压低一点、放在低峰期：
+> 训练进程会带 `nice +10`（见 `scripts/train-lstm.ts`），但没有机器级硬上限
+> （原先靠 systemd 单元的 `CPUQuota`，那套已删除），4 核机器上它会跟 Web
+> 服务抢核。手工跑时用 `CpuGuard` 的占空比兜底（默认 90%），建议压低一点、
+> 放在低峰期：
 >
 > ```bash
 > LOTTERY_CPU_MAX_RATIO=0.6 npm run train:lstm -- ssq
@@ -1336,13 +1246,16 @@ match the inference-side filename.
 ### CPU 配额（避免系统过载）
 
 训练是**唯一**能吃满 CPU 的进程。它和 Web 服务跑在同一台机器上，训练一跑起来
-页面响应、采集、备份都要排队。三层防护：
+页面响应、采集、备份都要排队。两层防护：
 
 | 层 | 机制 | 位置 |
 | --- | --- | --- |
 | 应用层 | 每轮训练后检查「累计 CPU / 累计墙钟」（单位：核），超过「比例 × 核数」就**同步补睡**（真睡，不占 CPU） | `src/lib/train/cpu-guard.ts` |
 | 调度优先级 | 训练进程 `nice +10`，有别的进程要跑时让它们先跑（POSIX） | `scripts/train-lstm.ts` |
-| 硬上限 | systemd `CPUQuota` —— 安装脚本按 `nproc` 自动写成「核数 × 90%」 | `deploy/lottery.service` |
+
+> 早先还有第三层：systemd 单元的 `CPUQuota`（安装脚本按 `nproc` 写成
+> 「核数 × 90%」）。那套部署已删除，现在**没有机器级硬上限**，全靠上面两层
+> —— 需要更硬的限制时，用宝塔的进程/系统级限流或 `cpulimit` 之类的外部手段。
 
 上限的含义是「**允许占用整机 CPU 的比例**」，默认 90%（给系统留 10%）：
 
@@ -1353,7 +1266,7 @@ match the inference-side filename.
 | 16 核 | 14.4 核 | 原生后端可跑满线程池，机器仍留 10% |
 
 单线程的纯 JS 后端在多核机器上只占 1 核，永远不会触发补睡 —— 这是对的，
-它本来就只占一个核；机器级的硬上限另有 systemd 的 `CPUQuota` 兜底。
+它本来就只占一个核。
 
 可在后台「通知与调度 → CPU 配额」里改（写进 `settings.cpu`）。取值优先级：
 **环境变量 `LOTTERY_CPU_MAX_RATIO` > 后台设置 > 默认 0.9**。

@@ -34,12 +34,17 @@ export function AdminTokenTable({ tokens }: { tokens: AdminTokenRow[] }) {
     if (!window.confirm('确认强制吊销该用户的 MCP 令牌？吊销后立即生效。')) return;
     setError(null);
     startTransition(async () => {
-      const result = await adminRevokeMcpTokenAction(id);
-      if (!result.ok) {
-        setError(ERROR_LABELS[result.error] ?? '操作失败，请稍后重试');
-        return;
+      try {
+        const result = await adminRevokeMcpTokenAction(id);
+        if (!result.ok) {
+          setError(ERROR_LABELS[result.error] ?? '操作失败，请稍后重试');
+          return;
+        }
+        router.refresh();
+      } catch (actionError) {
+        console.error('[ui] 操作请求失败：', actionError);
+        setError('请求失败，请稍后重试');
       }
-      router.refresh();
     });
   };
 

@@ -30,7 +30,7 @@ export default function GameGrid() {
               <GameLogo code={g.code} size={48} />
               <h3 className={styles.name}>{g.name}</h3>
               <p className={styles.code}>{g.code.toUpperCase()}</p>
-              <a href={`/app/games/${g.code}`} className={styles.predict}>查看开奖记录 <span aria-hidden="true">→</span></a>
+              <Link href={`/app/games/${g.code}`} className={styles.predict}>查看开奖记录 <span aria-hidden="true">→</span></Link>
             </Card>
           ))}
         </div>

@@ -55,17 +55,27 @@ export function WecomChannels({ defaults }: WecomChannelsProps) {
     setError(null);
     setSaved(false);
     startTransition(async () => {
-      const r = await saveWecomChannelsAction(JSON.stringify(channels));
-      if (r.ok) setSaved(true);
-      else setError(r.error);
+      try {
+        const r = await saveWecomChannelsAction(JSON.stringify(channels));
+        if (r.ok) setSaved(true);
+        else setError(r.error);
+      } catch (actionError) {
+        console.error('[ui] 操作请求失败：', actionError);
+        setError('请求失败，请稍后重试');
+      }
     });
   }
 
   function onTest(id: string): void {
     setTestMsg(null);
     startTransition(async () => {
-      const r = await sendWecomChannelTestAction(id);
-      setTestMsg(r.ok ? '测试消息已发送' : `测试失败：${r.error}`);
+      try {
+        const r = await sendWecomChannelTestAction(id);
+        setTestMsg(r.ok ? '测试消息已发送' : `测试失败：${r.error}`);
+      } catch (actionError) {
+        console.error('[ui] 操作请求失败：', actionError);
+        setTestMsg('请求失败，请稍后重试');
+      }
     });
   }
 

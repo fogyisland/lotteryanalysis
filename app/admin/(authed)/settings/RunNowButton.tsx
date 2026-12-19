@@ -13,9 +13,14 @@ export function RunNowButton() {
       disabled={isPending}
       onClick={() => {
         startTransition(async () => {
-          const r = await runNowAction();
-          if (r.ok) router.refresh();
-          else alert(r.error + (r.existingJobUuid ? `（已有 job ${r.existingJobUuid}）` : ''));
+          try {
+            const r = await runNowAction();
+            if (r.ok) router.refresh();
+            else alert(r.error + (r.existingJobUuid ? `（已有 job ${r.existingJobUuid}）` : ''));
+          } catch (actionError) {
+            console.error('[ui] 操作请求失败：', actionError);
+            alert('请求失败，请稍后重试');
+          }
         });
       }}
     >

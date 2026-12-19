@@ -1,4 +1,5 @@
 import { pool } from '../../../../src/lib/db/client';
+import Link from 'next/link';
 import { queryOverviewStats, successRate } from '../../../lib/admin-overview';
 import { listRecentJobs } from '../../../../src/lib/jobs/db';
 import { jobStatusBadge, jobDuration } from '../../../../src/lib/jobs/status';
@@ -22,7 +23,7 @@ export default async function OverviewPage() {
   const needsAttention = stats.jobsFailedLast30Days + stats.runningJobs;
 
   return (
-    <section className="admin-main">
+    <section>
       <header className="page-intro">
         <div>
           <span className="eyebrow">运营总览</span>
@@ -75,10 +76,10 @@ export default async function OverviewPage() {
         <article className="system-card">
           <h3>快捷入口</h3>
           <ul className="admin-quick-links">
-            <li><a href="/admin">采集控制<span>手动启动采集、查看彩种状态</span></a></li>
-            <li><a href="/admin/jobs">任务中心<span>筛选失败任务，重跑或回滚</span></a></li>
-            <li><a href="/admin/data">数据管理<span>编辑补录、批量删除、导出 CSV</span></a></li>
-            <li><a href="/admin/backup">备份与迁移<span>导出或导入历史数据</span></a></li>
+            <li><Link href="/admin">采集控制<span>手动启动采集、查看彩种状态</span></Link></li>
+            <li><Link href="/admin/jobs">任务中心<span>筛选失败任务，重跑或回滚</span></Link></li>
+            <li><Link href="/admin/data">数据管理<span>编辑补录、批量删除、导出 CSV</span></Link></li>
+            <li><Link href="/admin/backup">备份与迁移<span>导出或导入历史数据</span></Link></li>
           </ul>
         </article>
       </div>
@@ -88,7 +89,7 @@ export default async function OverviewPage() {
           <h2>最近任务</h2>
           <p>最新 8 条采集任务与结果</p>
         </div>
-        <a className="btn" href="/admin/jobs">查看全部</a>
+        <Link className="btn" href="/admin/jobs">查看全部</Link>
       </div>
       {recentJobs.length === 0 ? (
         <div className="empty">
@@ -119,7 +120,7 @@ export default async function OverviewPage() {
                     <td>{formatDateTime(job.startedAt)}</td>
                     <td className="num">{jobDuration(job.startedAt, job.finishedAt)}</td>
                     <td>
-                      <a className="btn btn-collect" href={`/admin/logs/${encodeURIComponent(job.jobUuid)}`}>日志</a>
+                      <Link className="btn btn-collect" href={`/admin/logs/${encodeURIComponent(job.jobUuid)}`}>日志</Link>
                     </td>
                   </tr>
                 );

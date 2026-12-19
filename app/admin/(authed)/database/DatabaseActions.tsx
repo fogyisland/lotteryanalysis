@@ -10,11 +10,16 @@ export function RepairSchemaButton({ needsAttention }: { needsAttention: boolean
   const handleClick = () => {
     setStatus(null);
     startTransition(async () => {
-      const res = await repairSchemaAction();
-      if (res.ok) {
-        setStatus({ ok: true, text: res.message });
-      } else {
-        setStatus({ ok: false, text: res.error });
+      try {
+        const res = await repairSchemaAction();
+        if (res.ok) {
+          setStatus({ ok: true, text: res.message });
+        } else {
+          setStatus({ ok: false, text: res.error });
+        }
+      } catch (actionError) {
+        console.error('[ui] 操作请求失败：', actionError);
+        setStatus({ ok: false, text: '请求失败，请稍后重试' });
       }
     });
   };
@@ -49,8 +54,13 @@ export function AnalyzeTableButton({ tableName }: { tableName: string }) {
   const handleClick = () => {
     setDone(null);
     startTransition(async () => {
-      const res = await analyzeTableAction(tableName);
-      setDone(res.ok ? '已刷新' : res.error);
+      try {
+        const res = await analyzeTableAction(tableName);
+        setDone(res.ok ? '已刷新' : res.error);
+      } catch (actionError) {
+        console.error('[ui] 操作请求失败：', actionError);
+        setDone('请求失败，请稍后重试');
+      }
     });
   };
 

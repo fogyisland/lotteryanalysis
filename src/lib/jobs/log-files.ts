@@ -27,7 +27,7 @@ export function listLogFiles(): LogFileInfo[] {
   if (!existsSync(RAW_ROOT)) return [];
 
   // turbopackIgnore：data/raw 是**运行时**数据目录（采集产物），不该被打进构建产物。
-  // 不加这个注释，Turbopack 会把整个 data/raw（本地可能几百 MB）trace 进 standalone。
+  // 不加这个注释，Turbopack 会把整个 data/raw（本地可能几百 MB）trace 进构建产物。
   const files: LogFileInfo[] = [];
   for (const entry of readdirSync(/*turbopackIgnore: true*/ RAW_ROOT, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;

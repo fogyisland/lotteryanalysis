@@ -3,13 +3,12 @@
 // 初始化向导第 ① 页：数据库连接配置的读写。
 //
 // 落点是 **.env**（不是单独的配置文件）：部署时本来就是
-// `cp .env.example /opt/lottery/.env`，systemd 单元里也有
-// `EnvironmentFile=/opt/lottery/.env` —— 一份配置，进程启动时就能拿到。
+// `cp .env.example .env` —— 一份配置，进程启动时就能拿到。
 //
 // 为什么需要「运行时写入」：新服务器上应用要先起来，用户才能打开 /setup
 // 填数据库连接 —— 那一刻 .env 里还没有 MYSQL_*。写完之后：
 //   · 当前进程立刻生效（见 db/client.ts 的懒连接池 + resetPool）；
-//   · 下次重启由 systemd 的 EnvironmentFile 读同一份 .env，配置天然一致。
+//   · 下次重启时 Next / 脚本读同一份 .env，配置天然一致。
 //
 // 安全性：.env 里有 SESSION_SECRET 与数据库密码 → 写入时按 600 权限落盘。
 
@@ -25,34 +24,12 @@ export interface DbConnectionConfig {
   poolSize: number;
 }
 
-/** 同一条警告只打一次（envFilePath 会被反复调用）。 */
-const warned = new Set<string>();
-
-function warnOnce(key: string, message: string): void {
-  if (warned.has(key)) return;
-  warned.add(key);
-  console.warn(message);
-}
-
-/**
- * 是否运行在 Next 的 standalone 产物里。
- *
- * standalone 的 server.js 里有 `process.chdir(__dirname)` —— 于是
- * `process.cwd()` 变成 `.next/standalone/`，而不是项目根目录。
- *
- * 这个差异是致命的：生产部署里 `.env` 在 `/opt/lottery/.env`（systemd 的
- * `EnvironmentFile` 读的那一份），而 standalone 模式下默认路径会指向
- * `.next/standalone/.env` —— 写进去的配置 systemd 读不到，**重启就丢**。
- * 所以生产必须显式设 `LOTTERY_ENV_FILE=/opt/lottery/.env`（systemd 单元里已配）。
- */
-export function isStandaloneRuntime(): boolean {
-  return typeof process.env.__NEXT_PRIVATE_STANDALONE_CONFIG === 'string';
-}
-
 /**
  * .env 文件路径。
  *
- * 优先级：`LOTTERY_ENV_FILE`（生产由 systemd 单元指定）> `<当前工作目录>/.env`。
+ * 优先级：`LOTTERY_ENV_FILE`（显式指定）> `<当前工作目录>/.env.local` > `<当前工作目录>/.env`。
+ * 与 Next.js 的加载优先级一致（`.env.local` 覆盖 `.env`），避免「向导写进 .env
+ * 而运行时读的是 .env.local」这种两边不一致。
  *
  * 测试用 `LOTTERY_ENV_FILE` 指向临时文件，免得写到仓库真实的 .env 上。
  */
@@ -61,15 +38,8 @@ export function envFilePath(): string {
   if (override && override.trim() !== '') {
     return override.trim();
   }
-  if (isStandaloneRuntime()) {
-    warnOnce(
-      'standalone-env-path',
-      '[env-config] 警告：运行在 standalone 产物里，但未设置 LOTTERY_ENV_FILE。' +
-        `写入的 .env 会落在 ${join(process.cwd(), '.env')}（standalone 目录），` +
-        'systemd 的 EnvironmentFile 读不到它 —— 重启后配置会丢失。' +
-        '请在 systemd 单元里加：Environment=LOTTERY_ENV_FILE=/opt/lottery/.env',
-    );
-  }
+  const local = join(process.cwd(), '.env.local');
+  if (existsSync(local)) return local;
   return join(process.cwd(), '.env');
 }
 
@@ -83,28 +53,28 @@ export function envFilePath(): string {
  *   · `my #pass` 被当成行尾注释截断 → 密码只剩 `my`；
  *   · 含换行 → **配置文件结构被破坏**（后面的行变成独立的键）。
  *
- * ## 几个解析器的转义规则**互不相同**（实测）
+ * ## dotenv 的转义规则（实测，Next.js 用的就是它）
  *
- * | 写法 | systemd | dotenv（Next.js 用的） |
- * |---|---|---|
- * | `K='pa$ss'` 单引号 | `pa$ss` ✓ | **`pa`** ✗（dotenv-expand 会展开 $，引号不阻止） |
- * | `K="pa$ss"` 双引号 | `pa$ss` ✓ | **`pa`** ✗ |
- * | `K=pa\$ss` 裸值 + `\$` | `pa$ss` ✓ | `pa$ss` ✓ |
- * | `K="pa\$ss"` 双引号 + `\$` | `pa$ss` ✓ | `pa$ss` ✓ |
+ * | 写法 | dotenv 读出的值 |
+ * |---|---|
+ * | `K='pa$ss'` 单引号 | **`pa`** ✗（dotenv-expand 会展开 $，引号不阻止） |
+ * | `K="pa$ss"` 双引号 | **`pa`** ✗ |
+ * | `K=pa\$ss` 裸值 + `\$` | `pa$ss` ✓ |
+ * | `K="pa\$ss"` 双引号 + `\$` | `pa$ss` ✓ |
  *
  * → **含 `$` 必须用双引号 + `\$`**（dotenv-expand 的 `_resolveEscapeSequences`
- * 会把 `\$` 还原成 `$`；systemd 也认）。
- * → **含 `"` 或 `\` 必须用单引号**（两边都按字面量读；双引号形式里 dotenv
- *   不解 `\"` 与 `\\`，与 systemd 相反）。
+ * 会把 `\$` 还原成 `$`）。
+ * → **含 `"` 或 `\` 必须用单引号**（单引号按字面量读；双引号形式里 dotenv
+ *   不解 `\"` 与 `\\`）。
  *
  * ## 无法无损表示的组合 → **拒绝并报错**
  *
  * 需要双引号形式的值（含 `$` / 换行 / 单引号）如果**同时**含 `"` 或 `\`，
- * 就无法无损表示：双引号形式里 dotenv 不解 `\"` 与 `\\`，而 systemd 解
- * → 两边读出的值必然不同。写一个注定读不回的密码比直接报错更糟，
- * 所以这里抛错，让第 ① 页把原因告诉操作员。
+ * 就无法无损表示：双引号形式里 dotenv 不解 `\"` 与 `\\`，会读成别的值。
+ * 写一个注定读不回的密码比直接报错更糟，所以这里抛错，让第 ① 页把原因
+ * 告诉操作员。
  *
- * 操作员可以改用进程环境变量（宝塔「环境变量」/ systemd EnvironmentFile）绕过。
+ * 操作员可以改用进程环境变量（宝塔「环境变量」）绕过。
  */
 export function formatEnvValue(value: string): string {
   const hasDollar = value.includes('$');
@@ -116,28 +86,27 @@ export function formatEnvValue(value: string): string {
   const needsDoubleQuotes = hasDollar || hasNewline || hasSingleQuote;
 
   if (needsDoubleQuotes && hasQuoteOrSlash) {
-    // 双引号形式里 dotenv 不解 \" 与 \\（systemd 解）→ 必然读不一致。
+    // 双引号形式里 dotenv 不解 \" 与 \\ → 必然读不一致。
     const reasons: string[] = [];
     if (hasDollar) reasons.push('$');
     if (hasNewline) reasons.push('换行');
     if (hasSingleQuote) reasons.push("'");
     throw new Error(
       `这个值同时包含「${reasons.join('、')}」与引号/反斜杠，`
-      + '无法在配置文件的多种解析规则下无损表示'
-      + '（dotenv 会展开 $，而 dotenv 与 systemd 对引号的转义规则相反）。'
-      + '请换一个值，或把它放到进程环境变量里（宝塔「环境变量」/ systemd EnvironmentFile）。',
+      + '无法在配置文件里无损表示（dotenv 会展开 $，且双引号里不解 \\" 与 \\\\）。'
+      + '请换一个值，或把它放到进程环境变量里（宝塔「环境变量」）。',
     );
   }
 
   if (needsDoubleQuotes) {
-    // 双引号形式：只转义三方都认的 \$ \n \r（\" 与 \\ 只有 systemd 认）。
+    // 双引号形式：只转义 dotenv 认的 \$ \n \r（\" 与 \\ 在双引号里不解）。
     const escaped = value
       .replace(/\$/g, '\\$')
       .replace(/\n/g, '\\n')
       .replace(/\r/g, '\\r');
     return `"${escaped}"`;
   }
-  // 单引号：三方都按字面量读 ✓
+  // 单引号：按字面量读 ✓
   return `'${value}'`;
 }
 
@@ -512,9 +481,8 @@ export type EnvWriteStrategy = 'atomic' | 'in-place';
  *
  * 首选「临时文件 + rename」的原子替换：写到一半进程挂掉也不会把 .env 弄坏。
  *
- * 但生产环境有个例外：systemd 的 `ProtectSystem=strict` 只放开 `.env`
- * **文件本身**（`ReadWritePaths=/opt/lottery/.env`），父目录 `/opt/lottery`
- * 仍然是只读的 → 建不了临时文件。这种情况下退化为「就地覆写」：
+ * 但有些环境里父目录是只读的（例如宝塔/容器把应用目录挂成只读，只放开
+ * `.env` 文件本身）→ 建不了临时文件。这种情况下退化为「就地覆写」：
  * 文件本身可写就能写成功（只是失去了原子性）。
  *
  * 两种方式都失败 → 抛错，向上层报告（绝不静默吞掉）。
@@ -559,9 +527,8 @@ function writeEnvContent(path: string, content: string): EnvWriteStrategy {
 /**
  * 读取数据库连接配置（从 .env）。
  *
- * 注意：进程环境变量（systemd 的 EnvironmentFile / Next 的 .env 加载）优先，
- * 这里只是「.env 里写了但进程没加载」的兜底 —— 例如直接 `node server.js`
- * 启动（standalone 不会自动读 .env）。
+ * 注意：进程环境变量（`next start` / Next 启动时加载的 `.env`）优先，
+ * 这里只是「.env 里写了但进程没加载」的兜底。
  */
 export function readDbConfigFromEnvFile(): DbConnectionConfig | null {
   const values = readEnvFile();

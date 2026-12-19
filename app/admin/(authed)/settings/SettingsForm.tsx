@@ -22,9 +22,14 @@ export function SettingsForm({ defaults }: SettingsFormProps) {
     setError(null);
     setSaved(false);
     startTransition(async () => {
-      const r = await saveSettingsAction(formData);
-      if (!r.ok) setError(r.error);
-      else setSaved(true);
+      try {
+        const r = await saveSettingsAction(formData);
+        if (!r.ok) setError(r.error);
+        else setSaved(true);
+      } catch (actionError) {
+        console.error('[ui] 操作请求失败：', actionError);
+        setError('请求失败，请稍后重试');
+      }
     });
   }
 

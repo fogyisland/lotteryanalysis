@@ -94,13 +94,18 @@ function CollectRangePanel({ defaults }: { defaults: CollectConfig }) {
       return;
     }
     startTransition(async () => {
-      const result = await saveCollectRangeAction({ recentDraws: value });
-      if (!result.ok) {
-        setError(ERROR_LABELS[result.error] ?? '操作失败，请稍后重试');
-        return;
+      try {
+        const result = await saveCollectRangeAction({ recentDraws: value });
+        if (!result.ok) {
+          setError(ERROR_LABELS[result.error] ?? '操作失败，请稍后重试');
+          return;
+        }
+        setNotice(`采集范围已更新：每次抓取最近 ${value} 期`);
+        router.refresh();
+      } catch (actionError) {
+        console.error('[ui] 操作请求失败：', actionError);
+        setError('请求失败，请稍后重试');
       }
-      setNotice(`采集范围已更新：每次抓取最近 ${value} 期`);
-      router.refresh();
     });
   };
 
@@ -177,19 +182,24 @@ function FetchProxyPanel({ defaults }: { defaults: FetchProxyDefaults }) {
     setError(null);
     setNotice(null);
     startTransition(async () => {
-      const result = await saveFetchProxyAction(payload);
-      if (!result.ok) {
-        setError(ERROR_LABELS[result.error] ?? '操作失败，请稍后重试');
-        return;
+      try {
+        const result = await saveFetchProxyAction(payload);
+        if (!result.ok) {
+          setError(ERROR_LABELS[result.error] ?? '操作失败，请稍后重试');
+          return;
+        }
+        // 密码不回显：保存成功后清空输入框（避免密码留在浏览器里）
+        setPassword('');
+        setNotice(result.proxy
+          ? `代理已保存：${maskProxyUrl(result.proxy)}（下次采集生效）`
+          // ⚠ 说清楚：环境变量里的 LOTTERY_FETCH_PROXY 仍然生效（地址清空只是
+          // 「不再用数据库里这个」，不是「彻底关掉代理」）。
+          : '代理地址已清空（若 .env 里设了 LOTTERY_FETCH_PROXY，仍会走那个代理）');
+        router.refresh();
+      } catch (actionError) {
+        console.error('[ui] 操作请求失败：', actionError);
+        setError('请求失败，请稍后重试');
       }
-      // 密码不回显：保存成功后清空输入框（避免密码留在浏览器里）
-      setPassword('');
-      setNotice(result.proxy
-        ? `代理已保存：${maskProxyUrl(result.proxy)}（下次采集生效）`
-        // ⚠ 说清楚：环境变量里的 LOTTERY_FETCH_PROXY 仍然生效（地址清空只是
-        // 「不再用数据库里这个」，不是「彻底关掉代理」）。
-        : '代理地址已清空（若 .env 里设了 LOTTERY_FETCH_PROXY，仍会走那个代理）');
-      router.refresh();
     });
   };
 
@@ -316,17 +326,22 @@ function RetentionPanel({ defaults }: { defaults: RetentionConfig }) {
       return;
     }
     startTransition(async () => {
-      const result = await saveRetentionAction({
-        loginAttemptDays: values[0]!,
-        logDays: values[1]!,
-        jobDays: values[2]!,
-      });
-      if (!result.ok) {
-        setError(ERROR_LABELS[result.error] ?? '操作失败，请稍后重试');
-        return;
+      try {
+        const result = await saveRetentionAction({
+          loginAttemptDays: values[0]!,
+          logDays: values[1]!,
+          jobDays: values[2]!,
+        });
+        if (!result.ok) {
+          setError(ERROR_LABELS[result.error] ?? '操作失败，请稍后重试');
+          return;
+        }
+        setNotice('保留策略已保存');
+        router.refresh();
+      } catch (actionError) {
+        console.error('[ui] 操作请求失败：', actionError);
+        setError('请求失败，请稍后重试');
       }
-      setNotice('保留策略已保存');
-      router.refresh();
     });
   };
 
@@ -424,13 +439,18 @@ function BackupSchedulePanel({ defaults }: { defaults: BackupScheduleConfig }) {
       return;
     }
     startTransition(async () => {
-      const result = await saveBackupScheduleAction({ enabled, fireAt, keep: keepValue });
-      if (!result.ok) {
-        setError(ERROR_LABELS[result.error] ?? '操作失败，请稍后重试');
-        return;
+      try {
+        const result = await saveBackupScheduleAction({ enabled, fireAt, keep: keepValue });
+        if (!result.ok) {
+          setError(ERROR_LABELS[result.error] ?? '操作失败，请稍后重试');
+          return;
+        }
+        setNotice(enabled ? `已启用：每日 ${fireAt} 自动备份，保留 ${keepValue} 份` : '已关闭定时备份');
+        router.refresh();
+      } catch (actionError) {
+        console.error('[ui] 操作请求失败：', actionError);
+        setError('请求失败，请稍后重试');
       }
-      setNotice(enabled ? `已启用：每日 ${fireAt} 自动备份，保留 ${keepValue} 份` : '已关闭定时备份');
-      router.refresh();
     });
   };
 
@@ -525,13 +545,18 @@ function CpuQuotaPanel({ defaults }: { defaults: CpuConfig }) {
     setError(null);
     setNotice(null);
     startTransition(async () => {
-      const result = await saveCpuQuotaAction(value / 100);
-      if (!result.ok) {
-        setError(ERROR_LABELS[result.error] ?? ERROR_LABELS.unknown ?? '操作失败，请稍后重试');
-        return;
+      try {
+        const result = await saveCpuQuotaAction(value / 100);
+        if (!result.ok) {
+          setError(ERROR_LABELS[result.error] ?? ERROR_LABELS.unknown ?? '操作失败，请稍后重试');
+          return;
+        }
+        setNotice(`已保存：训练进程 CPU 占用上限 ${value}%（下次训练生效）。`);
+        router.refresh();
+      } catch (actionError) {
+        console.error('[ui] 操作请求失败：', actionError);
+        setError('请求失败，请稍后重试');
       }
-      setNotice(`已保存：训练进程 CPU 占用上限 ${value}%（下次训练生效）。`);
-      router.refresh();
     });
   };
 

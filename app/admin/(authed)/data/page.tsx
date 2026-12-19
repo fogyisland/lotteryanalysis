@@ -1,4 +1,5 @@
 import { adminListGames } from '../../../lib/db';
+import Link from 'next/link';
 import {
   countAdminDraws,
   queryAdminDraws,
@@ -79,7 +80,7 @@ export default async function DataPage({ searchParams }: DataPageProps) {
   ]);
 
   return (
-    <section className="admin-main">
+    <section>
       <header className="page-intro">
         <div>
           <span className="eyebrow">数据维护</span>
@@ -151,9 +152,9 @@ export default async function DataPage({ searchParams }: DataPageProps) {
                   <td>{game.last_draw_date ?? '—'}</td>
                   <td>{formatDate(game.last_fetched_at)}</td>
                   <td>
-                    <a className="btn btn-collect" href={`/admin/data?game=${encodeURIComponent(game.code)}`}>
+                    <Link className="btn btn-collect" href={`/admin/data?game=${encodeURIComponent(game.code)}`}>
                       查看记录
-                    </a>
+                    </Link>
                   </td>
                 </tr>
               ))}
@@ -206,7 +207,7 @@ export default async function DataPage({ searchParams }: DataPageProps) {
         </label>
         <div className="admin-filter-actions">
           <button type="submit" className="btn">筛选</button>
-          <a className="btn" href="/admin/data">重置</a>
+          <Link className="btn" href="/admin/data">重置</Link>
         </div>
       </form>
 

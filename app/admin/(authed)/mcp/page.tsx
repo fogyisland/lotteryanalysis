@@ -17,7 +17,7 @@ export default async function AdminMcpPage() {
   const manageCount = active.filter((token) => token.scope === 'manage').length;
 
   return (
-    <section className="admin-main">
+    <section>
       <header className="page-intro">
         <div>
           <span className="eyebrow">系统</span>

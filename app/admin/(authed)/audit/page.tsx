@@ -1,4 +1,5 @@
 import { pool } from '../../../../src/lib/db/client';
+import Link from 'next/link';
 import { AUDIT_ACTION_LABELS, auditActionLabel, countAudit, listAudit } from '../../../../src/lib/audit';
 
 export const dynamic = 'force-dynamic';
@@ -46,7 +47,7 @@ export default async function AuditPage({ searchParams }: AuditPageProps) {
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
   return (
-    <section className="admin-main">
+    <section>
       <header className="page-intro">
         <div>
           <span className="eyebrow">系统</span>
@@ -79,7 +80,7 @@ export default async function AuditPage({ searchParams }: AuditPageProps) {
         </label>
         <div className="admin-filter-actions">
           <button type="submit" className="btn">筛选</button>
-          <a className="btn" href="/admin/audit">重置</a>
+          <Link className="btn" href="/admin/audit">重置</Link>
         </div>
       </form>
 
@@ -132,13 +133,13 @@ export default async function AuditPage({ searchParams }: AuditPageProps) {
               {page <= 1 ? (
                 <span className="btn is-disabled" aria-disabled="true">上一页</span>
               ) : (
-                <a className="btn" href={buildHref({ action, actor }, page - 1)}>上一页</a>
+                <Link className="btn" href={buildHref({ action, actor }, page - 1)}>上一页</Link>
               )}
               <span className="admin-pagination-info">第 {page} / {totalPages} 页</span>
               {page >= totalPages ? (
                 <span className="btn is-disabled" aria-disabled="true">下一页</span>
               ) : (
-                <a className="btn" href={buildHref({ action, actor }, page + 1)}>下一页</a>
+                <Link className="btn" href={buildHref({ action, actor }, page + 1)}>下一页</Link>
               )}
             </nav>
           )}

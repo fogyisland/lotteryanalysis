@@ -56,9 +56,8 @@ const TOKEN_BYTES = 24;
 /**
  * 口令文件的位置。
  *
- * 跟着 `.env` 走（而不是 `process.cwd()`）：standalone 运行时 cwd 是
- * `.next/standalone/`，跟着 cwd 会让「重新部署」把口令弄丢，
- * 而 `.env` 的目录在两种部署方式下都是稳定的。
+ * 跟着 `.env` 走（而不是 `process.cwd()`）：`.env` 的目录就是部署目录，
+ * 跟着它走，重新构建/重启不会把口令弄丢。
  */
 export function setupTokenPath(): string {
   return join(dirname(envFilePath()), 'data', 'setup-token');
@@ -83,7 +82,7 @@ function readTokenFile(path: string): string {
  *
  * 优先级：`SETUP_TOKEN`（进程环境 > .env 文件）> `data/setup-token` > 新生成。
  *
- * ⚠ 这里**故意**把口令打进服务端日志：宝塔面板 / systemd journal 是运维
+ * ⚠ 这里**故意**把口令打进服务端日志：宝塔面板的项目日志是运维
  * 唯一稳定能看到的地方，而只写文件的话「没有 SSH 只有面板」的运维会卡住。
  * 日志本身不是公开面（不经过 HTTP，不出现在任何页面）。
  */

@@ -40,7 +40,7 @@ export default async function UsersPage() {
   }, null);
 
   return (
-    <section className="admin-main">
+    <section>
       <header className="page-intro">
         <div>
           <span className="eyebrow">系统</span>

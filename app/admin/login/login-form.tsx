@@ -2,6 +2,7 @@
 
 import { useActionState, useState } from 'react';
 import { useFormStatus } from 'react-dom';
+import Link from 'next/link';
 import { registerAction, signInAction, type ActionResult } from './actions';
 
 function Submit({ label }: { label: string }) {
@@ -72,7 +73,7 @@ export function LoginForm({
       </form>
       {setupRequired ? (
         <p className="login-forgot">
-          系统还没完成初始化：请先打开 <a href="/setup">初始化向导</a> 创建管理员账号
+          系统还没完成初始化：请先打开 <Link href="/setup">初始化向导</Link> 创建管理员账号
           （需要服务器上的初始化口令）。
         </p>
       ) : (

@@ -2,6 +2,7 @@
 
 import { useActionState, useEffect, useMemo, useRef, useState } from 'react';
 import { useFormStatus } from 'react-dom';
+import Link from 'next/link';
 import {
   setupDatabaseAction, setupAdminAction, setupSiteAction, setupInitAction,
   setupNotifyAction, finishSetupAction,
@@ -153,7 +154,7 @@ type Step = 1 | 2 | 3 | 4;
 /** 配置来源的中文说明（与 src/lib/db/config.ts 的 DbConfigSource 对应）。 */
 const SOURCE_LABEL: Record<string, string> = {
   override: '进程内覆盖（向导刚写入的配置）',
-  env: '进程环境变量（systemd EnvironmentFile 或 shell export）',
+  env: '进程环境变量（宝塔环境变量或 shell export）',
   file: '.env 文件',
   missing: '尚未配置',
 };
@@ -238,6 +239,15 @@ export function SetupWizard({
       <p className="sr-only" role="status">
         第 {step} 步，共 {STEPS.length} 步：{STEPS[step - 1]?.label}
       </p>
+      {/* 第 ① 页连接成功后会自动进入第 ② 步，所以这条警告必须放在步骤分支外面
+          （放在 step 1 分支里会随着换步立刻被卸载，用户根本看不到）。 */}
+      {dbState?.ok && dbState.warning === 'env_write_failed' && (
+        <p className="setup-warning" role="status">
+          连接成功，但配置<strong>没能写进配置文件</strong>（文件不可写）。
+          当前进程已经用上新配置，可以继续往下走 —— 但<strong>重启后会丢</strong>，
+          请把配置文件改成可写，或手工把 MYSQL_* 补进去。
+        </p>
+      )}
 
       {step === 1 ? (
         <form action={dbAction} className="setup-form">
@@ -292,13 +302,6 @@ export function SetupWizard({
 
           {dbState && !dbState.ok && (
             <p className="error" role="alert">{SETUP_ERRORS[dbState.error] ?? SETUP_ERRORS.unknown}</p>
-          )}
-          {dbState?.ok && dbState.warning === 'env_write_failed' && (
-            <p className="setup-warning" role="status">
-              连接成功，但配置<strong>没能写进配置文件</strong>（文件不可写）。
-              当前进程已经用上新配置，可以继续往下走 —— 但<strong>重启后会丢</strong>，
-              请把配置文件改成可写，或手工把 MYSQL_* 补进去。
-            </p>
           )}
           <SetupProgressPanel progressId={progressId} fallback="正在连接数据库并建表（可能要十几秒）…" />
           <Submit label="测试连接并继续" />
@@ -412,7 +415,7 @@ export function SetupWizard({
               </p>
               {initState.marked && (
                 <p>
-                  <a href="/admin/login" className="setup-go-login">用管理员账号登录 →</a>
+                  <Link href="/admin/login" className="setup-go-login">用管理员账号登录 →</Link>
                 </p>
               )}
             </div>

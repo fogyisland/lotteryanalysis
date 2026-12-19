@@ -7,6 +7,7 @@
 // 有了它至少能：说明「是这一页坏了、不是整站坏了」、给出重试与返回入口，
 // 并把 digest 显示出来 —— 运维可以在服务端日志里按这个 ID 找到堆栈。
 import { useEffect } from 'react';
+import Link from 'next/link';
 
 interface ErrorBoundaryProps {
   error: unknown;
@@ -30,7 +31,7 @@ export default function RouteError({ error, retry }: ErrorBoundaryProps) {
   }, [error]);
 
   return (
-    <main className="fallback-shell">
+    <main id="main-content" className="fallback-shell">
       <div className="fallback-card">
         <h1 className="fallback-title">这一页出了点问题</h1>
         <p className="fallback-text">
@@ -46,9 +47,9 @@ export default function RouteError({ error, retry }: ErrorBoundaryProps) {
           <button type="button" className="fallback-button" onClick={() => retry()}>
             重试
           </button>
-          <a className="fallback-link" href="/app">
+          <Link className="fallback-link" href="/app">
             返回个人空间
-          </a>
+          </Link>
         </div>
       </div>
     </main>

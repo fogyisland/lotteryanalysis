@@ -24,9 +24,14 @@ export function CollectControls() {
     if (!confirm(CONFIRM_TEXT[mode])) return;
     setErr(null);
     startTransition(async () => {
-      const r = await triggerCollectAllAction(mode);
-      if (!r.ok) setErr(r.error);
-      router.refresh();
+      try {
+        const r = await triggerCollectAllAction(mode);
+        if (!r.ok) setErr(r.error);
+        router.refresh();
+      } catch (actionError) {
+        console.error('[ui] 操作请求失败：', actionError);
+        alert('请求失败，请稍后重试');
+      }
     });
   };
 

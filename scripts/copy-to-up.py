@@ -58,7 +58,7 @@ DIRS = [
     'app',        # Next 路由与服务端组件
     'src',        # 库代码 + src/scripts/collect.ts（运行时被 jobs/runner spawn）
     'content',    # 营销文案：src/lib/marketing/content.ts 在运行时读 cwd/content
-    'deploy',     # lottery.service / nginx.conf
+    'deploy',     # nginx.conf（反代参考；宝塔面板自己生成反代配置）
 ]
 
 # docs/ 里的运维文档（docs/superpowers 是历史设计稿，不进包）
@@ -80,12 +80,9 @@ SCRIPTS = [
     'seed.ts',                   # 手动补种
     'migrate-schema.ts',         # 手动建表 + 补列 + 补索引
     'migrate-sqlite-to-mysql.ts',# 旧库迁移（一次性）
-    'install-systemd.sh',        # systemd 单元安装脚本
     'install-tfjs-node.sh',      # 原生训练后端（tfjs-node）安装脚本（国内网络不通也能装）
     'audit-predictions.ts',      # 预测体检：逐彩种核对「有没有真算」（服务器上可直接跑）
     'backtest-predict.ts',       # 预测滚动回测：对比基线融合与回测奖惩（服务器上可直接跑）
-    'verify-standalone.sh',      # 部署后自检：static 有没有拷进 standalone（漏了会整站白屏）
-    'deploy.sh',                # 服务器部署一条龙：解包→构建→拷 static→自检→重启→复检（带回滚）
 ]
 
 # 根目录文件（构建必需）
@@ -533,9 +530,9 @@ def main() -> None:
     print('  # （想用原生后端才装，且必须放在 npm ci 之后；装完别再跑 npm ci）')
     print('  # sudo -u lottery bash scripts/install-tfjs-node.sh')
     print('  sudo -u lottery npm run build            # 不做类型检查（本地门禁已做）')
-    print('  sudo -u lottery cp -r .next/static .next/standalone/.next/')
     print('（类型检查 / 单元测试已在本地打包门禁跑过，服务器不重跑）')
-    print('配置文件里加一行 LOTTERY_ALLOW_SLOW_TRAINING=1（纯 JS 后端下允许训练）')
+    print('不需要拷 .next/static —— 产物是标准 next start 模式，静态资源由 Next 直接提供')
+    print('配置文件里加一行 LOTTERY_ALLOW_SLOW_TRAINING=1（仅纯 JS 后端部署时需要）')
 
 
 if __name__ == '__main__':

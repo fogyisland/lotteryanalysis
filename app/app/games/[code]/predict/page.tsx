@@ -20,8 +20,15 @@ import GameSubNav from '../GameSubNav';
 // 模型版本列表、评测数据都随训练/采集变化，不能走静态缓存。
 export const dynamic = 'force-dynamic';
 
-export default async function PredictPage({ params }: { params: Promise<{ code: string }> }) {
+export default async function PredictPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ code: string }>;
+  searchParams: Promise<{ tab?: string }>;
+}) {
   const { code } = await params;
+  const { tab } = await searchParams;
   const meta = getGameMeta(code);
   if (!meta) notFound();
 
@@ -129,7 +136,12 @@ export default async function PredictPage({ params }: { params: Promise<{ code: 
         )}
       </div>
 
-      <PredictClient gameCode={code} models={models} issues={issues} />
+      <PredictClient
+        gameCode={code}
+        models={models}
+        issues={issues}
+        initialTab={tab === 'bagua' ? 'bagua' : 'ensemble'}
+      />
       <AlgorithmNotes gameCode={code} />
       <ModelTrainingCard
         gameCode={code}

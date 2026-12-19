@@ -1,6 +1,7 @@
 'use client';
 
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
+import { usePrefersReducedMotion } from '@/app/components/usePrefersReducedMotion';
 
 interface Row {
   number: string;
@@ -19,8 +20,14 @@ const TONE_VAR: Record<ChartTone, string> = {
 export default function NumberChart({ data, tone = 'crimson' }: { data: Row[]; tone?: ChartTone }) {
   const fillId = `freqBarFill-${tone}`;
   const color = TONE_VAR[tone];
+  const reduceMotion = usePrefersReducedMotion();
   return (
-    <ResponsiveContainer width="100%" height={Math.max(300, Math.min(440, data.length * 6))}>
+    <div
+      className="chart-canvas"
+      role="img"
+      aria-label={`各号码出现次数柱状图，共 ${data.length} 个号码`}
+    >
+      <ResponsiveContainer width="100%" height={Math.max(300, Math.min(440, data.length * 6))}>
       <BarChart data={data} margin={{ top: 12, right: 12, left: 0, bottom: 34 }} barCategoryGap="18%">
         <defs>
           <linearGradient id={fillId} x1="0" y1="0" x2="0" y2="1">
@@ -61,8 +68,15 @@ export default function NumberChart({ data, tone = 'crimson' }: { data: Row[]; t
           labelStyle={{ color: 'var(--muted)', marginBottom: 4 }}
           itemStyle={{ color: 'var(--fg)' }}
         />
-        <Bar dataKey="count" fill={`url(#${fillId})`} radius={[4, 4, 0, 0]} maxBarSize={22} />
+        <Bar
+          dataKey="count"
+          fill={`url(#${fillId})`}
+          radius={[4, 4, 0, 0]}
+          maxBarSize={22}
+          isAnimationActive={!reduceMotion}
+        />
       </BarChart>
-    </ResponsiveContainer>
+      </ResponsiveContainer>
+    </div>
   );
 }

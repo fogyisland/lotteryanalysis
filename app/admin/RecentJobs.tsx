@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState, useTransition } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import type { Job } from '../../src/lib/jobs/db';
 import { jobStatusBadge, jobDuration } from '../../src/lib/jobs/status';
@@ -25,18 +26,28 @@ export function RecentJobs({ jobs }: { jobs: Job[] }) {
   const onCancel = (jobUuid: string) => {
     if (!confirm(`确认取消 job ${jobUuid}？`)) return;
     startTransition(async () => {
-      const r = await cancelJobAction(jobUuid);
-      if (!r.ok) setErr(r.error);
-      router.refresh();
+      try {
+        const r = await cancelJobAction(jobUuid);
+        if (!r.ok) setErr(r.error);
+        router.refresh();
+      } catch (actionError) {
+        console.error('[ui] 操作请求失败：', actionError);
+        alert('请求失败，请稍后重试');
+      }
     });
   };
 
   const onRollback = (jobUuid: string) => {
     if (!confirm(`确认回滚 job ${jobUuid}？将删除该批次所有 draws。`)) return;
     startTransition(async () => {
-      const r = await rollbackJobAction(jobUuid);
-      if (!r.ok) setErr(r.error);
-      router.refresh();
+      try {
+        const r = await rollbackJobAction(jobUuid);
+        if (!r.ok) setErr(r.error);
+        router.refresh();
+      } catch (actionError) {
+        console.error('[ui] 操作请求失败：', actionError);
+        alert('请求失败，请稍后重试');
+      }
     });
   };
 
@@ -79,11 +90,11 @@ export function RecentJobs({ jobs }: { jobs: Job[] }) {
                   <td data-label="批次"><code>{j.batchId.slice(0, 8)}</code></td>
                   <td data-label="操作">
                     <span className="row-actions">
-                      <a
+                      <Link
                         href={`/admin/logs/${encodeURIComponent(j.jobUuid)}`}
                         className="btn btn-collect"
                         title="查看日志"
-                      >日志</a>
+                      >日志</Link>
                       {j.status === 'running' && (
                         <button type="button" className="btn btn-collect" onClick={() => onCancel(j.jobUuid)}>取消</button>
                       )}

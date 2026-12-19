@@ -22,13 +22,6 @@ describe('原生后端安装脚本（发到服务器执行）', () => {
     expect(script.includes('\n')).toBe(true);
   });
 
-  it('两个发到服务器执行的 shell 脚本都是 LF（CRLF 会让 bash 直接罢工）', () => {
-    // 本机 core.autocrlf=true，没有 .gitattributes 的话 checkout 会把 LF 写成 CRLF
-    const systemd = readFileSync(join(process.cwd(), 'scripts', 'install-systemd.sh'), 'utf8');
-    expect(systemd).not.toMatch(/\r\n/);
-    expect(script).not.toMatch(/\r\n/);
-  });
-
   it('下载的是 tfjs-node 4.22 对应的两个文件（动态库 + N-API addon）', () => {
     // libtensorflow：CPU / linux / x86_64 / 2.9.1
     expect(script).toContain('libtensorflow-cpu-linux-x86_64-${LIBTENSORFLOW_VERSION}.tar.gz');
@@ -62,56 +55,20 @@ describe('原生后端安装脚本（发到服务器执行）', () => {
   });
 });
 
-describe('部署自检脚本（verify-standalone.sh）', () => {
-  const verifyScript = readFileSync(
-    join(process.cwd(), 'scripts', 'verify-standalone.sh'),
-    'utf8',
-  );
+describe('构建产物形态（标准 next start，不启用 standalone）', () => {
+  const nextConfig = readFileSync(join(process.cwd(), 'next.config.ts'), 'utf8');
+  const pkg = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf8')) as {
+    scripts: Record<string, string>;
+  };
 
-  it('行尾是 LF（CRLF 会让服务器上的 bash 直接罢工）', () => {
-    expect(verifyScript).not.toMatch(/\r\n/);
+  it('next.config.ts 不再启用 output: standalone', () => {
+    // 宝塔面板用 `npm run start`（next start）拉起进程，standalone 产物用不上；
+    // 留着只会让每次 build 多生成一份约 280MB 的 .next/standalone/node_modules，
+    // 并且引出「必须把 .next/static 拷进 standalone」这类本不存在的部署步骤。
+    expect(nextConfig).not.toMatch(/output:\s*['"]standalone['"]/);
   });
 
-  it('检查 static 是否拷进 standalone —— 漏了就是整站 ChunkLoadError', () => {
-    expect(verifyScript).toContain('.next/standalone/.next/static');
-    expect(verifyScript).toContain('cp -r');
-  });
-
-  it('核对 BUILD_ID 是否与本次 build 一致（防止拷了上一次的 static）', () => {
-    expect(verifyScript).toContain('BUILD_ID');
-  });
-
-  it('直接请求一个线上 chunk，验证真的能取到（200）', () => {
-    expect(verifyScript).toContain('/_next/static/chunks/');
-    expect(verifyScript).toContain('200');
-  });
-});
-
-describe('部署脚本（deploy.sh）', () => {
-  const deployScript = readFileSync(join(process.cwd(), 'scripts', 'deploy.sh'), 'utf8');
-
-  it('行尾是 LF', () => {
-    expect(deployScript).not.toMatch(/\r\n/);
-  });
-
-  it('固定顺序：构建 → 拷 static → 自检 → 重启 → 复检', () => {
-    const build = deployScript.indexOf('npm run build');
-    const copyStatic = deployScript.indexOf('cp -r "$APP_DIR/.next/static"');
-    const verify = deployScript.indexOf('verify-standalone.sh');
-    // 回滚函数里也有一次 systemctl start，取最后一次（正常路径上的重启）
-    const restart = deployScript.lastIndexOf('systemctl start "$SERVICE"');
-    expect(build).toBeGreaterThan(-1);
-    expect(copyStatic).toBeGreaterThan(build);
-    expect(verify).toBeGreaterThan(copyStatic);
-    expect(restart).toBeGreaterThan(verify);
-  });
-
-  it('构建前备份 .next，失败自动回滚', () => {
-    expect(deployScript).toContain('.next.prev');
-    expect(deployScript).toContain('rollback');
-  });
-
-  it('提醒纯 JS 后端要放行训练开关', () => {
-    expect(deployScript).toContain('LOTTERY_ALLOW_SLOW_TRAINING');
+  it('package.json 的 start 是 next start（宝塔的启动命令）', () => {
+    expect(pkg.scripts.start).toContain('next start');
   });
 });

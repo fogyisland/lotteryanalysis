@@ -10,7 +10,7 @@
 //
 // 约定目录（按顺序找，找到就用）：
 //   1. $LOTTERY_SEED_DIR            —— 显式指定
-//   2. /var/lib/lottery/seed        —— 生产（systemd 的 ReadWritePaths 所在处）
+//   2. /var/lib/lottery/seed        —— 生产（历史部署约定位置）
 //   3. <应用目录>/seed-data         —— 部署时顺手丢进去的位置
 //   4. <应用目录>/data/seed         —— 开发机
 //

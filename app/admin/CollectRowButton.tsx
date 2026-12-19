@@ -22,9 +22,14 @@ export function CollectRowButton({ gameCode }: { gameCode: string }) {
     }
     setErr(null);
     startTransition(async () => {
-      const r = await triggerCollectAction(gameCode, mode);
-      if (!r.ok) setErr(r.error);
-      router.refresh();
+      try {
+        const r = await triggerCollectAction(gameCode, mode);
+        if (!r.ok) setErr(r.error);
+        router.refresh();
+      } catch (actionError) {
+        console.error('[ui] 操作请求失败：', actionError);
+        alert('请求失败，请稍后重试');
+      }
     });
   };
 

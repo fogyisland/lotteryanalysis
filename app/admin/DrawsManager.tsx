@@ -1,6 +1,7 @@
 'use client';
 
 import { Fragment, useCallback, useMemo, useState, useTransition } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import type { AdminDrawRow } from '../lib/admin-data';
 import { deleteDrawAction, deleteDrawsAction, updateDrawAction } from './(authed)/data/actions';
@@ -127,16 +128,21 @@ export function DrawsManager({
     setError(null);
     setNotice(null);
     startTransition(async () => {
-      const result = await deleteDrawsAction(
-        selectedTargets.map((draw) => ({ gameCode: draw.game_code, issue: draw.issue })),
-      );
-      if (!result.ok) {
-        setError(ERROR_LABELS[result.error] ?? '操作失败，请稍后重试');
-        return;
+      try {
+        const result = await deleteDrawsAction(
+          selectedTargets.map((draw) => ({ gameCode: draw.game_code, issue: draw.issue })),
+        );
+        if (!result.ok) {
+          setError(ERROR_LABELS[result.error] ?? '操作失败，请稍后重试');
+          return;
+        }
+        setSelected(new Set());
+        setNotice(`已删除 ${result.deleted} 期开奖记录`);
+        router.refresh();
+      } catch (actionError) {
+        console.error('[ui] 操作请求失败：', actionError);
+        setError('请求失败，请稍后重试');
       }
-      setSelected(new Set());
-      setNotice(`已删除 ${result.deleted} 期开奖记录`);
-      router.refresh();
     });
   };
 
@@ -145,18 +151,23 @@ export function DrawsManager({
     setError(null);
     setNotice(null);
     startTransition(async () => {
-      const result = await deleteDrawAction(draw.game_code, draw.issue);
-      if (!result.ok) {
-        setError(ERROR_LABELS[result.error] ?? '操作失败，请稍后重试');
-        return;
+      try {
+        const result = await deleteDrawAction(draw.game_code, draw.issue);
+        if (!result.ok) {
+          setError(ERROR_LABELS[result.error] ?? '操作失败，请稍后重试');
+          return;
+        }
+        setNotice(`已删除 ${draw.game_code} 第 ${draw.issue} 期`);
+        setSelected((prev) => {
+          const next = new Set(prev);
+          next.delete(drawKey(draw));
+          return next;
+        });
+        router.refresh();
+      } catch (actionError) {
+        console.error('[ui] 操作请求失败：', actionError);
+        setError('请求失败，请稍后重试');
       }
-      setNotice(`已删除 ${draw.game_code} 第 ${draw.issue} 期`);
-      setSelected((prev) => {
-        const next = new Set(prev);
-        next.delete(drawKey(draw));
-        return next;
-      });
-      router.refresh();
     });
   };
 
@@ -302,13 +313,13 @@ export function DrawsManager({
               {page <= 1 ? (
                 <span className="btn is-disabled" aria-disabled="true">上一页</span>
               ) : (
-                <a className="btn" href={buildHref(query, { page: page - 1 })}>上一页</a>
+                <Link className="btn" href={buildHref(query, { page: page - 1 })}>上一页</Link>
               )}
               <span className="admin-pagination-info">第 {page} / {totalPages} 页</span>
               {page >= totalPages ? (
                 <span className="btn is-disabled" aria-disabled="true">下一页</span>
               ) : (
-                <a className="btn" href={buildHref(query, { page: page + 1 })}>下一页</a>
+                <Link className="btn" href={buildHref(query, { page: page + 1 })}>下一页</Link>
               )}
             </nav>
           )}
@@ -343,18 +354,23 @@ function DrawEditForm({
 
   const onSubmit = () => {
     startTransition(async () => {
-      const result = await updateDrawAction(draw.game_code, draw.issue, {
-        drawDate,
-        numbersMain: main,
-        numbersSpecial: special,
-        salesAmount: sales,
-        poolAmount: pool,
-      });
-      if (!result.ok) {
-        onError(ERROR_LABELS[result.error] ?? '操作失败，请稍后重试');
-        return;
+      try {
+        const result = await updateDrawAction(draw.game_code, draw.issue, {
+          drawDate,
+          numbersMain: main,
+          numbersSpecial: special,
+          salesAmount: sales,
+          poolAmount: pool,
+        });
+        if (!result.ok) {
+          onError(ERROR_LABELS[result.error] ?? '操作失败，请稍后重试');
+          return;
+        }
+        onSaved(`已保存 ${draw.game_code} 第 ${draw.issue} 期`);
+      } catch (actionError) {
+        console.error('[ui] 操作请求失败：', actionError);
+        onError('请求失败，请稍后重试');
       }
-      onSaved(`已保存 ${draw.game_code} 第 ${draw.issue} 期`);
     });
   };
 

@@ -12,6 +12,7 @@ import {
   type TooltipContentProps,
 } from 'recharts';
 import { formatMoney, type TrendBucket, type TrendGranularity } from '@/app/lib/trend';
+import { usePrefersReducedMotion } from '@/app/components/usePrefersReducedMotion';
 
 /**
  * 趋势图：左轴销售额、右轴平均奖池。
@@ -82,9 +83,12 @@ export default function TrendChart({
     poolCents: bucket.avgPoolCents,
   }));
   const animate = points.length <= 60;
+  const reduceMotion = usePrefersReducedMotion();
+  const ariaLabel = `${SALES_NAME[granularity]}与平均奖池趋势图，共 ${points.length} 个数据点`
+    + (points.length > 0 ? `，${points[0]?.label ?? ''} 至 ${points[points.length - 1]?.label ?? ''}` : '');
 
   return (
-    <div className="chart-canvas">
+    <div className="chart-canvas" role="img" aria-label={ariaLabel}>
       <ResponsiveContainer width="100%" height={360}>
         <ComposedChart data={points} margin={{ top: 12, right: 6, left: 0, bottom: 4 }}>
           <defs>
@@ -132,7 +136,7 @@ export default function TrendChart({
             dot={false}
             activeDot={{ r: 4, strokeWidth: 0 }}
             connectNulls={false}
-            isAnimationActive={animate}
+            isAnimationActive={animate && !reduceMotion}
           />
           <Line
             yAxisId="pool"
@@ -145,7 +149,7 @@ export default function TrendChart({
             dot={false}
             activeDot={{ r: 4, strokeWidth: 0 }}
             connectNulls={false}
-            isAnimationActive={animate}
+            isAnimationActive={animate && !reduceMotion}
           />
         </ComposedChart>
       </ResponsiveContainer>

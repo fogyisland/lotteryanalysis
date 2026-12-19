@@ -55,13 +55,18 @@ export function TokenManager({
       return;
     }
     startTransition(async () => {
-      const result = await createMcpTokenAction({ label: label.trim(), scope, ttlDays });
-      if (!result.ok) {
-        setError(ERROR_LABELS[result.error] ?? '操作失败，请稍后重试');
-        return;
+      try {
+        const result = await createMcpTokenAction({ label: label.trim(), scope, ttlDays });
+        if (!result.ok) {
+          setError(ERROR_LABELS[result.error] ?? '操作失败，请稍后重试');
+          return;
+        }
+        setIssued(result.token);      setLabel('');
+        router.refresh();
+      } catch (actionError) {
+        console.error('[ui] 操作请求失败：', actionError);
+        setError('请求失败，请稍后重试');
       }
-      setIssued(result.token);      setLabel('');
-      router.refresh();
     });
   };
 
@@ -69,12 +74,17 @@ export function TokenManager({
     if (!window.confirm('确认吊销该令牌？吊销后使用此令牌的客户端将立即收到 401。')) return;
     setError(null);
     startTransition(async () => {
-      const result = await revokeMcpTokenAction(id);
-      if (!result.ok) {
-        setError(ERROR_LABELS[result.error] ?? '操作失败，请稍后重试');
-        return;
+      try {
+        const result = await revokeMcpTokenAction(id);
+        if (!result.ok) {
+          setError(ERROR_LABELS[result.error] ?? '操作失败，请稍后重试');
+          return;
+        }
+        router.refresh();
+      } catch (actionError) {
+        console.error('[ui] 操作请求失败：', actionError);
+        setError('请求失败，请稍后重试');
       }
-      router.refresh();
     });
   };
 

@@ -38,7 +38,7 @@ export default async function DatabasePage() {
     : 0;
 
   return (
-    <section className="admin-main">
+    <section>
       <header className="page-intro">
         <div>
           <span className="eyebrow">系统</span>

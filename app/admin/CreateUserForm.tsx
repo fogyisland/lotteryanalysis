@@ -34,16 +34,21 @@ export function CreateUserForm() {
       return;
     }
     startTransition(async () => {
-      const result = await createUserAction({ email: email.trim(), password, role });
-      if (!result.ok) {
-        setError(ERROR_LABELS[result.error] ?? '操作失败，请稍后重试');
-        return;
+      try {
+        const result = await createUserAction({ email: email.trim(), password, role });
+        if (!result.ok) {
+          setError(ERROR_LABELS[result.error] ?? '操作失败，请稍后重试');
+          return;
+        }
+        setNotice(`已创建用户 ${email.trim()}（${role === 'admin' ? '管理员' : '成员'}）`);
+        setEmail('');
+        setPassword('');
+        setRole('member');
+        router.refresh();
+      } catch (actionError) {
+        console.error('[ui] 操作请求失败：', actionError);
+        setError('请求失败，请稍后重试');
       }
-      setNotice(`已创建用户 ${email.trim()}（${role === 'admin' ? '管理员' : '成员'}）`);
-      setEmail('');
-      setPassword('');
-      setRole('member');
-      router.refresh();
     });
   };
 

@@ -78,7 +78,9 @@ beforeEach(async () => {
 
 afterEach(() => {
   vi.restoreAllMocks();
-  rmSync(tmpRoot, { recursive: true, force: true });
+  // Windows 上目录句柄/杀软扫描可能短暂占用刚关闭的文件 → rmSync 偶发 EPERM。
+  // maxRetries/retryDelay 是 Node 内置的 Windows 重试逻辑（仅对 EBUSY/EPERM/ENOTEMPTY 生效）。
+  rmSync(tmpRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 describe('tailLog 默认间隔从 settings 读', () => {

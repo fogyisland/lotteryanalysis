@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { buildCoveringDesign, CoveringError, MAX_POOL_SIZE } from '@/src/lib/lottery/covering';
 import { extractFeatures, POPULAR_THRESHOLD } from '@/src/lib/lottery/features';
 
@@ -40,17 +40,46 @@ export default function CoverTool({
     });
   };
 
-  const design = useMemo(() => {
-    if (pool.length < perBet) return null;
-    try {
-      return buildCoveringDesign({ pool, pickCount: perBet, hitTarget, guarantee });
-    } catch (error) {
-      return error instanceof CoveringError ? error.message : '参数不合法';
+  const [design, setDesign] = useState<ReturnType<typeof buildCoveringDesign> | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [computing, setComputing] = useState(false);
+
+  // 覆盖矩阵是同步的贪心算法，大号码池下可能很慢：
+  // 不再是每次改参数就同步重算（会卡住输入），而是防抖后异步算并给出计算中提示。
+  useEffect(() => {
+    if (pool.length < perBet) {
+      setDesign(null);
+      setError(null);
+      setComputing(false);
+      return;
     }
+    let cancelled = false;
+    setComputing(true);
+    const timer = window.setTimeout(() => {
+      if (cancelled) return;
+      try {
+        const next = buildCoveringDesign({ pool, pickCount: perBet, hitTarget, guarantee });
+        if (!cancelled) {
+          setDesign(next);
+          setError(null);
+        }
+      } catch (caught) {
+        if (!cancelled) {
+          setDesign(null);
+          setError(caught instanceof CoveringError ? caught.message : '参数不合法');
+        }
+      } finally {
+        if (!cancelled) setComputing(false);
+      }
+    }, 120);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [pool, perBet, hitTarget, guarantee]);
 
-  const isError = typeof design === 'string';
-  const result = isError || design === null ? null : design;
+  const isError = error !== null;
+  const result = isError ? null : design;
 
   return (
     <div className="cover-tool">
@@ -127,16 +156,22 @@ export default function CoverTool({
         </div>
       </section>
 
-      {isError && (
-        <p className="collect-error" role="alert">{design}</p>
+      {computing && (
+        <p className="muted" role="status">
+          <span className="spinner" aria-hidden="true" /> 正在计算覆盖矩阵…
+        </p>
       )}
 
-      {!result && !isError && (
+      {isError && (
+        <p className="collect-error" role="alert">{error}</p>
+      )}
+
+      {!result && !isError && !computing && (
         <p className="muted">号码池至少要有 {perBet} 个号才能生成。</p>
       )}
 
       {result && (
-        <section className="settings-card" aria-labelledby="cover-result">
+        <section className="settings-card" aria-labelledby="cover-result" aria-busy={computing}>
           <div className="settings-card-head">
             <div>
               <h3 id="cover-result">③ 覆盖矩阵</h3>

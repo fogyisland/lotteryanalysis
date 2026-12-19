@@ -1,4 +1,5 @@
 import { redirect } from 'next/navigation';
+import Link from 'next/link';
 import { getActiveSession } from '../../../src/lib/auth/session';
 import { listLogFiles, readLogFile } from '../../../src/lib/jobs/log-files';
 
@@ -35,10 +36,10 @@ export default async function LogsPage({ searchParams }: LogsPageProps) {
   const content = game && name ? readLogFile(game, name) : null;
 
   return (
-    <section className="admin-main log-page">
+    <section className="log-page">
       <header className="log-header">
         <div className="log-topline">
-          <a href="/admin/jobs" className="btn btn-collect">← 返回任务中心</a>
+          <Link href="/admin/jobs" className="btn btn-collect">← 返回任务中心</Link>
         </div>
         <h1 className="page-title">采集日志</h1>
         <p className="page-lede">
@@ -75,7 +76,7 @@ export default async function LogsPage({ searchParams }: LogsPageProps) {
                     <td>{formatDateTime(file.modifiedAt)}</td>
                     <td>
                       <span className="row-actions">
-                        <a className="btn btn-collect" href={href}>查看</a>
+                        <Link className="btn btn-collect" href={href}>查看</Link>
                         <a
                           className="btn"
                           href={`/api/admin/logs/download?game=${encodeURIComponent(file.gameCode)}&name=${encodeURIComponent(file.name)}`}
@@ -98,7 +99,7 @@ export default async function LogsPage({ searchParams }: LogsPageProps) {
               <h2 id="log-viewer-heading">{game} / {name}</h2>
               <p>只读预览，最多显示 2 MB 内容</p>
             </div>
-            <a className="btn" href="/admin/logs">关闭预览</a>
+            <Link className="btn" href="/admin/logs">关闭预览</Link>
           </div>
           {content === null ? (
             <div className="empty">

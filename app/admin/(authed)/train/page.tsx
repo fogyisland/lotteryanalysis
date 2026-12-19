@@ -162,7 +162,7 @@ export default async function TrainPage({ searchParams }: TrainPageProps) {
   const backend: TrainBackendView = await probeBackend(nativeInstalled);
 
   return (
-    <section className="admin-main">
+    <section>
       <header className="page-intro">
         <div>
           <span className="eyebrow">系统</span>
