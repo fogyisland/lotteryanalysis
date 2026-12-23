@@ -47,6 +47,33 @@ export function sleep(ms: number): Promise<void> {
 export class HttpError extends Error {}
 
 /**
+ * 把 fetch / undici 的嵌套错误展开成一句能看懂的原因。
+ *
+ * undici 走代理失败时抛的是 `TypeError: fetch failed`，真正的原因藏在
+ * `cause.cause.message`（例如 `Proxy response (407) !== 200 when HTTP Tunneling`）。
+ * 只取 `error.message` 的话，日志与后台「测试代理」只会显示一句 `fetch failed`，
+ * 分不清是认证失败、代理连不上，还是代理自己出不去。
+ */
+export function describeFetchError(error: unknown): string {
+  const messages: string[] = [];
+  let current: unknown = error;
+  for (let depth = 0; depth < 6 && current !== undefined && current !== null; depth++) {
+    const raw = current instanceof Error ? current.message : String(current);
+    const trimmed = raw.trim();
+    if (trimmed && !messages.includes(trimmed)) messages.push(trimmed);
+    current = current instanceof Error
+      ? (current as Error & { cause?: unknown }).cause
+      : undefined;
+  }
+  return messages.join(' → ') || '未知错误';
+}
+
+/** 错误链里是否包含代理认证失败（HTTP 407）。 */
+export function isProxyAuthFailure(error: unknown): boolean {
+  return /\(407\)|HTTP 407|proxy authentication required/i.test(describeFetchError(error));
+}
+
+/**
  * 代理的运行时状态。
  *
  * ⚠ **必须挂在 globalThis 上**，不能用模块级变量：
@@ -266,7 +293,7 @@ export async function fetchJson(
     }
   }
 
-  throw new HttpError(`抓取失败 ${url}：${(lastError as Error)?.message ?? lastError}`);
+  throw new HttpError(`抓取失败 ${url}：${describeFetchError(lastError)}`);
 }
 
 /**
@@ -309,5 +336,5 @@ export async function fetchJsonp(
     }
   }
 
-  throw new HttpError(`抓取失败 ${url}：${(lastError as Error)?.message ?? lastError}`);
+  throw new HttpError(`抓取失败 ${url}：${describeFetchError(lastError)}`);
 }

@@ -6,7 +6,7 @@ import type {
   BackupScheduleConfig, CollectConfig, CpuConfig, RetentionConfig,
 } from '../../../../src/lib/settings';
 import {
-  PROXY_SCOPES, PROXY_SCOPE_LABELS, maskProxyUrl,
+  PROXY_SCOPES, PROXY_SCOPE_LABELS,
   type ProxyScope,
 } from '../../../../src/lib/proxy';
 import {
@@ -23,6 +23,7 @@ const ERROR_LABELS: Record<string, string> = {
   invalid_schedule: '备份时间或保留份数不合法',
   invalid_cpu_ratio: 'CPU 占用上限需为 10–100 之间的百分比',
   invalid_proxy: '代理地址不合法（要像 http://127.0.0.1:7890，只支持 http/https）',
+  proxy_auth: '代理认证失败（HTTP 407）',
   unreachable: '代理测试失败：连不上数据源（详见提示）',
   backup_failed: '备份生成失败，请查看服务端日志',
 };
@@ -190,8 +191,9 @@ function FetchProxyPanel({ defaults }: { defaults: FetchProxyDefaults }) {
         }
         // 密码不回显：保存成功后清空输入框（避免密码留在浏览器里）
         setPassword('');
+        // 服务端返回的已经是脱敏地址（不带密码）
         setNotice(result.proxy
-          ? `代理已保存：${maskProxyUrl(result.proxy)}（下次采集生效）`
+          ? `代理已保存：${result.proxy}（下次采集生效）`
           // ⚠ 说清楚：环境变量里的 LOTTERY_FETCH_PROXY 仍然生效（地址清空只是
           // 「不再用数据库里这个」，不是「彻底关掉代理」）。
           : '代理地址已清空（若 .env 里设了 LOTTERY_FETCH_PROXY，仍会走那个代理）');

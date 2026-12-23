@@ -152,7 +152,10 @@ export function maskProxyUrl(url: string | null): string {
   if (!url) return '直连';
   try {
     const parsed = new URL(url);
-    const user = parsed.username ? `${parsed.username}:***@` : '';
+    // 只有用户名没有密码时写 `user@`，别写成 `user:***@` 让人误以为密码在
+    const user = parsed.username
+      ? `${parsed.username}${parsed.password !== '' ? ':***' : ''}@`
+      : '';
     return `${parsed.protocol}//${user}${parsed.host}`;
   } catch {
     return '（地址格式异常）';

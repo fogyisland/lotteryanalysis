@@ -9,7 +9,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { createServer, type Server } from 'node:http';
 import {
   fetchJson, fetchExternal, setFetchProxy, getFetchProxy, closeFetchProxy,
-  setProxyScopes, getProxyScopes,
+  setProxyScopes, getProxyScopes, describeFetchError, isProxyAuthFailure,
 } from '../src/lib/http.js';
 import { normalizeProxyUrl, maskProxyUrl, PROXY_ENV_VAR, splitProxyCredentials, buildProxyUrl } from '../src/lib/proxy.js';
 
@@ -76,6 +76,8 @@ describe('代理地址解析', () => {
     expect(maskProxyUrl('http://user:secret@127.0.0.1:7890')).toBe('http://user:***@127.0.0.1:7890');
     expect(maskProxyUrl('http://127.0.0.1:7890')).toBe('http://127.0.0.1:7890');
     expect(maskProxyUrl(null)).toBe('直连');
+    // 只有用户名没有密码 → 不要写成 user:***@ 让人以为密码在
+    expect(maskProxyUrl('http://user@127.0.0.1:7890')).toBe('http://user@127.0.0.1:7890');
   });
 });
 
@@ -208,5 +210,44 @@ describe('请求真的走代理', () => {
     const payload = await fetchJson('http://example.invalid/api/data', 'http://example.invalid/', 1, 'collect');
     expect(payload).toEqual({ ok: true, via: 'proxy' });
     expect(connectTarget).toBe('example.invalid:80');
+  });
+});
+
+describe('代理认证失败（407）能看出原因', () => {
+  let server: Server;
+
+  beforeEach(async () => {
+    // 一个回 407 的假代理：模拟「用户名/密码不对」时 gost 等代理的真实响应。
+    server = createServer();
+    server.on('connect', (_req, clientSocket) => {
+      clientSocket.write(
+        'HTTP/1.1 407 Proxy Authentication Required\r\n'
+        + 'Proxy-Authenticate: Basic realm="gost"\r\n'
+        + 'Content-Length: 0\r\n\r\n',
+      );
+      clientSocket.destroy();
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    setFetchProxy(null);
+  });
+
+  afterEach(async () => {
+    await closeFetchProxy();
+    setFetchProxy(null);
+    setProxyScopes(['collect']);
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  it('fetchJson 的错误信息里带出 undici 的嵌套原因，并能识别 407', async () => {
+    const address = server.address();
+    const port = typeof address === 'object' && address ? address.port : 0;
+    setFetchProxy(`http://alice:wrong@127.0.0.1:${port}`);
+    const error = await fetchJson('https://example.invalid/api/data', 'https://example.invalid/', 1)
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(Error);
+    // 以前只显示「fetch failed」，看不到是 407 认证失败
+    expect((error as Error).message).toMatch(/Proxy response \(407\)/);
+    expect(isProxyAuthFailure(error)).toBe(true);
+    expect(describeFetchError(error)).toContain('fetch failed');
   });
 });

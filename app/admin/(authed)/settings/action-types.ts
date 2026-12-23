@@ -39,7 +39,7 @@ export type ProxySaveResult =
   | { ok: false; error: ProxySaveError };
 export type ProxyTestResult =
   | { ok: true; ms: number; proxy: string | null; sample: string }
-  | { ok: false; error: SettingsGuardError | 'invalid_proxy' | 'unreachable' | 'unknown'; detail?: string };
+  | { ok: false; error: SettingsGuardError | 'invalid_proxy' | 'proxy_auth' | 'unreachable' | 'unknown'; detail?: string };
 
 export type RetentionSaveResult =
   | { ok: true }

@@ -24,6 +24,7 @@ import type {
 } from '../../../../src/lib/settings';
 import {
   fetchJson, setFetchProxy, getFetchProxy, closeFetchProxy, setProxyScopes, getProxyScopes,
+  describeFetchError, isProxyAuthFailure,
 } from '../../../../src/lib/http';
 import {
   normalizeProxyUrl, maskProxyUrl, normalizeProxyScopes,
@@ -349,7 +350,9 @@ export async function saveFetchProxyAction(input: {
     });
     revalidatePath('/admin/settings');
     revalidatePath('/admin/system');
-    return { ok: true, proxy };
+    // ⚠ 只把**脱敏**后的地址回给浏览器：完整 URL 里有密码，
+    // 不该出现在 server action 的返回载荷里（与页面 props 同样的道理）。
+    return { ok: true, proxy: proxy ? maskProxyUrl(proxy) : null };
   } catch (e) {
     console.error('[settings] saveFetchProxy failed:', e);
     return { ok: false, error: 'unknown' };
@@ -430,10 +433,30 @@ export async function testFetchProxyAction(input: {
     const count = Array.isArray((payload as { result?: unknown[] })?.result)
       ? (payload as { result: unknown[] }).result.length
       : 0;
-    return { ok: true, ms, proxy, sample: `接口返回 ${count} 条记录` };
+    return {
+      ok: true,
+      ms,
+      proxy: proxy ? maskProxyUrl(proxy) : null,
+      sample: `接口返回 ${count} 条记录`,
+    };
   } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
+    const detail = describeFetchError(error);
     console.error('[settings] 代理测试失败：', detail);
+    if (isProxyAuthFailure(error)) {
+      // 407 是最容易误判成「密码没保存/没应用上」的一种：代理其实已经收到了
+      // 我们的用户名密码，只是不认。把「这次请求到底带了什么」写进提示里。
+      const sent = splitProxyCredentials(proxy);
+      const auth = sent.username
+        ? (sent.hasPassword
+          ? `本次请求已携带用户名「${sent.username}」与密码`
+          : `本次请求只携带了用户名「${sent.username}」，没有密码`)
+        : '本次请求没有携带用户名/密码';
+      return {
+        ok: false,
+        error: 'proxy_auth',
+        detail: `${auth}，但代理仍返回 407（认证失败）—— 请核对用户名与密码，重新输入密码后点「保存代理」`,
+      };
+    }
     return { ok: false, error: 'unreachable', detail };
   } finally {
     // 复原：测试用的代理不能留在进程里影响别的请求
