@@ -112,7 +112,7 @@ export function computeTargetIssue(
 }
 
 /**
- * 目标日期那一年，期号前缀应该长什么样。
+ * 目标日那一年，期号前缀应该长什么样。
  *
  * 前缀是 4 位年份 → 用目标年份（"2027"）；是 2 位 → 取目标年份的后 2 位（"27"）。
  */
@@ -121,6 +121,60 @@ function yearPrefixFor(prefix: string, targetDate: Date): string | null {
   if (prefix.length === 4) return targetYear;
   if (prefix.length === 2) return targetYear.slice(-2);
   return null;
+}
+
+/** 解析 "YYYY-MM-DD"（或带时间）为本地日期。 */
+function parseDateKey(value: string): Date | null {
+  const [year, month, day] = String(value).slice(0, 10).split('-').map(Number);
+  if (![year, month, day].every((n) => n !== undefined && Number.isFinite(n))) return null;
+  return new Date(year!, month! - 1, day!);
+}
+
+/** 从 from 的次日数到 to（含）之间有几个开奖日。 */
+function countDrawDays(schedule: LotteryDrawSchedule, from: Date, to: Date): number {
+  let count = 0;
+  const cursor = new Date(from.getFullYear(), from.getMonth(), from.getDate());
+  const end = new Date(to.getFullYear(), to.getMonth(), to.getDate());
+  for (let i = 0; i < 400 && cursor.getTime() < end.getTime(); i++) {
+    cursor.setDate(cursor.getDate() + 1);
+    if (schedule.drawDays === null || schedule.drawDays.includes(cursor.getDay())) count++;
+  }
+  return count;
+}
+
+/**
+ * 基于最新一期推算目标期号，按**开奖日间隔**而不是简单 +1。
+ *
+ * 为什么不能只 +1：最新一期入库后，当天这期可能已经开奖但还没采到。
+ * 此时 `nextDrawDate` 会给出再下一期（今天这期已过），而「最新期号 + 1」
+ * 恰好是今天那期 —— 期号和开奖日错开一期，后续补采会把预测错配到预测之前
+ * 已开出的期。按开奖日数出「最新期之后还有几期」即可对齐。
+ *
+ * 跨年时按目标年份从 1 月 1 日（含）数到目标日。
+ */
+export function computeTargetIssueAfter(
+  latestIssue: string | null,
+  latestDrawDate: string,
+  targetDate: Date,
+  schedule: LotteryDrawSchedule,
+): string | null {
+  if (!latestIssue) return null;
+  const parsed = parseIssue(latestIssue);
+  if (!parsed) return null;
+
+  const targetPrefix = yearPrefixFor(parsed.prefix, targetDate);
+  if (targetPrefix === null) return null;
+
+  const latestDay = parseDateKey(latestDrawDate);
+  if (!latestDay) return computeTargetIssue(latestIssue, targetDate);
+
+  if (parsed.prefix === targetPrefix) {
+    const delta = Math.max(1, countDrawDays(schedule, latestDay, targetDate));
+    return formatIssue(parsed.prefix, parsed.seq + delta);
+  }
+  const dayBeforeYear = new Date(targetDate.getFullYear() - 1, 11, 31);
+  const delta = Math.max(1, countDrawDays(schedule, dayBeforeYear, targetDate));
+  return formatIssue(targetPrefix, delta);
 }
 
 /**
@@ -151,7 +205,12 @@ export async function resolvePredictTarget(
   const targetAt = nextDrawDate(def.drawSchedule, now);
   if (!targetAt) return null;
 
-  const issue = computeTargetIssue(latest.issue, targetAt);
+  const issue = computeTargetIssueAfter(
+    latest.issue,
+    latest.draw_date,
+    targetAt,
+    def.drawSchedule,
+  );
   if (!issue) return null;
 
   return {

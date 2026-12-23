@@ -5,6 +5,7 @@ import {
   formatIssue,
   nextDrawDate,
   computeTargetIssue,
+  computeTargetIssueAfter,
   comparePrediction,
   formatDate,
 } from '../../src/lib/predict/target';
@@ -102,6 +103,50 @@ describe('目标期号推算', () => {
   it('序号是 999 → 进位成 1000（4 位）', () => {
     const target = new Date(2026, 11, 13, 21, 15, 0);
     expect(computeTargetIssue('2026999', target)).toBe('20261000');
+  });
+});
+
+describe('目标期号按开奖日间隔推算（缺期不偏）', () => {
+  // 双色球：周二(2)、周四(4)、周日(0)，21:15 开奖
+  const ssq = { drawTime: '21:15', drawDays: [2, 4, 0] };
+
+  it('最新一期入库后当天这期已开但未采到 → 按开奖日间隔补上', () => {
+    // 最新入库 2026141（12-08 周二），目标 12-15 周二。
+    // 中间 12-10（四）、12-13（日）、12-15（二）共 3 个开奖日 → 2026144
+    const target = new Date(2026, 11, 15, 21, 15, 0);
+    expect(computeTargetIssueAfter('2026141', '2026-12-08', target, ssq)).toBe('2026144');
+  });
+
+  it('中间缺了几期也能数对', () => {
+    // 最新入库 2026143（12-13 周日），目标 12-15 周二 → +1
+    const target = new Date(2026, 11, 15, 21, 15, 0);
+    expect(computeTargetIssueAfter('2026143', '2026-12-13', target, ssq)).toBe('2026144');
+    // 最新 2026142（12-10 周四），目标 12-15 周二 → 12-13、12-15 两期 → 2026144
+    expect(computeTargetIssueAfter('2026142', '2026-12-10', target, ssq)).toBe('2026144');
+  });
+
+  it('2 位年份前缀同样按开奖日间隔推算', () => {
+    const target = new Date(2026, 11, 15, 21, 15, 0);
+    expect(computeTargetIssueAfter('26141', '2026-12-08', target, ssq)).toBe('26144');
+  });
+
+  it('跨年：从目标年 1 月 1 日数到目标日，序号从 001 起', () => {
+    const target = new Date(2027, 0, 3, 21, 15, 0); // 2027-01-03 周日
+    // 最新 2026-12-31（周四）→ 跨年只有 2027-01-03 一个开奖日 → 2027001
+    expect(computeTargetIssueAfter('2026142', '2026-12-31', target, ssq)).toBe('2027001');
+    // 最新 2026-12-27（周日）→ 跨年后的序号只数目标年内的开奖日：
+    // 2026-12-29、12-31 属于 2026 年（旧年份期号），2027 年只有 01-03 → 2027001
+    expect(computeTargetIssueAfter('2026141', '2026-12-27', target, ssq)).toBe('2027001');
+    // 2 位年份前缀
+    expect(computeTargetIssueAfter('26141', '2026-12-31', target, ssq)).toBe('27001');
+  });
+
+  it('最新期号 / 日期缺失或格式不对时不瞎猜', () => {
+    const target = new Date(2026, 11, 15, 21, 15, 0);
+    expect(computeTargetIssueAfter(null, '2026-12-08', target, ssq)).toBeNull();
+    expect(computeTargetIssueAfter('乱码', '2026-12-08', target, ssq)).toBeNull();
+    // draw_date 脏值退回旧算法（+1）
+    expect(computeTargetIssueAfter('2026141', 'bad-date', target, ssq)).toBe('2026142');
   });
 });
 

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { GAME_META } from '../../../../src/lib/predict/game-meta';
+import type { GameCode } from '../../../../app/lib/games';
 
 interface BaguaPicks {
   date: string;
@@ -17,12 +18,16 @@ export default function BaguaPanel({ gameCode }: { gameCode: string }) {
   const applicable = meta?.baguaApplicable ?? false;
 
   const [picks, setPicks] = useState<BaguaPicks | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [retryKey, setRetryKey] = useState(0);
 
   useEffect(() => {
     if (!applicable) return;
     // 切换彩种 / 组件卸载后，旧的异步结果不能再写 state（否则会用上一个彩种的
     // 结果覆盖新的，或者在卸载后 setState）。
     let cancelled = false;
+    setError(null);
+    setPicks(null);
     // Lazy-load BaguaProvider and compute
     (async () => {
       const { BaguaProvider } = await import('../../../../src/lib/predict/providers/BaguaProvider');
@@ -30,7 +35,7 @@ export default function BaguaPanel({ gameCode }: { gameCode: string }) {
       // maxNum 是号码个数（洛书九宫固定 9 个宫位，这里按主区号码数传入）：
       // 3D/排列3/排列5/七星彩的主区是 0–9，共 10 个号码，不能直接用上界 9。
       const maxNum = meta ? meta.mainMax - meta.mainMin + 1 : 10;
-      const scores = await provider.score({ gameCode: gameCode as any, draws: [], maxNum });
+      const scores = await provider.score({ gameCode: gameCode as GameCode, draws: [], maxNum });
       const top = provider.topPicks(scores, 3);
       if (cancelled) return;
       setPicks({
@@ -39,12 +44,13 @@ export default function BaguaPanel({ gameCode }: { gameCode: string }) {
         hour: '当前时辰',
         picks: top,
       });
-    })().catch((error: unknown) => {
+    })().catch((err: unknown) => {
       if (cancelled) return;
-      console.error('[bagua] 起卦计算失败：', error);
+      console.error('[bagua] 起卦计算失败：', err);
+      setError('八卦推荐计算失败，请稍后重试。');
     });
     return () => { cancelled = true; };
-  }, [gameCode, applicable, meta?.mainMin, meta?.mainMax]);
+  }, [gameCode, applicable, meta, retryKey]);
 
   if (!applicable) {
     // 只有主区是 0–9 的数字型彩种才能把号码映射到洛书九宫，选号型玩法（双色球 1–33、
@@ -57,6 +63,17 @@ export default function BaguaPanel({ gameCode }: { gameCode: string }) {
           号码与九宫数字没有对应关系，因此该分支不参与本次预测。
         </p>
         <p className="muted">贝叶斯、马尔可夫、LSTM 等分支照常参与权重融合，不影响预测结果。</p>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div role="alert">
+        <p>{error}</p>
+        <button type="button" className="btn" onClick={() => setRetryKey((key) => key + 1)}>
+          重试
+        </button>
       </div>
     );
   }

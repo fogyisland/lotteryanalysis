@@ -71,7 +71,8 @@ export async function POST(request: NextRequest): Promise<Response> {
       return json({ ok: false, error: 'invalid_backup', message: error.message }, 400);
     }
     console.error('[backup] 导入失败：', error);
-    progress?.fail('导入失败', error instanceof Error ? error.message : String(error));
+    // 原始异常只写服务端日志：DB/文件系统错误原文不落进度文件、不回传前端
+    progress?.fail('导入失败', '详情见服务端日志');
     return json({ ok: false, error: 'import_failed' }, 500);
   }
 }

@@ -5,6 +5,15 @@ import { saveSmtpConfigAction, sendSmtpTestAction } from './actions';
 import { NOTIFY_EVENTS, NOTIFY_EVENT_LABELS } from '../../../../src/lib/notify/types';
 import type { NotifyEvent } from '../../../../src/lib/notify/types';
 import type { SmtpConfig } from '../../../../src/lib/settings';
+import { SHARED_ERROR_LABELS } from '../../error-labels';
+
+const ERROR_LABELS: Record<string, string> = {
+  ...SHARED_ERROR_LABELS,
+  invalid_payload: '邮件配置格式不正确，请刷新页面重试',
+  invalid_channel: '邮件配置不合法（主机、端口、发件人、收件人需填写正确）',
+  not_configured: '请先启用 SMTP 并填写主机与收件人，再发送测试邮件',
+  send_failed: '发送失败，请检查 SMTP 配置与服务端日志',
+};
 
 function blankConfig(): SmtpConfig {
   return {
@@ -67,7 +76,7 @@ export function SmtpConfigPanel({
           // 与代理一致：保存成功后清空密码框，别让明文停在浏览器里。
           setPass('');
         } else {
-          setError(r.error);
+          setError(ERROR_LABELS[r.error] ?? ERROR_LABELS.unknown!);
           setSaved(false);
         }
       } catch (actionError) {
@@ -83,7 +92,7 @@ export function SmtpConfigPanel({
     startTransition(async () => {
       try {
         const r = await sendSmtpTestAction();
-        setTestMsg(r.ok ? '测试邮件已发送' : `发送失败：${r.error}`);
+        setTestMsg(r.ok ? '测试邮件已发送' : `发送失败：${ERROR_LABELS[r.error] ?? ERROR_LABELS.unknown!}`);
       } catch (actionError) {
         console.error('[ui] 操作请求失败：', actionError);
         setTestMsg('请求失败，请稍后重试');

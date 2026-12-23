@@ -5,7 +5,7 @@
 #   · shebang 变成 `/usr/bin/env bash\r` → 直接报 `bad interpreter`；
 #   · 脚本里的 `if [ ... ]; then` 等结构在 CRLF 下也可能出怪问题。
 #
-# scripts/install-systemd.sh 与 scripts/install-tfjs-node.sh 都会被发到服务器上执行，
+# scripts/install-tfjs-node.sh 会被发到服务器上执行，
 # 一旦被换行污染，服务器上就是「脚本跑不起来」这种最难查的故障。
 *.sh text eol=lf
 

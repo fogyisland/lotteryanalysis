@@ -90,8 +90,10 @@ export function normalizeProxyUrl(raw: string | null | undefined): string | null
   // 否则任何乱码都能被当成一个「合法」的主机名，等到测试代理时才报「连不上」，
   // 用户根本不知道是地址写错了。
   if (!hasScheme) {
-    const hostOnly = trimmed.split('/')[0]!.split('@').pop()!.replace(/:\d+$/, '');
-    if (hostOnly !== 'localhost' && !hostOnly.includes('.')) {
+    const hostPort = trimmed.split('/')[0]!.split('@').pop()!;
+    const isIpv6 = /^\[[0-9a-fA-F:.]+\](:\d+)?$/.test(hostPort);
+    const hostOnly = hostPort.replace(/:\d+$/, '');
+    if (!isIpv6 && hostOnly !== 'localhost' && !hostOnly.includes('.')) {
       throw new Error(
         '代理地址格式不对（不带协议时要写主机名或 IP，如 1.2.3.4:8080；'
         + '内网短主机名请连协议一起写，如 http://proxy:8080）',
@@ -108,37 +110,50 @@ export function normalizeProxyUrl(raw: string | null | undefined): string | null
  * 为什么要拆：后台的输入框是**分开**的（主机 / 端口 / 用户名 / 密码）——
  * 代理服务商就是这么给的；而存起来仍然是一个完整 URL。
  */
+function decodeUserPart(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
 export function splitProxyCredentials(url: string | null): {
   base: string;
   username: string;
   hasPassword: boolean;
 } {
   if (!url) return { base: '', username: '', hasPassword: false };
+  let parsed: URL;
   try {
-    const parsed = new URL(url);
-    const username = decodeURIComponent(parsed.username);
-    const hasPassword = parsed.password !== '';
-    parsed.username = '';
-    parsed.password = '';
-    return {
-      base: parsed.toString().replace(/\/+$/, ''),
-      username,
-      hasPassword,
-    };
+    parsed = new URL(url);
   } catch {
-    return { base: url, username: '', hasPassword: false };
+    // ⚠ 解析失败时**绝不能**原样回传 url：它可能带 `user:pass@`，
+    // 会被当成 base 下发到浏览器 / 写进日志。返回空 base 更安全。
+    return { base: '', username: '', hasPassword: false };
   }
+  const username = decodeUserPart(parsed.username);
+  const hasPassword = parsed.password !== '';
+  parsed.username = '';
+  parsed.password = '';
+  return {
+    base: parsed.toString().replace(/\/+$/, ''),
+    username,
+    hasPassword,
+  };
 }
 
 /**
  * 给基础地址拼上认证信息（用户名空 = 不带认证）。
  *
  * 用户名 / 密码都会做 URL 编码（里面有 @ / : / # 时不会把地址写坏）。
+ * 密码为空时只写 `user@`，不要写成 `user:@`（多一个空密码分隔符）。
  */
 export function buildProxyUrl(base: string, username: string, password: string): string {
   const { base: bare } = splitProxyCredentials(base);
   if (!username) return bare;
-  const auth = `${encodeURIComponent(username)}:${encodeURIComponent(password)}`;
+  const encodedUser = encodeURIComponent(username);
+  const auth = password ? `${encodedUser}:${encodeURIComponent(password)}` : encodedUser;
   return bare.replace(/^([a-z][a-z0-9+.-]*:\/\/)/i, `$1${auth}@`);
 }
 
@@ -153,8 +168,9 @@ export function maskProxyUrl(url: string | null): string {
   try {
     const parsed = new URL(url);
     // 只有用户名没有密码时写 `user@`，别写成 `user:***@` 让人误以为密码在
-    const user = parsed.username
-      ? `${parsed.username}${parsed.password !== '' ? ':***' : ''}@`
+    const displayUser = parsed.username ? decodeUserPart(parsed.username) : '';
+    const user = displayUser
+      ? `${displayUser}${parsed.password !== '' ? ':***' : ''}@`
       : '';
     return `${parsed.protocol}//${user}${parsed.host}`;
   } catch {

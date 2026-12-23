@@ -78,6 +78,52 @@ describe('代理地址解析', () => {
     expect(maskProxyUrl(null)).toBe('直连');
     // 只有用户名没有密码 → 不要写成 user:***@ 让人以为密码在
     expect(maskProxyUrl('http://user@127.0.0.1:7890')).toBe('http://user@127.0.0.1:7890');
+    // 用户名里的 URL 编码在展示时解码（仍是可读的账号，不是 %40）
+    expect(maskProxyUrl('http://a%40b:secret@127.0.0.1:7890')).toBe('http://a@b:***@127.0.0.1:7890');
+  });
+
+  it('解析失败 / 非法百分号编码时不回传带密码的原串', () => {
+    // URL 解析失败 → 空 base，绝不把 user:secret@ 原样透出
+    expect(splitProxyCredentials('http://user:secret@')).toEqual({
+      base: '',
+      username: '',
+      hasPassword: false,
+    });
+    // 用户名里的 % 编码不合法 → 用户名退回原值（不抛错），base 仍剥离认证
+    const split = splitProxyCredentials('http://us%zzer:secret@1.2.3.4:8080');
+    expect(split.base).toBe('http://1.2.3.4:8080');
+    expect(split.username).toBe('us%zzer');
+    expect(split.hasPassword).toBe(true);
+  });
+
+  it('无协议的 IPv6 地址也能识别', () => {
+    expect(normalizeProxyUrl('[::1]:8080')).toBe('http://[::1]:8080');
+    expect(normalizeProxyUrl('[2001:db8::1]:8080')).toBe('http://[2001:db8::1]:8080');
+  });
+
+  it('空密码不拼出 user:@', () => {
+    expect(buildProxyUrl('http://1.2.3.4:8080', 'alice', '')).toBe('http://alice@1.2.3.4:8080');
+  });
+});
+
+describe('describeFetchError 展开嵌套错误', () => {
+  it('AggregateError 会带上每个子错误', () => {
+    const err = new AggregateError([new Error('connect ECONNREFUSED'), new Error('connect ETIMEDOUT')], 'outer');
+    const text = describeFetchError(err);
+    expect(text).toContain('outer');
+    expect(text).toContain('connect ECONNREFUSED');
+    expect(text).toContain('connect ETIMEDOUT');
+  });
+
+  it('非 Error 对象也能取出 message / code', () => {
+    expect(describeFetchError({ message: 'boom', code: 'E_BOOM' })).toBe('boom');
+    expect(describeFetchError({ code: 'ECONNRESET' })).toBe('ECONNRESET');
+  });
+
+  it('普通错误 407 的识别只认代理语境', () => {
+    expect(isProxyAuthFailure(new Error('Proxy response (407) !== 200 when HTTP Tunneling'))).toBe(true);
+    // 业务错误里恰好带 (407) 不应被当成代理认证失败
+    expect(isProxyAuthFailure(new Error('期号 2026407 不存在'))).toBe(false);
   });
 });
 

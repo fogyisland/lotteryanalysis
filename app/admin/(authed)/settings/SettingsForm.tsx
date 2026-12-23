@@ -2,6 +2,14 @@
 
 import { useState, useTransition } from 'react';
 import { saveSettingsAction } from './actions';
+import { SHARED_ERROR_LABELS } from '../../error-labels';
+
+const ERROR_LABELS: Record<string, string> = {
+  ...SHARED_ERROR_LABELS,
+  invalid_fire_at: '每日采集时间不合法（使用 24 小时制，如 22:00）',
+  invalid_webhook_url: 'Webhook URL 需以 http:// 或 https:// 开头',
+  invalid_interval: '轮询间隔需为 50–60000 之间的整数毫秒',
+};
 
 export interface SettingsFormProps {
   defaults: {
@@ -24,7 +32,7 @@ export function SettingsForm({ defaults }: SettingsFormProps) {
     startTransition(async () => {
       try {
         const r = await saveSettingsAction(formData);
-        if (!r.ok) setError(r.error);
+        if (!r.ok) setError(ERROR_LABELS[r.error] ?? ERROR_LABELS.unknown!);
         else setSaved(true);
       } catch (actionError) {
         console.error('[ui] 操作请求失败：', actionError);

@@ -4,6 +4,16 @@ import { useState, useTransition } from 'react';
 import { saveWecomChannelsAction, sendWecomChannelTestAction } from './actions';
 import { NOTIFY_EVENTS, NOTIFY_EVENT_LABELS } from '../../../../src/lib/notify/types';
 import type { NotifyEvent, WecomChannel } from '../../../../src/lib/notify/types';
+import { SHARED_ERROR_LABELS } from '../../error-labels';
+
+const ERROR_LABELS: Record<string, string> = {
+  ...SHARED_ERROR_LABELS,
+  invalid_payload: '频道配置格式不正确，请刷新页面重试',
+  too_many_channels: '频道数量超出上限',
+  invalid_channel: '有频道的名称或 Webhook 地址不合法（需以 http:// 或 https:// 开头）',
+  no_channel: '找不到该频道，请刷新页面后重试',
+  send_failed: '发送失败，请检查 Webhook 地址是否正确',
+};
 
 export interface WecomChannelsProps {
   defaults: WecomChannel[];
@@ -58,7 +68,7 @@ export function WecomChannels({ defaults }: WecomChannelsProps) {
       try {
         const r = await saveWecomChannelsAction(JSON.stringify(channels));
         if (r.ok) setSaved(true);
-        else setError(r.error);
+        else setError(ERROR_LABELS[r.error] ?? ERROR_LABELS.unknown!);
       } catch (actionError) {
         console.error('[ui] 操作请求失败：', actionError);
         setError('请求失败，请稍后重试');
@@ -71,7 +81,7 @@ export function WecomChannels({ defaults }: WecomChannelsProps) {
     startTransition(async () => {
       try {
         const r = await sendWecomChannelTestAction(id);
-        setTestMsg(r.ok ? '测试消息已发送' : `测试失败：${r.error}`);
+        setTestMsg(r.ok ? '测试消息已发送' : `测试失败：${ERROR_LABELS[r.error] ?? ERROR_LABELS.unknown!}`);
       } catch (actionError) {
         console.error('[ui] 操作请求失败：', actionError);
         setTestMsg('请求失败，请稍后重试');

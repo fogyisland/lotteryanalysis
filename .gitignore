@@ -7,7 +7,6 @@ data/*
 !data/models/*
 data/models/history/
 .next/
-.next/standalone/
 *.log
 
 # Lottery data files

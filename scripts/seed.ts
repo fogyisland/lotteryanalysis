@@ -6,8 +6,8 @@
 // 全部幂等，老库上跑也安全。
 import { loadEnvFiles } from '../src/lib/mcp/load-env';
 
-// 服务器上的配置在 /var/lib/lottery/lottery.env（systemd 的 EnvironmentFile），
-// 应用目录里没有 .env.local —— 没有这一步，手工跑会连不上库。
+// 服务器上的配置在应用目录的 .env（或旧部署的 /var/lib/lottery/lottery.env），
+// 应用目录里可能没有 .env.local —— 没有这一步，手工跑会连不上库。
 loadEnvFiles();
 
 import { ensureSchema, pool } from '../src/lib/db/client';

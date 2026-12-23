@@ -16,7 +16,7 @@ import { modelFilesPresent } from '../src/lib/predict/model-versions';
 import { readTrainingMeta } from '../src/lib/predict/tf';
 import { pool } from '../src/lib/db/client';
 
-// 服务器上跑时，数据库配置在配置文件里（systemd 的 EnvironmentFile / .env），
+// 服务器上跑时，数据库配置在应用目录的 .env 里（LOTTERY_ENV_FILE 优先），
 // 脚本不经过 Next.js —— 必须自己把配置读进 process.env。
 loadEnvFiles();
 

@@ -516,6 +516,83 @@ describe('补分锚点：target_issue 优先', () => {
     });
   });
 
+  it('目标期还没入库 → 保持待开奖，不拿别的期打分', async () => {
+    const pool = getTestPool();
+    const { evaluatePendingPredictions } = await import('../../src/lib/predict/version-eval');
+    await seedCatchUpDraws();
+    await pool.query(
+      `INSERT INTO model_predictions
+         (game_code, version, is_current, predicted_at, top_combos, special_picks, target_issue)
+       VALUES('ssq', 'v-pending', 0, '2026-12-15 09:30:57', ?, ?, '2026145')`,
+      [JSON.stringify([[10, 13, 20, 21, 22, 23]]), JSON.stringify([8])],
+    );
+
+    expect(await evaluatePendingPredictions(pool, 'ssq')).toBe(0);
+    const [rows] = await pool.query(
+      `SELECT issue, hits, scored_at FROM model_predictions WHERE version='v-pending'`,
+    );
+    expect((rows as Array<Record<string, unknown>>)[0]).toMatchObject({
+      issue: null,
+      hits: null,
+      scored_at: null,
+    });
+  });
+
+  it('预测时刻晚于目标期开奖时刻 → 不评分（不把预测前已开出的期当结果）', async () => {
+    const pool = getTestPool();
+    const { evaluatePendingPredictions } = await import('../../src/lib/predict/version-eval');
+    await seedCatchUpDraws();
+    // 双色球 2026-12-15 21:15 开奖；预测发生在 22:00，该期已经开出
+    await pool.query(
+      `INSERT INTO model_predictions
+         (game_code, version, is_current, predicted_at, top_combos, special_picks, target_issue)
+       VALUES('ssq', 'v-after-draw', 0, '2026-12-15 22:00:00', ?, ?, '2026144')`,
+      [JSON.stringify([[10, 13, 20, 21, 22, 23]]), JSON.stringify([8])],
+    );
+
+    expect(await evaluatePendingPredictions(pool, 'ssq')).toBe(0);
+    const [rows] = await pool.query(
+      `SELECT issue, hits, scored_at FROM model_predictions WHERE version='v-after-draw'`,
+    );
+    expect((rows as Array<Record<string, unknown>>)[0]).toMatchObject({
+      issue: null,
+      hits: null,
+      scored_at: null,
+    });
+  });
+
+  it('自愈重算幂等：第二次评测不再改动记录', async () => {
+    const pool = getTestPool();
+    const { evaluatePendingPredictions } = await import('../../src/lib/predict/version-eval');
+    await seedCatchUpDraws();
+    await pool.query(
+      `INSERT INTO model_predictions
+         (game_code, version, is_current, predicted_at, issue, draw_date,
+          top_combos, special_picks, hits, special_hit, scored_at, target_issue)
+       VALUES('ssq', 'v-idem', 0, '2026-12-15 09:30:57', '2026142', '2026-12-10',
+              ?, ?, 0, 0, NOW(), '2026144')`,
+      [JSON.stringify([[10, 13, 20, 21, 22, 23]]), JSON.stringify([8])],
+    );
+
+    expect(await evaluatePendingPredictions(pool, 'ssq')).toBe(1);
+    const [first] = await pool.query(
+      `SELECT issue, draw_date, hits, special_hit, scored_at FROM model_predictions WHERE version='v-idem'`,
+    );
+    const firstRow = (first as Array<Record<string, unknown>>)[0]!;
+
+    expect(await evaluatePendingPredictions(pool, 'ssq')).toBe(0);
+    const [second] = await pool.query(
+      `SELECT issue, draw_date, hits, special_hit, scored_at FROM model_predictions WHERE version='v-idem'`,
+    );
+    expect((second as Array<Record<string, unknown>>)[0]).toMatchObject({
+      issue: '2026144',
+      draw_date: '2026-12-15',
+      hits: 2,
+      special_hit: 1,
+    });
+    expect((second as Array<Record<string, unknown>>)[0]!.scored_at).toEqual(firstRow.scored_at);
+  });
+
   it('没有 target_issue 的老记录不会匹配到预测日之前的开奖', async () => {
     const pool = getTestPool();
     const { evaluatePendingPredictions } = await import('../../src/lib/predict/version-eval');

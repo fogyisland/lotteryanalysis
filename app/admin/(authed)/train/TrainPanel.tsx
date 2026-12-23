@@ -251,7 +251,8 @@ export function TrainPanel({
         setError(errorText(result.error, result.existingJobUuid));
       }
     } catch (requestError) {
-      setError(`请求失败：${requestError instanceof Error ? requestError.message : String(requestError)}`);
+      console.error('[ui] 训练操作请求失败：', requestError);
+      setError('请求失败，请稍后重试');
     } finally {
       setPendingKey(null);
     }
@@ -272,7 +273,8 @@ export function TrainPanel({
         setError(errorText(result.error));
       }
     } catch (requestError) {
-      setError(`请求失败：${requestError instanceof Error ? requestError.message : String(requestError)}`);
+      console.error('[ui] 训练操作请求失败：', requestError);
+      setError('请求失败，请稍后重试');
     } finally {
       setPendingCancel(null);
     }
@@ -311,7 +313,8 @@ export function TrainPanel({
         setError(errorText(result.error));
       }
     } catch (requestError) {
-      setError(`请求失败：${requestError instanceof Error ? requestError.message : String(requestError)}`);
+      console.error('[ui] 训练操作请求失败：', requestError);
+      setError('请求失败，请稍后重试');
     } finally {
       setPendingQueue(null);
     }
@@ -334,7 +337,8 @@ export function TrainPanel({
         setError(errorText(result.error));
       }
     } catch (requestError) {
-      setError(`请求失败：${requestError instanceof Error ? requestError.message : String(requestError)}`);
+      console.error('[ui] 训练操作请求失败：', requestError);
+      setError('请求失败，请稍后重试');
     } finally {
       setPendingQueue(null);
     }

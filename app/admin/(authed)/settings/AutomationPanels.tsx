@@ -209,12 +209,17 @@ function FetchProxyPanel({ defaults }: { defaults: FetchProxyDefaults }) {
     setError(null);
     setNotice(null);
     startTest(async () => {
-      const result = await testFetchProxyAction(payload);
-      if (!result.ok) {
-        setError(`${ERROR_LABELS[result.error] ?? '测试失败'}${result.detail ? `：${result.detail}` : ''}`);
-        return;
+      try {
+        const result = await testFetchProxyAction(payload);
+        if (!result.ok) {
+          setError(`${ERROR_LABELS[result.error] ?? '测试失败'}${result.detail ? `：${result.detail}` : ''}`);
+          return;
+        }
+        setNotice(`代理可用 ✓ ${result.ms} 毫秒 · ${result.sample}`);
+      } catch (actionError) {
+        console.error('[ui] 操作请求失败：', actionError);
+        setError('请求失败，请稍后重试');
       }
-      setNotice(`代理可用 ✓ ${result.ms} 毫秒 · ${result.sample}`);
     });
   };
 
@@ -354,15 +359,20 @@ function RetentionPanel({ defaults }: { defaults: RetentionConfig }) {
     setError(null);
     setNotice(null);
     startCleanup(async () => {
-      const result = await cleanupNowAction();
-      if (!result.ok) {
-        setError(ERROR_LABELS[result.error] ?? '操作失败，请稍后重试');
-        return;
+      try {
+        const result = await cleanupNowAction();
+        if (!result.ok) {
+          setError(ERROR_LABELS[result.error] ?? '操作失败，请稍后重试');
+          return;
+        }
+        setNotice(
+          `清理完成：登录记录 ${result.loginAttempts} 条，日志 ${result.logFiles} 个（释放 ${formatBytes(result.freedBytes)}），任务 ${result.jobs} 条`,
+        );
+        router.refresh();
+      } catch (actionError) {
+        console.error('[ui] 操作请求失败：', actionError);
+        setError('请求失败，请稍后重试');
       }
-      setNotice(
-        `清理完成：登录记录 ${result.loginAttempts} 条，日志 ${result.logFiles} 个（释放 ${formatBytes(result.freedBytes)}），任务 ${result.jobs} 条`,
-      );
-      router.refresh();
     });
   };
 
@@ -461,13 +471,18 @@ function BackupSchedulePanel({ defaults }: { defaults: BackupScheduleConfig }) {
     setError(null);
     setNotice(null);
     startBackup(async () => {
-      const result = await backupNowAction();
-      if (!result.ok) {
-        setError(ERROR_LABELS[result.error] ?? '操作失败，请稍后重试');
-        return;
+      try {
+        const result = await backupNowAction();
+        if (!result.ok) {
+          setError(ERROR_LABELS[result.error] ?? '操作失败，请稍后重试');
+          return;
+        }
+        setNotice(`备份已生成：${result.name}（${formatBytes(result.bytes)}）`);
+        router.refresh();
+      } catch (actionError) {
+        console.error('[ui] 操作请求失败：', actionError);
+        setError('请求失败，请稍后重试');
       }
-      setNotice(`备份已生成：${result.name}（${formatBytes(result.bytes)}）`);
-      router.refresh();
     });
   };
 

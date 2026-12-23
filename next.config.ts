@@ -63,11 +63,12 @@ const nextConfig: NextConfig = {
   serverExternalPackages: ['@tensorflow/tfjs-node'],
   // 跳过构建期的**类型检查**。
   //
-  // 为什么：服务器用 `npm ci --omit=optional` 部署（不装 tfjs-node 原生后端，
-  // 换 0 漏洞 + 少 390 MB），而 **TypeScript 7 是原生（Go）实现，它的平台
-  // 二进制（@typescript/typescript-linux-x64 等）也是 optionalDependencies**
-  // —— `--omit=optional` 会把它们一起跳过，于是构建期跑 tsc 时报
-  // 「Unable to resolve @typescript/typescript-linux-x64」，**整个 build 失败**。
+  // 为什么：服务器用 `npm ci --omit=optional` 部署，而 **TypeScript 7 是原生
+  // （Go）实现，它的平台二进制（@typescript/typescript-linux-x64 等）也是
+  // optionalDependencies** —— `--omit=optional` 会把它们一起跳过，于是构建期
+  // 跑 tsc 时报「Unable to resolve @typescript/typescript-linux-x64」，
+  // **整个 build 失败**。（tfjs-node 原生后端另由 scripts/install-tfjs-node.sh
+  // 在 npm ci 之后、build 之前单独安装。）
   //
   // 类型检查本来就该在**本地**做：交付包的质量门禁（scripts/copy-to-up.py）
   // 已经跑过 `npx tsc --noEmit`（TS 7 原生实现，2.4 秒）+ 全量单测 + build，

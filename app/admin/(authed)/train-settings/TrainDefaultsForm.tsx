@@ -64,7 +64,8 @@ export function TrainDefaultsForm({
         setError(ERROR_LABELS[result.error] ?? ERROR_LABELS.unknown!);
       }
     } catch (requestError) {
-      setError(`请求失败：${requestError instanceof Error ? requestError.message : String(requestError)}`);
+      console.error('[ui] 训练默认设置请求失败：', requestError);
+      setError('请求失败，请稍后重试');
     } finally {
       setPending(false);
     }

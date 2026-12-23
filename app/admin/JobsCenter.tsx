@@ -114,49 +114,83 @@ export function JobsCenter({
 
   const onCancel = (jobUuid: string) => {
     if (!confirm(`确认取消任务 ${jobUuid.slice(0, 8)}？`)) return;
+    setErr(null);
+    setCleanupError(null);
+    setCleanupNotice(null);
     startRowAction(async () => {
-      const result = await cancelJobAction(jobUuid);
-      if (!result.ok) setErr(result.error);
-      router.refresh();
+      try {
+        const result = await cancelJobAction(jobUuid);
+        if (!result.ok) {
+          setErr(result.error);
+          return;
+        }
+        router.refresh();
+      } catch (actionError) {
+        console.error('[ui] 操作请求失败：', actionError);
+        setCleanupError('请求失败，请稍后重试');
+      }
     });
   };
 
   const onRollback = (jobUuid: string) => {
     if (!confirm(`确认回滚任务 ${jobUuid.slice(0, 8)}？将删除该批次写入的所有开奖记录。`)) return;
+    setErr(null);
+    setCleanupError(null);
+    setCleanupNotice(null);
     startRowAction(async () => {
-      const result = await rollbackJobAction(jobUuid);
-      if (!result.ok) setErr(result.error);
-      router.refresh();
+      try {
+        const result = await rollbackJobAction(jobUuid);
+        if (!result.ok) {
+          setErr(result.error);
+          return;
+        }
+        router.refresh();
+      } catch (actionError) {
+        console.error('[ui] 操作请求失败：', actionError);
+        setCleanupError('请求失败，请稍后重试');
+      }
     });
   };
 
   const onRerun = (job: Job) => {
     if (!confirm(`重跑失败任务 ${job.jobUuid.slice(0, 8)}（彩种 ${job.gameCode}）？将按当前采集范围重新抓取。`)) return;
+    setErr(null);
     setCleanupError(null);
     setCleanupNotice(null);
     startRowAction(async () => {
-      const result = await rerunFailedJobAction(job.jobUuid);
-      if (!result.ok) {
-        setCleanupError(RERUN_ERROR_LABELS[result.error] ?? '重跑失败');
-        return;
+      try {
+        const result = await rerunFailedJobAction(job.jobUuid);
+        if (!result.ok) {
+          setCleanupError(RERUN_ERROR_LABELS[result.error] ?? '重跑失败');
+          return;
+        }
+        setCleanupNotice(`已重新提交任务 ${result.jobUuid.slice(0, 8)}`);
+        router.refresh();
+      } catch (actionError) {
+        console.error('[ui] 操作请求失败：', actionError);
+        setCleanupError('请求失败，请稍后重试');
       }
-      setCleanupNotice(`已重新提交任务 ${result.jobUuid.slice(0, 8)}`);
-      router.refresh();
     });
   };
 
   const onCleanup = () => {
     if (!confirm('清理 7 天前已结束的任务记录？开奖数据不会受影响。')) return;
+    setErr(null);
     setCleanupError(null);
     setCleanupNotice(null);
     startCleanup(async () => {
-      const result = await cleanupFinishedJobsAction(7);
-      if (!result.ok) {
-        setCleanupError(CLEANUP_ERROR_LABELS[result.error] ?? '清理失败');
-      } else {
-        setCleanupNotice(`已清理 ${result.deleted} 条历史任务`);
+      try {
+        const result = await cleanupFinishedJobsAction(7);
+        if (!result.ok) {
+          setCleanupError(CLEANUP_ERROR_LABELS[result.error] ?? '清理失败');
+        } else {
+          setCleanupNotice(`已清理 ${result.deleted} 条历史任务`);
+        }
+        router.refresh();
+      } catch (actionError) {
+        console.error('[ui] 操作请求失败：', actionError);
+        setCleanupError('请求失败，请稍后重试');
       }
-      router.refresh();
     });
   };
 

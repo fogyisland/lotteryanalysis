@@ -80,7 +80,7 @@ describe('loadEnvFiles', () => {
     expect(process.env.LT_TEST_C).toBe('from-env-file');
   });
 
-  it('.env.local 优先于 LOTTERY_ENV_FILE（开发机本地覆盖）', () => {
+  it('LOTTERY_ENV_FILE 优先于 .env.local（与 setup-config 的 envFilePath 一致）', () => {
     const envFile = join(tmp, 'lottery.env');
     writeFileSync(envFile, 'LT_TEST_D=from-env-file\n');
     writeFileSync(join(tmp, '.env.local'), 'LT_TEST_D=local\n');
@@ -88,6 +88,6 @@ describe('loadEnvFiles', () => {
     remember('LOTTERY_ENV_FILE');
     process.env.LOTTERY_ENV_FILE = envFile;
     loadEnvFiles(tmp);
-    expect(process.env.LT_TEST_D).toBe('local');
+    expect(process.env.LT_TEST_D).toBe('from-env-file');
   });
 });

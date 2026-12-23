@@ -54,23 +54,54 @@ export class HttpError extends Error {}
  * 只取 `error.message` 的话，日志与后台「测试代理」只会显示一句 `fetch failed`，
  * 分不清是认证失败、代理连不上，还是代理自己出不去。
  */
+function describeSingleError(value: unknown): string {
+  if (value instanceof Error) return value.message;
+  if (typeof value === 'string') return value;
+  if (value && typeof value === 'object') {
+    const obj = value as { message?: unknown; code?: unknown };
+    if (typeof obj.message === 'string' && obj.message.trim()) return obj.message;
+    if (typeof obj.code === 'string' && obj.code.trim()) return obj.code;
+    try {
+      return JSON.stringify(value);
+    } catch {
+      return String(value);
+    }
+  }
+  return String(value);
+}
+
 export function describeFetchError(error: unknown): string {
   const messages: string[] = [];
-  let current: unknown = error;
-  for (let depth = 0; depth < 6 && current !== undefined && current !== null; depth++) {
-    const raw = current instanceof Error ? current.message : String(current);
-    const trimmed = raw.trim();
+  const push = (text: string): void => {
+    const trimmed = text.trim();
     if (trimmed && !messages.includes(trimmed)) messages.push(trimmed);
-    current = current instanceof Error
-      ? (current as Error & { cause?: unknown }).cause
-      : undefined;
-  }
+  };
+  const walk = (current: unknown, depth: number): void => {
+    if (current === undefined || current === null || depth > 6) return;
+    if (current instanceof AggregateError && Array.isArray(current.errors)) {
+      push(describeSingleError(current));
+      for (const item of current.errors) walk(item, depth + 1);
+      return;
+    }
+    push(describeSingleError(current));
+    if (typeof current === 'object') {
+      const cause = (current as { cause?: unknown }).cause;
+      if (cause !== undefined) walk(cause, depth + 1);
+    }
+  };
+  walk(error, 0);
   return messages.join(' → ') || '未知错误';
 }
 
-/** 错误链里是否包含代理认证失败（HTTP 407）。 */
+/**
+ * 错误链里是否包含代理认证失败（HTTP 407）。
+ *
+ * 限定在「代理语境」：undici 的隧道错误是 `Proxy response (407) !== 200 when
+ * HTTP Tunneling`，代理直接回 HTTP 响应时是 `HTTP 407`。避免误命中其他恰好
+ * 带 "(407)" 的文本。
+ */
 export function isProxyAuthFailure(error: unknown): boolean {
-  return /\(407\)|HTTP 407|proxy authentication required/i.test(describeFetchError(error));
+  return /proxy[^\n]*\(?407\)?|proxy authentication required|HTTP 407/i.test(describeFetchError(error));
 }
 
 /**
@@ -202,6 +233,7 @@ async function request(
   referer: string,
   scope: ProxyScope,
   timeoutMs: number = DEFAULT_HTTP_TIMEOUT_MS,
+  proxyOverride?: string | null,
 ): Promise<FetchOutcome> {
   const headers: Record<string, string> = {
     'User-Agent': UA,
@@ -210,10 +242,29 @@ async function request(
   };
   const signal = AbortSignal.timeout(timeoutMs);
 
-  const proxy = scopeUsesProxy(scope) ? getFetchProxy() : null;
+  const isOverride = proxyOverride !== undefined;
+  const proxy = isOverride
+    ? (proxyOverride ?? null)
+    : (scopeUsesProxy(scope) ? getFetchProxy() : null);
   if (!proxy) {
     const res = await fetch(url, { headers, signal });
     return { ok: res.ok, status: res.status, text: await res.text() };
+  }
+
+  if (isOverride) {
+    // 一次性代理（后台「测试代理」用）：不碰全局状态，避免并发请求走错代理
+    // 或把环境变量固化成显式设置。用完即关。
+    const agent = new ProxyAgent(proxy);
+    try {
+      const res = await undiciFetch(url, { headers, dispatcher: agent, signal });
+      return { ok: res.ok, status: res.status, text: await res.text() };
+    } finally {
+      try {
+        await agent.close();
+      } catch {
+        // 关不掉也无所谓：进程退出时会被回收
+      }
+    }
   }
 
   const state = proxyState();
@@ -268,12 +319,13 @@ export async function fetchJson(
   referer: string,
   attempts = 3,
   scope: ProxyScope = 'collect',
+  proxyOverride?: string | null,
 ): Promise<unknown> {
   let lastError: unknown;
 
   for (let attempt = 1; attempt <= attempts; attempt++) {
     try {
-      const res = await request(url, referer, scope);
+      const res = await request(url, referer, scope, DEFAULT_HTTP_TIMEOUT_MS, proxyOverride);
 
       if (!res.ok) throw new HttpError(`HTTP ${res.status}`);
 
@@ -287,6 +339,8 @@ export async function fetchJson(
       }
     } catch (err) {
       lastError = err;
+      // 407 认证失败重试多少次都是同样结果，白等还多打日志
+      if (isProxyAuthFailure(err)) break;
       if (attempt < attempts) {
         await sleep(DEFAULT_DELAY_MS * 2 ** attempt);
       }
@@ -330,6 +384,7 @@ export async function fetchJsonp(
       }
     } catch (err) {
       lastError = err;
+      if (isProxyAuthFailure(err)) break;
       if (attempt < attempts) {
         await sleep(DEFAULT_DELAY_MS * 2 ** attempt);
       }

@@ -7,9 +7,9 @@
 //   1. 预测（runPredict）时，除了当前模型，还用每个历史版本各跑一次，
 //      把「该版本自己的逐号概率分布」和推荐组合写进 model_predictions
 //      （此时还没开奖，命中数与 Brier 分为空）。
-//   2. 采集到新一期开奖后，evaluatePendingPredictions 把「预测时间之后的第一期」
-//      找出来，用真实号码给这些预测打分（主号命中个数、特别号是否命中、
-//      Brier 校准分）。
+//   2. 采集到新一期开奖后，evaluatePendingPredictions 把每条预测按 target_issue
+//      （没有时退回「预测日之后的第一期」）找出来，用真实号码给这些预测打分
+//      （主号命中个数、特别号是否命中、Brier 校准分）。
 //   3. getModelLeaderboard 按版本聚合 → 排行榜（主排序是 Brier 校准分）。
 //
 // 为什么要有 Brier：命中个数是 0/1 事件的离散统计，样本少时噪声极大。
@@ -35,6 +35,7 @@ import {
 import { listModelVersions, type ModelZone } from './model-paths';
 import { normalizeLogits, scoreShape, straightHitCount, brierScoreShaped } from './shape';
 import { GAME_META } from './game-meta';
+import { getGameDefinition } from '../lottery/catalog';
 import { multisetHitCount } from './match';
 import type { GameCode } from '../../../app/lib/games';
 import type { PlayMode } from './types';
@@ -338,7 +339,7 @@ interface PendingPrediction {
   id: number;
   version: string;
   is_current: number;
-  predicted_at: string;
+  predicted_at: string | Date;
   top_combos: string;
   special_picks: string | null;
   probabilities: string | null;
@@ -350,13 +351,17 @@ interface DrawRow {
   draw_date: string;
   numbers_main: string;
   numbers_special: string;
-  fetched_at: string;
+}
+
+function parseLocalDate(value: string | Date): Date | null {
+  const date = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
 }
 
 /** 本地时区的 "YYYY-MM-DD"（predicted_at 是本地时间，draw_date 也是日期串）。 */
 function localDateKey(value: string | Date): string {
-  const date = value instanceof Date ? value : new Date(value);
-  if (Number.isNaN(date.getTime())) return '';
+  const date = parseLocalDate(value);
+  if (!date) return '';
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
@@ -364,6 +369,14 @@ function localDateKey(value: string | Date): string {
 /** 只取日期部分，兼容带时间的脏值。 */
 function drawDateKey(draw: DrawRow): string {
   return String(draw.draw_date).slice(0, 10);
+}
+
+/** 某期开奖的实际开奖时刻（本地时区）。 */
+function drawMomentOf(draw: DrawRow, drawTime: string): Date | null {
+  const [year, month, day] = drawDateKey(draw).split('-').map(Number);
+  const [hh, mm] = drawTime.split(':').map(Number);
+  if (![year, month, day, hh, mm].every((n) => n !== undefined && Number.isFinite(n))) return null;
+  return new Date(year!, month! - 1, day!, hh!, mm!, 0, 0);
 }
 
 /**
@@ -400,7 +413,7 @@ export async function evaluatePendingPredictions(db: Db, gameCode: GameCode): Pr
   if (pending.length === 0) return 0;
 
   const [drawRows] = await db.query(
-    `SELECT issue, draw_date, numbers_main, numbers_special, fetched_at
+    `SELECT issue, draw_date, numbers_main, numbers_special
        FROM draws
       WHERE game_code = ?
       ORDER BY draw_date ASC`,
@@ -409,6 +422,7 @@ export async function evaluatePendingPredictions(db: Db, gameCode: GameCode): Pr
   const draws = drawRows as DrawRow[];
   if (draws.length === 0) return 0;
   const drawsByIssue = new Map(draws.map((draw) => [draw.issue, draw]));
+  const drawTime = getGameDefinition(gameCode)?.drawSchedule.drawTime ?? null;
 
   let scored = 0;
   for (const prediction of pending) {
@@ -420,13 +434,22 @@ export async function evaluatePendingPredictions(db: Db, gameCode: GameCode): Pr
     // 还会挤到同一期里互相覆盖 —— 界面上那几期就「消失」了。
     //
     // 没有 target_issue 的老记录才退回按开奖日期找：预测当天或之后的第一期。
-    const predictedDate = localDateKey(prediction.predicted_at);
+    const predictedAt = parseLocalDate(prediction.predicted_at);
+    if (!predictedAt) continue;
+    const predictedDate = localDateKey(predictedAt);
     const target = prediction.target_issue
       ? drawsByIssue.get(prediction.target_issue)
       : draws.find((draw) => drawDateKey(draw) >= predictedDate);
     if (!target) continue; // 还没开奖，等下一轮
-    // 目标期不可能早于预测日（防脏数据 / 记错的目标期把结果改坏）
-    if (predictedDate && drawDateKey(target) < predictedDate) continue;
+    // 目标期必须**确实在预测之后开奖**：期号推算可能因未采集的当期而偏差，
+    // 不能拿预测之前（或同一时刻）已开出的期给预测打分 —— 那会把原本正确
+    // 的记录自愈成错误分数。
+    if (drawTime) {
+      const moment = drawMomentOf(target, drawTime);
+      if (!moment || moment.getTime() <= predictedAt.getTime()) continue;
+    } else if (drawDateKey(target) < predictedDate) {
+      continue;
+    }
 
     const actualMain = parseNumbers(target.numbers_main);
     const actualSpecial = parseNumbers(target.numbers_special);

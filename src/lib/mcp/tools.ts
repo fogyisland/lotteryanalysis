@@ -13,6 +13,12 @@ import { notifyManual } from '../notify/dispatch';
 import { getDataShards, getShardOfDraw, type ShardId } from '../lottery/shards';
 import type { GameCode } from '../../../app/lib/games';
 
+/**
+ * 面向 MCP 客户端的业务错误（参数不合法、期号不存在等）：消息可以直接返回。
+ * 其它未预期异常（SQL、文件系统等）不应把原文暴露给客户端。
+ */
+export class McpUserError extends Error {}
+
 export interface DrawSummary {
   issue: string;
   drawDate: string;
@@ -35,7 +41,7 @@ interface DrawRow {
 
 function assertGameCode(gameCode: string): GameCode {
   if (!GAME_META[gameCode as GameCode]) {
-    throw new Error(
+    throw new McpUserError(
       `未知彩种 "${gameCode}"。可选：${Object.keys(GAME_META).join(', ')}`,
     );
   }
@@ -139,7 +145,7 @@ export async function getDraw(gameCode: string, issue: string, db: Db = pool) {
   );
   const draw = (drawRows as DrawRow[])[0];
   if (!draw) {
-    throw new Error(`未找到 ${code} 第 ${issue} 期。请用 lottery_get_latest_draws 确认期号格式。`);
+    throw new McpUserError(`未找到 ${code} 第 ${issue} 期。请用 lottery_get_latest_draws 确认期号格式。`);
   }
   const [tierRows] = await db.query(
     `SELECT tier_key, tier_label, \`tier_order\`, winner_count, prize_per_bet, total_prize
@@ -213,7 +219,7 @@ export async function predict(gameCode: string, topN = 5, db: Db = pool) {
     topN,
   });
   if (!resp.ok) {
-    throw new Error(
+    throw new McpUserError(
       `预测失败（${resp.error}）。历史数据不足 10 期时无法预测，请先运行 lottery_trigger_collection。`,
     );
   }

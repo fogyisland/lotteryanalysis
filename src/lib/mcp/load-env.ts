@@ -6,8 +6,9 @@
 // - 支持 # 注释行、双/单引号包裹的值
 // - 非引号值剥离行内注释（`KEY=value  # 说明` → `value`）
 //
-// 加载顺序：`.env.local` → `LOTTERY_ENV_FILE` → `.env`。
-// 中间那个是显式指定的配置文件（与 setup-config.ts 写配置的位置一致）。
+// 加载顺序：`LOTTERY_ENV_FILE` → `.env.local` → `.env`。
+// 与 setup-config.ts 的 envFilePath() 一致：显式指定的配置文件优先级最高
+// （向导写配置的位置），其次是本地覆盖，最后是 `.env`。
 // 这样 SSH 手工跑的 `npm run train:lstm` 也能读到同一份配置。
 // 另外保留旧部署的 `/var/lib/lottery/lottery.env` 作为兜底（不存在就跳过）。
 
@@ -37,14 +38,15 @@ export const PLATFORM_ENV_FILE = '/var/lib/lottery/lottery.env';
 /**
  * 加载环境变量文件，不覆盖已存在的变量。
  *
- * 依次尝试：`<cwd>/.env.local` → `LOTTERY_ENV_FILE` 指向的文件 → `<cwd>/.env`
+ * 依次尝试：`LOTTERY_ENV_FILE` 指向的文件 → `<cwd>/.env.local` → `<cwd>/.env`
  * → 旧部署约定位置（`/var/lib/lottery/lottery.env`）。
  * 变量已存在于 process.env 的一律不覆盖（shell 注入的优先）。
  */
 export function loadEnvFiles(cwd: string = process.cwd()): void {
-  const candidates: string[] = [join(cwd, '.env.local')];
+  const candidates: string[] = [];
   const override = process.env.LOTTERY_ENV_FILE;
   if (override && override.trim() !== '') candidates.push(override);
+  candidates.push(join(cwd, '.env.local'));
   candidates.push(join(cwd, '.env'));
   candidates.push(PLATFORM_ENV_FILE);
 

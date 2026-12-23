@@ -1,6 +1,6 @@
 'use client';
 
-import { Fragment, useCallback, useMemo, useState, useTransition } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState, useTransition } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import type { AdminDrawRow } from '../lib/admin-data';
@@ -77,6 +77,11 @@ export function DrawsManager({
   const [notice, setNotice] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
+  // 翻页 / 换筛选后 draws 变了：清空旧页的选择，避免「选中数」与实际提交不一致
+  useEffect(() => {
+    setSelected(new Set());
+  }, [draws]);
+
   const gameName = useMemo(() => new Map(games.map((game) => [game.code, game.name])), [games]);
   const legacyBefore = useMemo(
     () => new Map(legacyBoundaries.map((b) => [b.code, b.legacyBefore])),
@@ -111,10 +116,7 @@ export function DrawsManager({
   };
 
   const toggleAll = () => {
-    setSelected((prev) => {
-      if (prev.size >= draws.length) return new Set();
-      return new Set(draws.map(drawKey));
-    });
+    setSelected(allSelected ? new Set() : new Set(draws.map(drawKey)));
   };
 
   const selectedTargets = useMemo(
@@ -123,8 +125,8 @@ export function DrawsManager({
   );
 
   const onBatchDelete = () => {
-    if (selected.size === 0) return;
-    if (!confirm(`确认删除选中的 ${selected.size} 期开奖？关联的奖级与中奖地区会一并删除，且无法撤销。`)) return;
+    if (selectedTargets.length === 0) return;
+    if (!confirm(`确认删除选中的 ${selectedTargets.length} 期开奖？关联的奖级与中奖地区会一并删除，且无法撤销。`)) return;
     setError(null);
     setNotice(null);
     startTransition(async () => {
@@ -185,9 +187,9 @@ export function DrawsManager({
             type="button"
             className="btn btn-collect btn-danger"
             onClick={onBatchDelete}
-            disabled={isPending || selected.size === 0}
+            disabled={isPending || selectedTargets.length === 0}
           >
-            {isPending ? '处理中…' : `批量删除${selected.size > 0 ? `（${selected.size}）` : ''}`}
+            {isPending ? '处理中…' : `批量删除${selectedTargets.length > 0 ? `（${selectedTargets.length}）` : ''}`}
           </button>
           <a className="btn" href={exportHref} download>
             导出当前筛选 CSV

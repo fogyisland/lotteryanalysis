@@ -128,7 +128,8 @@ export function TrainPlanEditor({
         setError(ERROR_MESSAGES[result.error] ?? ERROR_MESSAGES.unknown);
       }
     } catch (requestError) {
-      setError(`请求失败：${requestError instanceof Error ? requestError.message : String(requestError)}`);
+      console.error('[ui] 训练预设请求失败：', requestError);
+      setError('请求失败，请稍后重试');
     } finally {
       setPending(null);
     }
@@ -148,7 +149,8 @@ export function TrainPlanEditor({
         setError(ERROR_MESSAGES[result.error] ?? ERROR_MESSAGES.unknown);
       }
     } catch (requestError) {
-      setError(`请求失败：${requestError instanceof Error ? requestError.message : String(requestError)}`);
+      console.error('[ui] 训练预设请求失败：', requestError);
+      setError('请求失败，请稍后重试');
     } finally {
       setPending(null);
     }

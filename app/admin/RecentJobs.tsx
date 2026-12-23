@@ -15,6 +15,7 @@ export function RecentJobs({ jobs }: { jobs: Job[] }) {
   const router = useRouter();
   const [, startTransition] = useTransition();
   const [err, setErr] = useState<CollectError | null>(null);
+  const [requestError, setRequestError] = useState<string | null>(null);
 
   useEffect(() => {
     const hasRunning = jobs.some(j => j.status === 'running' || j.status === 'pending');
@@ -25,28 +26,38 @@ export function RecentJobs({ jobs }: { jobs: Job[] }) {
 
   const onCancel = (jobUuid: string) => {
     if (!confirm(`确认取消 job ${jobUuid}？`)) return;
+    setErr(null);
+    setRequestError(null);
     startTransition(async () => {
       try {
         const r = await cancelJobAction(jobUuid);
-        if (!r.ok) setErr(r.error);
+        if (!r.ok) {
+          setErr(r.error);
+          return;
+        }
         router.refresh();
       } catch (actionError) {
         console.error('[ui] 操作请求失败：', actionError);
-        alert('请求失败，请稍后重试');
+        setRequestError('请求失败，请稍后重试');
       }
     });
   };
 
   const onRollback = (jobUuid: string) => {
     if (!confirm(`确认回滚 job ${jobUuid}？将删除该批次所有 draws。`)) return;
+    setErr(null);
+    setRequestError(null);
     startTransition(async () => {
       try {
         const r = await rollbackJobAction(jobUuid);
-        if (!r.ok) setErr(r.error);
+        if (!r.ok) {
+          setErr(r.error);
+          return;
+        }
         router.refresh();
       } catch (actionError) {
         console.error('[ui] 操作请求失败：', actionError);
-        alert('请求失败，请稍后重试');
+        setRequestError('请求失败，请稍后重试');
       }
     });
   };
@@ -65,7 +76,8 @@ export function RecentJobs({ jobs }: { jobs: Job[] }) {
       <div className="section-heading">
         <div><h3>最近任务</h3><p>运行中的任务每 5 秒自动刷新一次</p></div>
       </div>
-      {err && <p className="collect-error">{collectErrorMessage(err)}</p>}
+      {err && <p className="collect-error" role="alert">{collectErrorMessage(err)}</p>}
+      {requestError && <p className="collect-error" role="alert">{requestError}</p>}
       <div className="table-wrap">
         <table className="draws table-cards">
           <thead>

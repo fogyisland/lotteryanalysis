@@ -10,7 +10,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import {
   listGames, getLatestDraws, getDraw, analyzeFrequency,
-  predict, triggerCollection, getJobs, sendWecomNotification,
+  predict, triggerCollection, getJobs, sendWecomNotification, McpUserError,
 } from './tools';
 import { pool } from '../db/client';
 import { type McpScope } from './scopes';
@@ -22,10 +22,18 @@ function ok(data: unknown) {
 }
 
 function fail(e: unknown) {
-  const message = e instanceof Error ? e.message : String(e);
+  // 业务错误（参数/期号不对）可以把消息给客户端；未预期异常只写服务端日志，
+  // 不把 SQL / 文件路径等内部细节返回给 MCP 客户端。
+  if (e instanceof McpUserError) {
+    return {
+      isError: true,
+      content: [{ type: 'text' as const, text: `Error: ${e.message}` }],
+    };
+  }
+  console.error('[mcp] 工具执行失败：', e);
   return {
     isError: true,
-    content: [{ type: 'text' as const, text: `Error: ${message}` }],
+    content: [{ type: 'text' as const, text: 'Error: 内部错误，请稍后重试或查看服务端日志。' }],
   };
 }
 

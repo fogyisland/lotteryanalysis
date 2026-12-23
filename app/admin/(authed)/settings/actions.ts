@@ -23,7 +23,7 @@ import type {
   BackupScheduleConfig, CollectConfig, RetentionConfig, SmtpConfig,
 } from '../../../../src/lib/settings';
 import {
-  fetchJson, setFetchProxy, getFetchProxy, closeFetchProxy, setProxyScopes, getProxyScopes,
+  fetchJson, setFetchProxy, setProxyScopes,
   describeFetchError, isProxyAuthFailure,
 } from '../../../../src/lib/http';
 import {
@@ -330,8 +330,10 @@ export async function saveFetchProxyAction(input: {
   }
 
   const username = String(input.username ?? '').trim();
+  // 地址清空但还留着用户名：不能静默丢掉认证信息，也不能拼出没有主机的地址
+  if (username && !base) return { ok: false, error: 'invalid_proxy' };
   const password = await resolveProxyPassword(username, String(input.password ?? ''));
-  const proxy = username ? buildProxyUrl(base ?? '', username, password) : base;
+  const proxy = username && base ? buildProxyUrl(base, username, password) : base;
   const scopes = normalizeProxyScopes(input.scopes);
 
   try {
@@ -373,7 +375,14 @@ async function resolveProxyPassword(username: string, submitted: string): Promis
     const current = await getProxyConfig(pool);
     const stored = splitProxyCredentials(current.url);
     if (stored.username !== username || !stored.hasPassword || !current.url) return '';
-    return decodeURIComponent(new URL(current.url).password);
+    const raw = new URL(current.url).password;
+    // 历史脏数据里的裸 `%` 会让 decodeURIComponent 抛错：失败时退回原值，
+    // 不要整个 catch 成空串把已存密码清掉。
+    try {
+      return decodeURIComponent(raw);
+    } catch {
+      return raw;
+    }
   } catch {
     return '';
   }
@@ -413,22 +422,17 @@ export async function testFetchProxyAction(input: {
   const password = await resolveProxyPassword(username, String(input.password ?? ''));
   const proxy = username ? buildProxyUrl(base, username, password) : base;
 
-  const previousUrl = getFetchProxy();
-  const previousScopes = getProxyScopes();
   const started = Date.now();
   try {
-    setFetchProxy(proxy);
-    // 测试时强制把「采集」这一项打开 —— 不然用户勾的只是「通知」，
-    // 点测试却什么都没测到。
-    setProxyScopes(
-      normalizeProxyScopes([...(input.scopes ?? []), 'collect']),
-    );
     // 探针用福彩官方接口（pageSize=1，返回体很小）：
     // 它需要 Referer 才能返回 JSON，跟真实抓取走的是同一套规则。
     const url =
       'https://www.cwl.gov.cn/cwl_admin/front/cwlkj/search/kjxx/findDrawNotice'
       + '?name=ssq&pageNo=1&pageSize=1&systemType=PC';
-    const payload = await fetchJson(url, 'https://www.cwl.gov.cn/ygkj/wqkjgg/', 1, 'collect');
+    // ⚠ 通过一次性代理参数测试：**不改**进程级全局代理状态，
+    // 避免并发请求（调度器告警 / 另一个管理员的测试）被临时改成测试代理，
+    // 也避免把环境变量里的代理固化成显式设置。
+    const payload = await fetchJson(url, 'https://www.cwl.gov.cn/ygkj/wqkjgg/', 1, 'collect', proxy);
     const ms = Date.now() - started;
     const count = Array.isArray((payload as { result?: unknown[] })?.result)
       ? (payload as { result: unknown[] }).result.length
@@ -458,11 +462,6 @@ export async function testFetchProxyAction(input: {
       };
     }
     return { ok: false, error: 'unreachable', detail };
-  } finally {
-    // 复原：测试用的代理不能留在进程里影响别的请求
-    setFetchProxy(previousUrl);
-    setProxyScopes(previousScopes);
-    await closeFetchProxy();
   }
 }
 

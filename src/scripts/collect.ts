@@ -214,14 +214,13 @@ async function main(): Promise<void> {
     // 那期就永远停在「待开奖」，排行榜与逐期对比都缺一格。这里把补分挂到
     // 采集收尾（每日调度与手动采集都会走到），评测窗口才真正连续。
     // 失败只打日志：补分是附加信息，不能拖垮采集任务。
-    if (newCount > 0) {
-      try {
-        const { evaluatePendingPredictions } = await import('../lib/predict/version-eval');
-        const scored = await evaluatePendingPredictions(pool, source.code as GameCode);
-        if (scored > 0) console.log(`· ${source.name} 已给 ${scored} 条模型版本预测补分`);
-      } catch (error) {
-        console.error(`[!] ${source.code} 模型版本补分失败（不影响采集）：`, error);
-      }
+    // 即使本次没抓到新期也跑一遍：顺手自愈以前错配到旧期的记录。
+    try {
+      const { evaluatePendingPredictions } = await import('../lib/predict/version-eval');
+      const scored = await evaluatePendingPredictions(pool, source.code as GameCode);
+      if (scored > 0) console.log(`· ${source.name} 已补分/重算 ${scored} 条模型版本预测`);
+    } catch (error) {
+      console.error(`[!] ${source.code} 模型版本补分失败（不影响采集）：`, error);
     }
 
     let latest: GameCollectResult['latest'] = null;

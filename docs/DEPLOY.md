@@ -4,7 +4,7 @@
 
 | 方式 | 适用 | 步骤 |
 | --- | --- | --- |
-| **A. 交付包（`Up/`）** | 生产发布、可控的代码快照 | 本地 `npm run pack:up` → tar/scp → 服务器 `npm ci` + `npm run build` |
+| **A. 交付包（`Up/`）** | 生产发布、可控的代码快照 | 本地 `python scripts/copy-to-up.py` → tar/scp → 服务器 `npm ci` → 装 tfjs-node → `npm run build` |
 | **B. 克隆仓库** | 开发机、临时环境 | 服务器 `git clone` + `npm ci` + `npm run build` |
 
 A 方式的**质量门禁在本地**：类型检查 + 单元测试都在打包脚本里跑过，服务器只负责
@@ -27,13 +27,14 @@ UP_DEST=/tmp/up python scripts/copy-to-up.py  # 改目标目录（默认 ./Up）
    （本项目没有 ESLint，所以门禁是这两步；任一步失败就退出，
    `Up/` 保留上一次的好包，不会产出半成品）
 2. 拷白名单到 `Up.staging/`：`app/` `src/` `content/` `deploy/` `docs/`（运维文档）
-   `scripts/`（运维脚本白名单）`data/models/`（已提交的模型拓扑）+ 根配置文件
+   `scripts/`（运维脚本白名单）`data/models/`（仅 README/.gitignore）+ 根配置文件
 3. **包内自检**：必需文件齐全、无测试文件、无 `.env` / `node_modules`、
    `package.json` 可解析且有 `build`/`start`、依赖里有 `tsx`（运行时 spawn 用）
 4. 自检通过才替换：删旧 `Up/` → `Up.staging/` 改名 `Up/`
 
 包内**不含**：测试、密钥、`.next`、`node_modules`、`data/raw`（运行期产生）、
-模型权重 `*.bin`（走「模型导入」ZIP 落盘）。
+模型文件（`*-model.json` 与 `*.bin` 都在 `.gitignore` 里，不进包；服务器上训练或
+用「模型导入」ZIP 落盘）。
 
 上传与部署：
 
@@ -80,10 +81,10 @@ tar -xzf lottery-up-20261213-dbc656c.tar.gz && cp -a Up/. . && rm -rf Up
 # 解包即到位，第 ④ 页会自动找到并导入（不用另外 scp）。
 chown -R lottery:lottery /www/lottery
 
-# 2. 装依赖（纯 JS 后端：0 漏洞、少 390MB）
+# 2. 装依赖（--omit=optional 跳过可选依赖；tfjs-node 由下一步单独安装）
 rm -rf node_modules && sudo -u lottery npm ci --omit=optional
 
-# 2b. 可选：装原生训练后端（训练快 3 倍；需要能连 storage.googleapis.com，
+# 2b. 装原生训练后端（服务器标准配置；需要能连 storage.googleapis.com，
 #     连不上就用脚本的代理/镜像/本地包模式，见「两种训练后端」一节）
 #     ⚠ 必须在 npm run build 之前装（装完再构建）
 sudo -u lottery bash scripts/install-tfjs-node.sh
@@ -93,10 +94,8 @@ sudo -u lottery bash scripts/install-tfjs-node.sh
 #      Cannot find module '@tensorflow/tfjs-node'，页面显示「包已安装但加载失败」）
 sudo -u lottery npm run build
 
-# 3. 纯 JS 后端要手动开训练开关（见下方「两种训练后端」）
-grep -q LOTTERY_ALLOW_SLOW_TRAINING .env || echo "LOTTERY_ALLOW_SLOW_TRAINING=1" >> .env
-
-# 4. 换掉可能公开的密钥（.env.example 的占位串长 40 ≥ 32，会被当合法密钥）
+# 3. 换掉可能公开的密钥（.env.example 的 SESSION_SECRET 留空，/setup 会自动生成；
+#    手工部署时在这里生成一把）
 sed -i "s|^SESSION_SECRET=.*|SESSION_SECRET=$(openssl rand -base64 48)|" /www/lottery/.env
 chmod 600 /www/lottery/.env
 ```
@@ -115,8 +114,10 @@ chmod 600 /www/lottery/.env
 > 取决于启动顺序，最坏情况监听到 3000（和服务器上另一个服务撞端口）。
 > ⚠ **不要设 `LOTTERY_ENV_FILE`** —— 让它用默认（应用目录下的 `.env`），
 > 否则初始化向导会把配置写到别的地方去。
-> ⚠ 纯 JS 后端还要在 `.env` 里加 `LOTTERY_ALLOW_SLOW_TRAINING=1`，
-> 否则训练脚本会直接拒绝（退出码 2）。
+> ⚠ **不要设 `LOTTERY_ALLOW_SLOW_TRAINING=1`** —— 它只用于**显式降级**为纯 JS 后端
+> （会掩盖 tfjs-node 原生 binding 加载失败，训练变慢 3 倍还不报错）。
+> 服务器标准配置是原生后端：装了却用不了时按「原生后端装了却用不了」排查/重装；
+> 只有确认要长期使用纯 JS 后端时才设这个开关（训练脚本否则会拒绝，退出码 2）。
 
 ### 服务器端的两个硬性前提
 
@@ -124,7 +125,9 @@ chmod 600 /www/lottery/.env
 > （只被一次性迁移脚本 scripts/migrate-sqlite-to-mysql.ts 用的旧库工具，
 > 服务器上用不到，省 12 MB，也免得它在没有预编译包时去现场编译）。
 
-1. **默认就是纯 JS 后端** —— `@tensorflow/tfjs-node`（原生训练后端）**不在依赖里**了。
+1. **训练后端：原生（tfjs-node）是服务器标准，纯 JS 是兜底** ——
+   `@tensorflow/tfjs-node` **不在 `package.json` 依赖里**，由
+   `scripts/install-tfjs-node.sh` 单独安装（见上面 2b 步）。
 
    实测数据（同机同数据，Linux）：
 
@@ -136,25 +139,20 @@ chmod 600 /www/lottery/.env
    | 服务器磁盘 | **+390 MB** | 0 |
    | 额外下载 | 30–44 MB，来自 `storage.googleapis.com`（国内常失败） | 无 |
 
-   关键取舍：**推理是每天都在发生的高频操作**（纯 JS 更快），训练是每周一次的
-   低频任务（慢 8.6 小时无所谓，反正「完整重训」本来就跑一整夜）。
+   服务器上**默认按原生后端部署**：训练是整夜的串行任务，原生快 3 倍；
+   推理虽然纯 JS 更快（9.9 ms vs 55.3 ms），但两者对页面来说都无感。
 
-   顺带解决了一个隐患：原生 binding 要从 `storage.googleapis.com` 下载，
-   国内服务器经常失败，而它是 optional 依赖 —— **失败是静默的**
-   （`npm ci` 显示一切正常，训练悄悄退回纯 JS，你根本不知道为什么慢）。
+   **原生后端装不上/用不了时**（连不上 Google CDN、老 glibc、ABI 不匹配…）：
+   先按下面「原生后端装了却用不了」一节排查或换代理/镜像/本地包重装；
+   确认只能用纯 JS 时，它会在加载失败后自动退回纯 JS（功能一致，只是训练慢）。
+   此时训练脚本默认拒绝执行（退出码 2），需要显式在配置文件里加一行：
 
-   **想换回原生后端**（机器能连 Google CDN、且更看重训练速度）时：
-   ```bash
-   npm i @tensorflow/tfjs-node@^4.22.0 --no-save
    ```
-   并把配置里的 `LOTTERY_ALLOW_SLOW_TRAINING=1` 去掉。
+   LOTTERY_ALLOW_SLOW_TRAINING=1
+   ```
 
-   > 用了纯 JS 后端就要开训练开关（否则训练脚本会拒绝，退出码 2）：
-   > 在配置文件里加一行
-   >
-   > ```
-   > LOTTERY_ALLOW_SLOW_TRAINING=1
-   > ```
+   > ⚠ 这个开关**只用于显式降级为纯 JS 后端**，不要在服务器上默认加：
+   > 加了之后原生 binding 坏了也会照常训练（只是慢 3 倍），问题被掩盖。
    >
    > 它是进程级环境变量，后台按钮 spawn 出来的训练子进程会继承它，
    > 所以「手动训练」与「计划训练」两条路径都放行。
@@ -192,14 +190,12 @@ chmod 600 /www/lottery/.env
 
 | 后端 | 装法 | 训练速度 | 推理速度 | 依赖体积 |
 |---|---|---|---|---|
-| **原生**（tfjs-node） | 额外装一次（见下） | **快 3 倍**（100 轮约 30 分钟/彩种） | 55 ms | +390 MB |
-| **纯 JS**（NodeJS 版） | 默认就是 | 慢 3 倍（100 轮约 95 分钟/彩种） | **快 5.6 倍**（9.9 ms） | 0 |
+| **原生**（tfjs-node） | `scripts/install-tfjs-node.sh`（服务器标准，见上） | **快 3 倍**（100 轮约 30 分钟/彩种） | 55 ms | +390 MB |
+| **纯 JS**（NodeJS 版） | 不装原生 / 原生加载失败时自动兜底 | 慢 3 倍（100 轮约 95 分钟/彩种） | **快 5.6 倍**（9.9 ms） | 0 |
 
-**默认是纯 JS** —— 少 390 MB 依赖、少一批安装期漏洞、不依赖
-`storage.googleapis.com`（国内常失败）。原生后端是 optional 的，
-**装不上就静默退回纯 JS** —— 所以你在训练日志里第一行就能看到用的是哪个。
-
-**想换成原生**（训练时间敏感时）—— 用交付包里自带的安装脚本：
+服务器按上面 2b 步装原生后端；**装不上或加载失败时自动退回纯 JS**
+（功能一致，训练慢 3 倍）—— 训练日志里第一行就能看到用的是哪个。
+原生后端装不上时用交付包里自带的安装脚本，支持代理 / 镜像 / 本地包：
 
 ```bash
 cd /www/lottery
@@ -295,8 +291,9 @@ sudo -u lottery node -e "import('@tensorflow/tfjs-node').then(()=>console.log('O
 > 所以应用与训练脚本不受影响；上面的探针命令请用安装脚本里的版本
 > （`scripts/install-tfjs-node.sh` 里的探针已包含这个补丁）。
 
-纯 JS 后端训练功能完全一致（慢约 3 倍）：在配置文件里加
-`LOTTERY_ALLOW_SLOW_TRAINING=1` 后重启即可放行。
+纯 JS 后端训练功能完全一致（慢约 3 倍）：仅当确认要显式降级为纯 JS 时，才在
+配置文件里加 `LOTTERY_ALLOW_SLOW_TRAINING=1` 后重启放行（**不要用它掩盖原生
+binding 加载失败** —— 先按上面的报错表排查/重装原生后端）。
 
 **原生后端起不来时**（老 glibc / CPU 指令不支持 / 跟别的库抢线程），
 它会自动退回纯 JS，并把原因写进训练日志。想**强制只用纯 JS**：
@@ -372,7 +369,7 @@ npm 为了消掉 `tar` 的公告，会认为「降级 tfjs-node」是修复手�
   `tsx --env-file-if-exists=…` 这个 flag 是 v22.9 / v20.18 才加的；
   更老的 Node 上那几个脚本会直接报 `bad option`）
 - nginx（可选，用于 TLS）
-- 一个非 root 用户 `lottery`，主目录 `/opt/lottery`
+- 一个非 root 用户 `lottery`，部署目录 `/www/lottery`
 - 数据目录 `/var/lib/lottery/`
 - MySQL 5.7+（推荐 8.0；见下方「MySQL 部署」）
 
@@ -381,8 +378,8 @@ npm 为了消掉 `tar` 的公告，会认为「降级 tfjs-node」是修复手�
 ### 1. 克隆代码
 
 ```bash
-sudo -u lottery git clone <repo-url> /opt/lottery
-cd /opt/lottery
+sudo -u lottery git clone <repo-url> /www/lottery
+cd /www/lottery
 sudo -u lottery npm ci --omit=optional
 ```
 
@@ -394,7 +391,7 @@ sudo -u lottery npm ci --omit=optional
 > 所以它必须对运行用户可写。
 
 ```bash
-cd /opt/lottery
+cd /www/lottery
 sudo -u lottery cp .env.example .env
 sudo -u lottery nano .env
 sudo chown lottery:lottery .env && sudo chmod 600 .env
@@ -721,7 +718,7 @@ buffer 反向代理响应（`proxy_buffering on`）。必须在反代 location �
 
 ```nginx
 location /admin/logs/ {
-    proxy_pass http://127.0.0.1:3000;
+    proxy_pass http://lottery_app;
     proxy_buffering off;
     proxy_cache off;
     proxy_set_header Connection '';
@@ -742,11 +739,8 @@ location /admin/logs/ {
 }
 ```
 
-如果应用跑在非 3000 端口（本项目就是 6660），把 `proxy_pass` 改成实际端口，
-或直接引用 `upstream lottery_app`（与通用 `/` 同名）。
-
-> 本项目的应用端口是 **6660**（`next start -p 6660`），把上面示例里的
-> `127.0.0.1:3000` 换成 `127.0.0.1:6660`，或直接写 `proxy_pass http://lottery_app;`。
+本项目应用端口是 **6660**，上面的 `proxy_pass` 直接引用 `upstream lottery_app`
+（与通用 `/` 同名，已指向 `127.0.0.1:6660`）；手动配置时写 `http://127.0.0.1:6660` 也可以。
 
 #### 安全响应头（由应用自己下发）
 
@@ -868,7 +862,7 @@ SELECT version, applied_at, note FROM schema_migrations ORDER BY version DESC;
 ```bash
 # 宝塔面板：先「停止」项目（或命令行停掉进程）
 # 切回旧 build：
-cd /opt/lottery && git checkout <previous-commit>
+cd /www/lottery && git checkout <previous-commit>
 sudo -u lottery npm ci --omit=optional && sudo -u lottery npm run build
 # 宝塔面板：「启动」项目
 ```
@@ -886,7 +880,7 @@ SQLite 归档 `data/lottery.db` 仅在仓库 checkout 时存在（被 .gitignore
 
 ```bash
 # 宝塔面板：先「停止」项目
-cd /opt/lottery && git pull
+cd /www/lottery && git pull
 rm -rf .next
 sudo -u lottery npm ci --omit=optional
 sudo -u lottery npm run build
@@ -1086,11 +1080,9 @@ npx tsx --env-file=.env src/scripts/collect.ts --replay
 | 数据库地址变成 `1.2.3.4 # 生产库` | 配置里写了行尾注释 —— 解析器不剥行尾注释，注释另起一行 |
 | 向导提示「写入失败」 | 应用目录下的 `.env` 不可写（属主不是 lottery / 权限不是 600） |
 | `ER_TRUNCATED_WRONG_VALUE` for DATETIME | 见下方「MySQL 部署 → 已知问题」 |
-| **训练任务几秒就失败、错误是「watchdog: 进程已退出」、日志为空** | 多半是训练脚本**拒绝训练**（没有可用的 tfjs-node 原生后端，且配置里没开纯 JS 训练）。在配置文件里加 `LOTTERY_ALLOW_SLOW_TRAINING=1` 后重启服务；或装上原生后端（`sudo -u lottery bash scripts/install-tfjs-node.sh`）。新版会在任务行里直接写出这条原因 |
+| **训练任务几秒就失败、错误是「watchdog: 进程已退出」、日志为空** | 多半是训练脚本**拒绝训练**（没有可用的 tfjs-node 原生后端，且配置里没开纯 JS 训练）。先按「原生后端装了却用不了」排查并重装：`sudo -u lottery bash scripts/install-tfjs-node.sh` → `npm run build` → 重启；确认只能用纯 JS 时才设 `LOTTERY_ALLOW_SLOW_TRAINING=1`（显式降级）。新版会在任务行里直接写出这条原因 |
 | **训练任务几秒就失败、错误是「没有可用的 tfjs-node 原生后端」，但 tfjs-node 明明装了** | 「装了」≠「能用」：原生 binding 加载失败（下载不到 / Node ABI / glibc / 内存），`loadTf()` 静默退回纯 JS。用上面的「原生后端装了却用不了」一节探一次，拿到确切原因 |
 | **`npm ci` 之后 tfjs-node 不见了（训练又变慢或被拒绝）** | `npm ci` 会清空整个 `node_modules`。顺序必须是 `npm ci` 先、`sudo -u lottery bash scripts/install-tfjs-node.sh` 后、`npm run build` 最后；已经装好时不要重复跑 `npm ci` |
-| `npm test` 4 个 e2e 失败 | `test/auth/e2e.test.ts` 的 4 个 — pre-existing，与本次迁移无关 |
-| `npm run typecheck` 33 errors | `app/admin/*` / `app/game/*` / `src/lib/jobs/log-stream.ts` 内的 pre-existing 类型错误，与本次迁移无关 |
 
 ## MySQL 部署
 
@@ -1118,7 +1110,7 @@ FLUSH PRIVILEGES;
 ### 运行迁移
 
 ```bash
-cd /opt/lottery
+cd /www/lottery
 sudo -u lottery npm run migrate:mysql -- --dry-run
 ```
 
@@ -1185,10 +1177,8 @@ UNION ALL SELECT 'settings', COUNT(*) FROM settings;
   的 `IF NOT EXISTS` 语法。所以 MySQL 5.7 也能跑（项目本地用 5.7.44 验证过）。
   简报里说「MySQL ≥ 8.0.29」是早期口径，实际放宽到 5.7+。
 
-- **pre-existing 测试/类型错误**：`npm test` 4 个 `test/auth/e2e.test.ts`
-  失败（pre-existing，与 MySQL 迁移无关，Task 11 前后行为一致），
-  `npm run typecheck` 33 errors（pre-existing UI/admin 组件类型问题，
-  单独 tracking）。本次任务不动这两类问题。
+- **测试与类型检查**：本地质量门禁（`scripts/copy-to-up.py`）会跑全量
+  `npx tsc --noEmit` 与 `npx vitest run`，当前均为通过状态；服务器不做验证。
 
 - **数据回填**：迁移后 `jobs` 表只有 8 行（应用层调度产生的），`users`
   表 0 行（需通过 `/admin/login` 首次注册）。这两张表是 dry-run 之后的
@@ -1197,14 +1187,15 @@ UNION ALL SELECT 'settings', COUNT(*) FROM settings;
 ## Predict Engine Models
 
 The prediction engine uses one trained LSTM model per lottery game. Models are
-trained offline and committed as JSON artifacts.
+trained offline (admin UI or CLI) and written to `data/models/`.
 
 ### First-time deployment
 
 ```bash
-# 1. Install dependencies（tfjs-node 是 optionalDependencies：
-#    平台没有可用预编译包时安装不会失败，训练自动退回纯 JS 后端）
-npm install
+# 1. Install dependencies + native training backend (order matters)
+npm ci --omit=optional
+sudo -u lottery bash scripts/install-tfjs-node.sh   # native tfjs-node backend
+sudo -u lottery npm run build                       # must run AFTER installing tfjs-node
 
 # 2. Train models — either from the admin UI or the CLI
 #    Admin UI: /admin/train → pick a game → 开始训练
@@ -1220,17 +1211,18 @@ ls data/models/
 #    The next prediction request loads the new model files lazily.
 ```
 
-The training script loads `.env.local` automatically, so the CLI no longer
+The training script loads `.env.local` / `.env` automatically, so the CLI no longer
 needs manually exported MYSQL_* variables. Web-triggered training inherits
 the Next.js process environment.
 
 ### TensorFlow backend
 
-训练与推理优先使用 `@tensorflow/tfjs-node`（原生 C++ 后端）。它是
-optionalDependency：没有对应平台预编译 binding 时（例如 Windows + Node 25）
-`npm ci` 仍会成功，运行时自动退回纯 JS 的 `@tensorflow/tfjs`。
-纯 JS 后端功能一致，但训练慢一个数量级以上——100 epochs 约需数小时，
-适合低频离线训练，不适合频繁重训。训练日志首行会打印实际使用的后端。
+训练与推理优先使用 `@tensorflow/tfjs-node`（原生 C++ 后端），由
+`scripts/install-tfjs-node.sh` 单独安装（不在 `package.json` 依赖里）。
+安装脚本会下载 libtensorflow 动态库与 N-API addon、打 `util.isNullOrUndefined`
+补丁并跑真探针；装完必须重新 `npm run build` 再重启，否则构建产物里解析不到该模块。
+探针失败或原生后端加载失败时，运行时自动退回纯 JS 的 `@tensorflow/tfjs`
+（功能一致，训练慢约 3 倍）。训练日志首行会打印实际使用的后端。
 
 > **训练只在服务器上跑。** 训练脚本在没有原生后端时**默认拒绝执行**
 > （退出码 2），避免在开发机上误跑几小时的纯 JS 训练。
@@ -1239,6 +1231,10 @@ optionalDependency：没有对应平台预编译 binding 时（例如 Windows + 
 > ```bash
 > npm run train:lstm -- ssq --allow-slow-backend
 > ```
+>
+> 服务器上**不要默认设 `LOTTERY_ALLOW_SLOW_TRAINING=1`** —— 它只用于显式降级为
+> 纯 JS 后端，会掩盖原生 binding 加载失败；原生后端装不上/用不了时先按
+> `docs/DEPLOY.md`「原生后端装了却用不了」排查并重装。
 >
 > 正常路径：服务器上 `/admin/train` →「开始训练」，或在服务器上执行
 > `npm run train:lstm -- <彩种>`。
@@ -1528,23 +1524,24 @@ stdout/stderr），不是靠父进程把 stdout 重定向到文件句柄。Windo
 
 ### Production deployment
 
-- `@tensorflow/tfjs-node` is **not a dependency any more** — the default
-  deployment uses the pure-JS backend. Measured on the same box: inference is
-  **5.6× faster** in pure JS (9.9 ms vs 55.3 ms — the native path pays a
-  JS↔C++ boundary cost per op, which dominates on a `[1, 20, 34]` input),
-  training is 3.1× slower (12.7 h vs 4.1 h for 100 epochs × 8 games), the
-  dependency tree drops 390 MB and 5 install-time advisories, and nothing has
-  to be downloaded from `storage.googleapis.com`. Rationale: inference is the
-  high-frequency path, training is a weekly background job.
-- To go back to the native backend (when the box can reach Google's CDN and
-  training throughput matters more): `npm i @tensorflow/tfjs-node@^4.22.0 --no-save`
-  and drop `LOTTERY_ALLOW_SLOW_TRAINING=1` from the config.
-- With the pure-JS backend you must set `LOTTERY_ALLOW_SLOW_TRAINING=1` in the
-  config file, otherwise the training script refuses to run (exit code 2).
+- Server standard: install `@tensorflow/tfjs-node` via
+  `scripts/install-tfjs-node.sh` **after** `npm ci --omit=optional` and
+  **before** `npm run build`; `npm ci` wipes `node_modules`, so rerun the
+  installer if you ever re-run `npm ci`. The script fetches libtensorflow +
+  the N-API addon, patches `util.isNullOrUndefined`, and runs a real probe.
+- Do **not** set `LOTTERY_ALLOW_SLOW_TRAINING=1` on the server by default: it
+  is an explicit degradation to the pure-JS backend (3× slower training) and
+  hides native binding failures. If the native backend fails to load, follow
+  the troubleshooting table in `docs/DEPLOY.md` (reinstall / proxy / mirror /
+  local tarball) instead.
+- Pure JS is the automatic fallback when the native binding is missing
+  (inference still works; `DlProvider` loads models through the pure-JS
+  backend instead of falling back to Bayes + Markov only). Only when you
+  deliberately choose pure JS long-term, set
+  `LOTTERY_ALLOW_SLOW_TRAINING=1` so the training script will run (exit code 2
+  otherwise).
 - The admin training button spawns `npx tsx scripts/train-lstm.ts` from the
   Next.js process, so `tsx` must remain installed in the runtime environment —
   it is a **runtime** dependency (moved out of `devDependencies` on purpose).
   Keep the full `npm ci` output.
-- If the native binding is missing, inference still works: `DlProvider` loads
-  models through the pure-JS backend instead of falling back to Bayes + Markov only.
 

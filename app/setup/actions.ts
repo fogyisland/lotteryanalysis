@@ -143,7 +143,7 @@ export async function setupDatabaseAction(
   // ⚠ 「连不上」**不能**直接当作通行证：数据库抖动、连接数被打满、MySQL
   // 正在重启，都会让 canConnectCurrentDb() 返回 false —— 任何人都能等到
   // 那一刻来重写配置（DoS 一下库就能把守卫降级成空）。所以这条逃生门要求
-  // 运维在服务器上显式开：LOTTERY_ALLOW_REINIT=1（写在 .env 或 systemd 环境）。
+  // 运维在服务器上显式开：LOTTERY_ALLOW_REINIT=1（写在 .env 或宝塔环境变量里）。
   if (isSetupCompletedInEnvFile()) {
     if (await canConnectCurrentDb()) {
       return { ok: false, error: 'already_initialized' };
@@ -151,7 +151,7 @@ export async function setupDatabaseAction(
     if (!isReinitAllowed()) {
       console.warn(
         '[setup] 标记存在但当前数据库连不上；未设置 LOTTERY_ALLOW_REINIT=1 → 拒绝重新配置。'
-        + '确需重配：在 .env（或 systemd 环境变量）里加 LOTTERY_ALLOW_REINIT=1 后重启服务。',
+        + '确需重配：在 .env（或宝塔环境变量）里加 LOTTERY_ALLOW_REINIT=1 后重启服务。',
       );
       return { ok: false, error: 'reinit_requires_flag' };
     }
@@ -202,7 +202,7 @@ export async function setupDatabaseAction(
     // 只改 MYSQL_* 这几个键，.env 里其它内容（SECRET…）原样保留。
     //
     // ⚠ 先判定「这些值能不能无损写进 .env」：含 $ / 换行 / 单引号且含引号或
-    // 反斜杠的组合做不到（dotenv 与 systemd 的转义规则相反）——
+    // 反斜杠的组合做不到（dotenv 的转义规则如此）——
     // 与其写一个注定读不回来的密码，不如当场说清楚。
     try {
       for (const value of Object.values(config)) formatEnvValue(String(value));
@@ -220,7 +220,7 @@ export async function setupDatabaseAction(
       const strategy = updateEnvFile(dbEnvValues(config));
       console.log(`[setup] 数据库连接已写入 ${envFilePath()}（${strategy === 'atomic' ? '原子替换' : '就地覆写'}）`);
     } catch (writeError) {
-      // 写不进去（比如 systemd 的 ProtectSystem=strict 没放开 .env）：
+      // 写不进去（比如 .env 属主不是 lottery / 权限不对）：
       // 连接本身是通的，配置仍然对当前进程生效，但**重启后会丢** —— 必须说清楚。
       console.error('[setup] 写入 .env 失败：', writeError);
       envWritten = false;
@@ -238,7 +238,7 @@ export async function setupDatabaseAction(
       console.log('[setup] 未检测到 SESSION_SECRET，已自动生成一个并写入配置文件。');
     }
     // 当前进程立刻生效（环境变量是启动时读的，改 .env 不会自动刷新），
-    // 下次重启则由 systemd 的 EnvironmentFile 读同一份 .env。
+    // 下次重启时 next start 会重新读同一份 .env。
     setDbConnectionOverride(config);
     resetPool();
 

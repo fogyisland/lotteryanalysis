@@ -67,6 +67,7 @@ DOCS = [
     'ui-stages.md',
     'predict-algorithms.md',
     'mcp.md',
+    'wecom-notify.md',
 ]
 
 # scripts/ 白名单：服务器要用的运维脚本。
@@ -312,14 +313,12 @@ def copy_docs(target: str) -> None:
 
 
 def copy_models(target: str) -> None:
-    """已提交的模型拓扑（*.json）进包；权重 .bin 不进 git，由「模型导入」ZIP 落盘。
+    """模型目录进包：只拷 README / .gitignore。
 
-    只拷**git 跟踪的**文件：工作目录里可能有刚训练出来、尚未提交的模型
-    （data/models/*-model.json 与 *.bin 都在 .gitignore 里）。把这种
-    「只有拓扑没有权重」的半截模型打进交付包，服务器上会拿到一个加载
-    就失败、只能退回均匀分布的模型 —— 比没有模型更让人困惑。
-
-    git 不可用时退化为只拷 README / .gitignore（宁可不拷，也不拷半截模型）。
+    模型产物（`*-model.json` 与 `*.bin`）都在 `data/models/.gitignore` 里，
+    不进仓库也不进交付包 —— 服务器上通过训练或「模型导入」ZIP 落盘。
+    只拷 git 跟踪的 `*.json` 是历史做法（当前没有任何被跟踪的模型拓扑），
+    这里保留该过滤，避免工作目录里未提交的半截模型被打进包。
     """
     models_out = os.path.join(target, 'data', 'models')
     os.makedirs(models_out, exist_ok=True)
@@ -353,7 +352,7 @@ def copy_models(target: str) -> None:
             if name.endswith('.json') and name in tracked:
                 shutil.copy2(src_path, os.path.join(models_out, name))
                 copied += 1
-    print(f'  ✓ data/models/ {copied} 个模型拓扑（权重 .bin 由导入流程落盘）')
+    print(f'  ✓ data/models/ {copied} 个模型拓扑（模型产物不进包，由训练或导入落盘）')
 
 
 def copy_seed_data(target: str) -> None:
@@ -522,17 +521,18 @@ def main() -> None:
     print(f'\n[done] 打包完成：{os.path.relpath(DEST, ROOT)}/ '
           f'({file_count} 文件 · {total_bytes / 1024 / 1024:.1f} MB)')
     print('\n下一步：')
-    print(f'  tar -czf lottery-up-$(date +%Y%m%d).tar.gz {os.path.relpath(DEST, ROOT)}/')
+    print('  python scripts/make-tar.py lottery-up-$(date +%Y%m%d).tar.gz')
     print('  scp lottery-up-*.tar.gz user@server:/opt/')
-    print('\n服务器只做三件事：')
-    print('  # ⚠ 顺序不能反：npm ci 会清空 node_modules，手动装的 tfjs-node 会被清掉')
-    print('  sudo -u lottery npm ci --omit=optional   # 纯 JS 后端：0 漏洞、少 390MB')
-    print('  # （想用原生后端才装，且必须放在 npm ci 之后；装完别再跑 npm ci）')
-    print('  # sudo -u lottery bash scripts/install-tfjs-node.sh')
+    print('\n服务器只做三件事（顺序不能反）：')
+    print('  # ⚠ npm ci 会清空 node_modules，手动装的 tfjs-node 会被清掉')
+    print('  sudo -u lottery npm ci --omit=optional')
+    print('  # 服务器使用 tfjs-node 原生训练后端：必须在 npm ci 之后、npm run build 之前装')
+    print('  sudo -u lottery bash scripts/install-tfjs-node.sh')
     print('  sudo -u lottery npm run build            # 不做类型检查（本地门禁已做）')
     print('（类型检查 / 单元测试已在本地打包门禁跑过，服务器不重跑）')
     print('不需要拷 .next/static —— 产物是标准 next start 模式，静态资源由 Next 直接提供')
-    print('配置文件里加一行 LOTTERY_ALLOW_SLOW_TRAINING=1（仅纯 JS 后端部署时需要）')
+    print('⚠ 不要在服务器设 LOTTERY_ALLOW_SLOW_TRAINING=1：它只用于显式降级为纯 JS 后端，')
+    print('  会掩盖 tfjs-node 原生 binding 加载失败（先按 docs/DEPLOY.md 排查/重装原生后端）')
 
 
 if __name__ == '__main__':

@@ -56,20 +56,30 @@ export async function register(): Promise<void> {
   // 关键：**没有连接参数就不要去试连**。否则会打出一串让人以为「服务坏了」的
   // 错误（Access denied for user ''@'localhost'），而真相只是「还没配」。
   // 建表与播种都跳过 —— /setup 第 ④ 页会做同样的事。
-  const { describeDbConfig } = await import('./lib/db/config');
+  let describeDbConfig: () => { source: string };
+  try {
+    ({ describeDbConfig } = await import('./lib/db/config'));
+  } catch (error) {
+    console.error('[boot] 加载数据库配置模块失败：', error);
+    return;
+  }
   const dbConfigured = describeDbConfig().source !== 'missing';
   if (!dbConfigured) {
     console.warn('[boot] 尚未配置数据库连接 —— 请访问 /setup 完成初始化向导。');
     console.warn('[boot] 跳过建表与播种（没有连接参数可试）。');
 
     // 会话密钥也提示一下：没有它，/admin/login 会直接 500（而不是给一句
-    // 人话）。向��第 ① 页会自动生成一个。
-    const { hasSessionSecret } = await import('./lib/auth/session');
-    if (!hasSessionSecret()) {
-      console.warn(
-        '[boot] 缺少 SESSION_SECRET（需 ≥ 32 字节）—— /admin/login 会返回 500。'
-        + '访问 /setup 的第 ① 页会自动生成一个；或手动写进配置文件后重启。',
-      );
+    // 人话）。向导第 ① 页会自动生成一个。
+    try {
+      const { hasSessionSecret } = await import('./lib/auth/session');
+      if (!hasSessionSecret()) {
+        console.warn(
+          '[boot] 缺少 SESSION_SECRET（需 ≥ 32 字节）—— /admin/login 会返回 500。'
+          + '访问 /setup 的第 ① 页会自动生成一个；或手动写进配置文件后重启。',
+        );
+      }
+    } catch (error) {
+      console.error('[boot] 检查 SESSION_SECRET 失败：', error);
     }
 
     // 调度器照常启动：/setup 第 ① 页填好连接后，下一个 tick 就能正常干活，

@@ -4,7 +4,7 @@
 // 消息体：{ msgtype: 'markdown', markdown: { content } }，content 上限 4096 字节。
 // 响应体：{ errcode: 0, errmsg: 'ok' } —— HTTP 200 也可能业务失败，必须查 errcode。
 
-import { fetchExternal } from '../http';
+import { fetchExternal, describeFetchError } from '../http';
 
 export interface WecomSendResult {
   ok: boolean;
@@ -54,6 +54,6 @@ export async function sendWecom(
     }
     return { ok: true };
   } catch (e) {
-    return { ok: false, error: String(e) };
+    return { ok: false, error: describeFetchError(e) };
   }
 }
