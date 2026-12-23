@@ -5,7 +5,7 @@
 // 只能退回数据中心重新选一次彩种。
 //
 // 现在：
-//   · 个人空间有「选择彩种开始预测」网格（8 个彩种，点哪个进哪个的模型实验）；
+//   · 个人空间按彩种展示开奖、号码分析和模型实验入口；
 //   · 彩种子导航带「彩种」切换器，换彩种时**停留在同一个模块**。
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -15,13 +15,15 @@ function sourceOf(...segments: string[]): string {
   return readFileSync(join(process.cwd(), ...segments), 'utf8');
 }
 
-describe('个人空间：选择彩种开始预测', () => {
+describe('个人空间：按彩种进入分析', () => {
   const source = sourceOf('app', 'app', 'page.tsx');
 
-  it('有一个彩种选择网格，点哪个进哪个彩种的模型实验', () => {
-    expect(source).toContain('选择彩种开始预测');
-    expect(source).toContain('game-picker');
+  it('每个彩种都提供自己的开奖、号码分析和模型实验入口', () => {
+    expect(source).toContain('rows.map(({ meta, count })');
+    expect(source).toContain('href={`/app/games/${meta.code}`}');
+    expect(source).toContain('/app/games/${meta.code}/numbers');
     expect(source).toContain('/app/games/${meta.code}/predict');
+    expect(source).not.toContain('/app/games/ssq/');
   });
 });
 
