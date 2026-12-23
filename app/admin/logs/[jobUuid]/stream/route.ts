@@ -11,7 +11,7 @@ const TERMINAL = new Set(['done', 'failed', 'cancelled', 'rolled_back']);
  * arbitrary text must start a fresh `data:` line so EventSource reassembles correctly.
  */
 function sseDataField(text: string): string {
-  return text.replace(/\n/g, '\ndata: ');
+  return text.replace(/\r\n|\r|\n/g, '\ndata: ');
 }
 
 export async function GET(
@@ -95,12 +95,15 @@ export async function GET(
         controller.close();
       } catch (err) {
         if (!closed) {
+          console.error('[admin/logs] 读取任务日志失败', err);
           try {
             controller.enqueue(
-              encoder.encode(`event: error\ndata: ${(err as Error).message ?? 'unknown'}\n\n`),
+              encoder.encode('event: error\ndata: 暂时无法读取任务日志，请查看服务端日志。\n\n'),
             );
             controller.close();
-          } catch { /* swallow */ }
+          } catch (closeError) {
+            console.warn('[admin/logs] 日志流已断开', closeError);
+          }
         }
       } finally {
         if (statusTimer) clearInterval(statusTimer);
@@ -117,7 +120,7 @@ export async function GET(
   return new Response(stream, {
     headers: {
       'Content-Type': 'text/event-stream',
-      'Cache-Control': 'no-cache, no-transform',
+      'Cache-Control': 'no-store, no-transform',
       'X-Accel-Buffering': 'no',
     },
   });

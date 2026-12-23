@@ -1,0 +1,122 @@
+.workbench {
+  display: grid;
+  gap: clamp(1.5rem, 3vw, 2.5rem);
+}
+
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 1.5rem;
+  padding: clamp(1.25rem, 4vw, 3rem);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: linear-gradient(120deg, var(--surface), color-mix(in srgb, var(--jade) 10%, var(--surface)));
+}
+
+.metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem 2rem;
+  margin: 0;
+}
+
+.metrics > div {
+  border-inline-start: 2px solid var(--jade);
+  padding-inline-start: .85rem;
+}
+
+.metrics dt, .count, .sectionHeader p {
+  color: var(--muted);
+  font-size: .875rem;
+}
+
+.metrics dd {
+  margin: .2rem 0 0;
+  font-size: clamp(1.5rem, 3vw, 2.25rem);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.metrics small {
+  font-size: .875rem;
+  color: var(--muted);
+}
+
+.sectionHeader, .cardHeading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem 1rem;
+}
+
+.sectionHeader h2, .sectionHeader p, .card h3 {
+  margin: 0;
+}
+
+.directory, .tools a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  gap: .4rem;
+  font-weight: 600;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17.5rem), 1fr));
+  gap: .9rem;
+  list-style: none;
+  padding: 0;
+  margin: 1rem 0 0;
+}
+
+.card {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 1rem;
+  background: var(--surface);
+}
+
+.card h3 {
+  font-size: 1.15rem;
+}
+
+.code {
+  color: var(--jade);
+  font-family: var(--font-mono);
+  font-size: .75rem;
+  letter-spacing: .12em;
+}
+
+.count {
+  font-variant-numeric: tabular-nums;
+}
+
+.tools {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: .25rem;
+  border-top: 1px solid var(--border);
+  margin-top: .75rem;
+  padding-top: .5rem;
+}
+
+.tools a {
+  border-radius: var(--radius-sm);
+  font-size: .875rem;
+  text-align: center;
+}
+
+.tools a:hover, .tools a:focus-visible {
+  background: var(--surface-raised);
+  text-decoration: underline;
+}
+
+@media (max-width: 760px) {
+  .hero { grid-template-columns: minmax(0, 1fr); }
+}

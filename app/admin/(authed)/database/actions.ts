@@ -34,10 +34,8 @@ export async function repairSchemaAction(): Promise<DatabaseActionResult> {
     revalidatePath('/admin/system');
     return { ok: true, message: '数据库结构已校验并补齐至最新版本' };
   } catch (err) {
-    return {
-      ok: false,
-      error: err instanceof Error ? err.message : '结构校验失败',
-    };
+    console.error('[admin/database] 结构校验失败', err);
+    return { ok: false, error: '结构校验失败，请查看服务端日志' };
   }
 }
 
@@ -67,9 +65,7 @@ export async function analyzeTableAction(tableName: string): Promise<DatabaseAct
     revalidatePath('/admin/database');
     return { ok: true, message: `已更新 ${safeName} 统计信息` };
   } catch (err) {
-    return {
-      ok: false,
-      error: err instanceof Error ? err.message : '更新统计失败',
-    };
+    console.error('[admin/database] 更新表统计失败', err);
+    return { ok: false, error: '更新统计失败，请查看服务端日志' };
   }
 }

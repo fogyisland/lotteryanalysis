@@ -1,60 +1,55 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 
 const STORAGE_KEY = 'disclaimerAccepted';
 const DISCLAIMER_TEXT = '本算法基于统计学模型与传统数理模型生成，仅供数据分析与娱乐交流使用，不构成任何中奖保证或投注建议。彩票开奖为独立随机事件，历史数据无法预测未来结果。';
 
 export default function Disclaimer() {
-  const [showModal, setShowModal] = useState(false);
-  const [hydrated, setHydrated] = useState(false);
-  const btnRef = useRef<HTMLButtonElement>(null);
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const bannerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    setHydrated(true);
-    const accepted = localStorage.getItem(STORAGE_KEY);
-    if (accepted !== '1') setShowModal(true);
+    const dialog = dialogRef.current;
+    if (!dialog || dialog.open) return;
+    try {
+      if (localStorage.getItem(STORAGE_KEY) === '1') return;
+    } catch (error) {
+      console.warn('无法读取预测提示的确认状态', error);
+    }
+    dialog.showModal();
   }, []);
 
-  const accept = useCallback(() => {
-    localStorage.setItem(STORAGE_KEY, '1');
-    setShowModal(false);
-  }, []);
-
-  useEffect(() => {
-    if (!showModal) return;
-    btnRef.current?.focus();
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') accept();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [showModal, accept]);
+  function accept() {
+    try {
+      localStorage.setItem(STORAGE_KEY, '1');
+    } catch (error) {
+      console.warn('无法保存预测提示的确认状态', error);
+    }
+    dialogRef.current?.close();
+  }
 
   return (
     <>
-      {hydrated && (
-        <div className="predict-banner" role="alert">
-          <span className="predict-banner-icon" aria-hidden="true">⚠</span>
-          <span className="predict-banner-text">{DISCLAIMER_TEXT}</span>
-        </div>
-      )}
-      {hydrated && showModal && (
-        <div
-          className="predict-modal-overlay"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="predict-disclaimer-title"
-        >
-          <div className="predict-modal">
-            <h3 id="predict-disclaimer-title">重要提示</h3>
-            <p>{DISCLAIMER_TEXT}</p>
-            <button ref={btnRef} type="button" onClick={accept} className="predict-modal-button">
-              我已了解，继续浏览
-            </button>
-          </div>
-        </div>
-      )}
+      <div className="predict-banner" ref={bannerRef} tabIndex={-1}>
+        <span className="predict-banner-icon" aria-hidden="true">⚠</span>
+        <span className="predict-banner-text">{DISCLAIMER_TEXT}</span>
+      </div>
+      <dialog
+        ref={dialogRef}
+        className="predict-modal"
+        aria-labelledby="predict-disclaimer-title"
+        aria-describedby="predict-disclaimer-text"
+        onClose={() => {
+          if (document.activeElement === document.body) bannerRef.current?.focus();
+        }}
+      >
+        <h2 id="predict-disclaimer-title">开始前请了解</h2>
+        <p id="predict-disclaimer-text">{DISCLAIMER_TEXT}</p>
+        <button type="button" onClick={accept} className="predict-modal-button">
+          我已了解，继续浏览
+        </button>
+      </dialog>
     </>
   );
 }

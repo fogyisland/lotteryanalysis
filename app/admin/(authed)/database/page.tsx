@@ -14,7 +14,6 @@ function formatBytes(bytes: number): string {
 
 export default async function DatabasePage() {
   let dbOk = true;
-  let dbError: string | null = null;
   let info: DatabaseInfo = { version: '—', schemaName: '—' };
   let inspection: DatabaseInspection | null = null;
 
@@ -25,7 +24,7 @@ export default async function DatabasePage() {
     ]);
   } catch (err) {
     dbOk = false;
-    dbError = err instanceof Error ? err.message : String(err);
+    console.error('[admin/database] 数据库巡检失败', err);
   }
 
   const schemaState = inspection?.schemaStatus.state;
@@ -56,8 +55,8 @@ export default async function DatabasePage() {
         </span>
       </header>
 
-      {dbError && (
-        <p className="collect-error" role="alert">数据库连接失败：{dbError}</p>
+      {!dbOk && (
+        <p className="collect-error" role="alert">暂时无法读取数据库状态，请查看服务端日志。</p>
       )}
 
       {inspection && (

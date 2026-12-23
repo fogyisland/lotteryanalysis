@@ -17,7 +17,7 @@ function makeReq(path: string): NextRequest {
 describe('/admin/logs/[jobUuid]/stream SSE 多行 data 字段编码', () => {
   afterEach(() => { vi.restoreAllMocks(); });
 
-  it('多行日志每行变成独立 data: 字段，end 事件正常发送', async () => {
+  it.each(['content', 'error'] as const)('日志流只输出预期的事件和数据：%s', async (scenario) => {
     // mock 管理员登录态
     vi.spyOn(adminApi, 'getAdminSession').mockResolvedValue(VALID_SESSION);
 
@@ -39,12 +39,18 @@ describe('/admin/logs/[jobUuid]/stream SSE 多行 data 字段编码', () => {
       options: {},
     });
 
-    // mock readLogFrom：返回多行内容
-    vi.spyOn(logStream, 'readLogFrom').mockResolvedValue({
-      content: 'line1\nline2\nline3\n',
-      newOffset: 18,
-      fileExists: true,
-    });
+    const readLog = vi.spyOn(logStream, 'readLogFrom');
+    const privateError = new Error('unexpected filesystem error: /srv/lottery/private.log');
+    const logError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    if (scenario === 'error') {
+      readLog.mockRejectedValue(privateError);
+    } else {
+      readLog.mockResolvedValue({
+        content: 'line1\r\nline2\rline3\n',
+        newOffset: 19,
+        fileExists: true,
+      });
+    }
 
     const { GET } = await import('../../app/admin/logs/[jobUuid]/stream/route');
     const res = await GET(
@@ -55,24 +61,14 @@ describe('/admin/logs/[jobUuid]/stream SSE 多行 data 字段编码', () => {
     expect(res.status).toBe(200);
     expect(res.headers.get('Content-Type')).toBe('text/event-stream');
     expect(res.headers.get('X-Accel-Buffering')).toBe('no');
+    expect(res.headers.get('Cache-Control')).toBe('no-store, no-transform');
 
-    const body = res.body;
-    expect(body).not.toBeNull();
-    const reader = (body as ReadableStream<Uint8Array>).getReader();
-    const decoder = new TextDecoder();
-    let text = '';
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      if (value) text += decoder.decode(value, { stream: true });
+    const text = await res.text();
+    if (scenario === 'error') {
+      expect(text).toBe('event: error\ndata: 暂时无法读取任务日志，请查看服务端日志。\n\n');
+      expect(logError).toHaveBeenCalledWith('[admin/logs] 读取任务日志失败', privateError);
+    } else {
+      expect(text).toBe('event: data\ndata: line1\ndata: line2\ndata: line3\ndata: \n\nevent: end\ndata: done\n\n');
     }
-    text += decoder.decode();
-
-    // 多行内容应被切分为独立的 data: 字段（每个 LF 起新一行）
-    // 尾部 \n 经 split 后产生一个空 data: 行，是 EventSource 会自动 trim 的合法 SSE 行为
-    expect(text).toBe('event: data\ndata: line1\ndata: line2\ndata: line3\ndata: \n\nevent: end\ndata: done\n\n');
-    // 防止「一行裸 data 紧跟空行被解释成事件名」的反向回归：
-    // 不应出现没有 data: 前缀的「纯日志行」
-    expect(text).not.toMatch(/\nline[12]\n/);
   });
 });

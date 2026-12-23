@@ -83,7 +83,6 @@ export default async function PredictPage({
 
   return (
     <>
-      <Disclaimer />
       <nav aria-label="面包屑" className="breadcrumb">
         <Link href="/app">个人空间</Link><span aria-hidden="true">/</span>
         <Link href="/app/games">数据中心</Link><span aria-hidden="true">/</span>
@@ -104,6 +103,7 @@ export default async function PredictPage({
       </header>
 
       <GameSubNav code={code} name={meta.name} />
+      <Disclaimer />
 
       {/* 当前生效的模型 —— 放在最上面：不然要滚过整个表单才看到
           「模型与训练记录」卡片（它在页面最下方）。 */}
