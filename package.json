@@ -55,6 +55,7 @@
     "vitest": "^5.1.2"
   },
   "optionalDependencies": {
+    "@tensorflow/tfjs-node": "4.22.0",
     "better-sqlite3": "^11.7.0"
   },
   "overrides": {

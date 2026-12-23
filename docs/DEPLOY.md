@@ -4,7 +4,7 @@
 
 | 方式 | 适用 | 步骤 |
 | --- | --- | --- |
-| **A. 交付包（`Up/`）** | 生产发布、可控的代码快照 | 本地 `python scripts/copy-to-up.py` → tar/scp → 服务器 `npm ci` → 装 tfjs-node → `npm run build` |
+| **A. 交付包（`Up/`）** | 生产发布、可控的代码快照 | 本地 `python scripts/copy-to-up.py` → tar/scp → 服务器 `npm ci` → `npm run build`（tfjs-node 随 `npm ci` 默认安装） |
 | **B. 克隆仓库** | 开发机、临时环境 | 服务器 `git clone` + `npm ci` + `npm run build` |
 
 A 方式的**质量门禁在本地**：类型检查 + 单元测试都在打包脚本里跑过，服务器只负责
@@ -81,17 +81,13 @@ tar -xzf lottery-up-20261213-dbc656c.tar.gz && cp -a Up/. . && rm -rf Up
 # 解包即到位，第 ④ 页会自动找到并导入（不用另外 scp）。
 chown -R lottery:lottery /www/lottery
 
-# 2. 装依赖（--omit=optional 跳过可选依赖；tfjs-node 由下一步单独安装）
-rm -rf node_modules && sudo -u lottery npm ci --omit=optional
+# 2. 装依赖（@tensorflow/tfjs-node 是 optionalDependencies，默认随 npm ci 一起装；
+#    它的 install 脚本需要访问 storage.googleapis.com，连不上时见「两种训练后端」）
+rm -rf node_modules && sudo -u lottery npm ci
 
-# 2b. 装原生训练后端（服务器标准配置；需要能连 storage.googleapis.com，
-#     连不上就用脚本的代理/镜像/本地包模式，见「两种训练后端」一节）
-#     ⚠ 必须在 npm run build 之前装（装完再构建）
-sudo -u lottery bash scripts/install-tfjs-node.sh
-
-# 2c. 构建：必须在装完 tfjs-node 之后
-#     （Turbopack 在 build 时决定可选模块能否解析；先 build 后装会一直报
-#      Cannot find module '@tensorflow/tfjs-node'，页面显示「包已安装但加载失败」）
+# 2b. 构建（npm ci 里 tfjs-node 若下载失败，npm 只 warn 并跳过该包、不会中断安装；
+#     此时应用会退回纯 JS。要原生后端就先补装再构建：
+#     sudo -u lottery bash scripts/install-tfjs-node.sh）
 sudo -u lottery npm run build
 
 # 3. 换掉可能公开的密钥（.env.example 的 SESSION_SECRET 留空，/setup 会自动生成；
@@ -121,13 +117,17 @@ chmod 600 /www/lottery/.env
 
 ### 服务器端的两个硬性前提
 
-> 部署命令统一是 **`npm ci --omit=optional`**：跳过 `better-sqlite3`
-> （只被一次性迁移脚本 scripts/migrate-sqlite-to-mysql.ts 用的旧库工具，
-> 服务器上用不到，省 12 MB，也免得它在没有预编译包时去现场编译）。
+> 部署命令统一是 **`npm ci`**：`@tensorflow/tfjs-node` 与 `better-sqlite3` 都在
+> `optionalDependencies` 里，默认随 `npm ci` 一起安装；某一个装不上时 npm 只会
+> 打 warning 并跳过该包，**不会中断安装**。
+> （`better-sqlite3` 只被一次性迁移脚本 scripts/migrate-sqlite-to-mysql.ts 用到，
+> 服务器上用不到，装不上也没关系。）
 
 1. **训练后端：原生（tfjs-node）是服务器标准，纯 JS 是兜底** ——
-   `@tensorflow/tfjs-node` **不在 `package.json` 依赖里**，由
-   `scripts/install-tfjs-node.sh` 单独安装（见上面 2b 步）。
+   `@tensorflow/tfjs-node` 在 `optionalDependencies` 里，`npm ci` 默认就会装
+   （版本固定 4.22.0，与 `@tensorflow/tfjs` 对齐）。它自带的 install 脚本需要
+   访问 `storage.googleapis.com`；下载失败时 npm 跳过该包，用安装脚本补装即可
+   （见下面「两种训练后端」）。
 
    实测数据（同机同数据，Linux）：
 
@@ -171,8 +171,9 @@ chmod 600 /www/lottery/.env
    >
    > 原因：TypeScript 7 是原生（Go）实现，它的平台二进制
    > （`@typescript/typescript-linux-x64` 等）也是 **optionalDependencies** ——
-   > `npm ci --omit=optional` 会把它们一起跳过，于是构建期跑 tsc 时报
-   > 「Unable to resolve @typescript/typescript-linux-x64」，**整个 build 失败**。
+   > 走 `npm ci --omit=optional` 的纯 JS 兜底路径时会一起跳过，于是构建期跑
+   > tsc 时报「Unable to resolve @typescript/typescript-linux-x64」，
+   > **整个 build 失败**。
    >
    > 类型检查本来就该在**本地**做：交付包的质量门禁
    > （`scripts/copy-to-up.py`）已经跑过 `npx tsc --noEmit`（TS 7 原生实现，
@@ -190,24 +191,29 @@ chmod 600 /www/lottery/.env
 
 | 后端 | 装法 | 训练速度 | 推理速度 | 依赖体积 |
 |---|---|---|---|---|
-| **原生**（tfjs-node） | `scripts/install-tfjs-node.sh`（服务器标准，见上） | **快 3 倍**（100 轮约 30 分钟/彩种） | 55 ms | +390 MB |
+| **原生**（tfjs-node） | `npm ci` 默认安装（optionalDependencies）；下载失败时用 `scripts/install-tfjs-node.sh` 补装 | **快 3 倍**（100 轮约 30 分钟/彩种） | 55 ms | +390 MB |
 | **纯 JS**（NodeJS 版） | 不装原生 / 原生加载失败时自动兜底 | 慢 3 倍（100 轮约 95 分钟/彩种） | **快 5.6 倍**（9.9 ms） | 0 |
 
-服务器按上面 2b 步装原生后端；**装不上或加载失败时自动退回纯 JS**
-（功能一致，训练慢 3 倍）—— 训练日志里第一行就能看到用的是哪个。
-原生后端装不上时用交付包里自带的安装脚本，支持代理 / 镜像 / 本地包：
+`@tensorflow/tfjs-node` 在 `optionalDependencies` 里，`npm ci` 默认就会安装；
+它的 install 脚本需要访问 `storage.googleapis.com`。**下载失败时 npm 只会
+warning 并跳过该包（不中断安装），应用自动退回纯 JS**（功能一致，训练慢 3 倍）
+—— 训练日志第一行就能看到用的是哪个。
+
+想要原生后端但 `npm ci` 没装上时，用交付包里自带的安装脚本补装，
+支持代理 / 镜像 / 本地包：
 
 ```bash
 cd /www/lottery
 sudo -u lottery bash scripts/install-tfjs-node.sh
-# ⚠ 装完必须重新构建再重启应用（训练子进程才认得到新依赖，且 Next 构建产物
+# ⚠ 补装后必须重新构建再重启应用（训练子进程才认得到新依赖，且 Next 构建产物
 #   里才会真正解析到 tfjs-node）：先 npm run build，再在宝塔面板重启该项目
 sudo -u lottery npm run build
 ```
 
 脚本做四件事，每一步都有明确输出：
 
-1. `npm i --no-save --ignore-scripts @tensorflow/tfjs-node@4.22.0`
+1. 包已存在则跳过；不存在（`npm ci --omit=optional` 跳过，或下载失败被 npm 回滚删除）
+   时才 `npm i --no-save --ignore-scripts @tensorflow/tfjs-node@4.22.0`
    （**不跑包自带的 install 脚本** —— 它会自己去下载，失败是静默的）；
 2. 下载并摆放 libtensorflow 动态库（约 107 MB）到
    `node_modules/@tensorflow/tfjs-node/deps/lib/`；
@@ -216,48 +222,47 @@ sudo -u lottery npm run build
 4. 跑一次真探针（加载原生后端 + 跑 `tf.eye(2)`），打印
    `OK backend=tensorflow` 或 `FAIL + 原因`。
 
-服务器连不上 `storage.googleapis.com` 时，脚本有三种走法：
+服务器连不上 `storage.googleapis.com` 时，有三种走法：
 
 ```bash
-# ① 有代理
-TFJS_NODE_PROXY=http://127.0.0.1:7890 sudo -u lottery bash scripts/install-tfjs-node.sh
+# ① 让 npm ci 自己走代理（包自带 install 脚本认 HTTPS_PROXY / HTTP_PROXY）
+sudo -u lottery env HTTPS_PROXY=http://127.0.0.1:7890 npm ci
 
-# ② 有自建镜像（目录结构与 storage.googleapis.com 一致即可）
-TFJS_NODE_MIRROR=https://mirror.example.com/ sudo -u lottery bash scripts/install-tfjs-node.sh
+# ② 让 npm ci 走自建镜像（目录结构与 storage.googleapis.com 一致即可）
+sudo -u lottery env TFJS_NODE_CDN_STORAGE=https://mirror.example.com/ npm ci
 
-# ③ 在能上网的机器上先下载好，拷到服务器再本地安装
+# ③ npm ci 已跑完（tfjs-node 被跳过）→ 用安装脚本补装，同样支持代理 / 镜像 / 本地包
+sudo -u lottery env TFJS_NODE_PROXY=http://127.0.0.1:7890 bash scripts/install-tfjs-node.sh
+sudo -u lottery env TFJS_NODE_MIRROR=https://mirror.example.com/ bash scripts/install-tfjs-node.sh
+
+# ④ 在能上网的机器上先下载好，拷到服务器再本地安装
 #    下载命令（两样都要）：
 #      https://storage.googleapis.com/tensorflow/libtensorflow/libtensorflow-cpu-linux-x86_64-2.9.1.tar.gz
 #      https://storage.googleapis.com/tf-builds/pre-built-binary/napi-v8/4.22.0/CPU-linux-4.22.0.tar.gz
-TFJS_NODE_LIB_TARBALL=/tmp/libtensorflow.tar.gz \
-TFJS_NODE_ADDON_TARBALL=/tmp/addon.tar.gz \
-sudo -u lottery bash scripts/install-tfjs-node.sh
+sudo -u lottery env \
+  TFJS_NODE_LIB_TARBALL=/tmp/libtensorflow.tar.gz \
+  TFJS_NODE_ADDON_TARBALL=/tmp/addon.tar.gz \
+  bash scripts/install-tfjs-node.sh
 ```
 
 - 装上之后训练日志会打「TensorFlow 后端：tfjs-node（原生）」，
   `/admin/train` 的「训练后端」一栏也会显示「原生（tfjs-node）可用」
-- ⚠ **装完必须重新 `npm run build` 再重启应用**：Turbopack 在 build 时就把
+- ⚠ **补装后必须重新 `npm run build` 再重启应用**：Turbopack 在 build 时就把
   可选 import `@tensorflow/tfjs-node` 编译成了固定占位（没装时是「Cannot find
   module」桩）。先 build 后装包的话，包在 `node_modules` 里（页面会显示
   「原生后端包已安装，但当前加载失败：Cannot find module」），运行时却永远找不到 ——
   重新 build 一次即可。
-- ⚠ **与 `npm ci` 互斥，顺序不能反**：`npm ci` 会把整个 `node_modules` 删掉重装，
-  手动装的 `@tensorflow/tfjs-node` 会被一起清掉。
-  - 装了 tfjs-node 之后 → **不要再跑 `npm ci`**（除非 `package.json` /
-    `package-lock.json` 变了 —— 本项目的交付包没变过），跑了就得重装并重新 build；
-  - 要重装依赖 → 顺序必须是 `npm ci` **先**、装 tfjs-node **后**、`npm run build` **最后**：
-    ```bash
-    sudo -u lottery npm ci --omit=optional \
-      && sudo -u lottery bash scripts/install-tfjs-node.sh \
-      && sudo -u lottery npm run build
-    ```
-  - `npm i --no-save` **不会**改写 `package.json` / `package-lock.json`
-    （npm 11 实测），所以 `npm ci` 本身不会因此报「lock 与 package.json 不同步」。
+- 想**彻底不装原生后端**（纯 JS 兜底、省 384 MB）：用
+  `sudo -u lottery npm ci --omit=optional`（会同时跳过 better-sqlite3 与 TS 的
+  平台二进制，不影响 build —— 见上面「build 不做类型检查」）；之后不用再跑安装脚本。
+- 重装依赖后如果 `npm ci` 里 tfjs-node 下载失败被跳过，而你需要原生后端：
+  顺序是 `npm ci` → `bash scripts/install-tfjs-node.sh` → `npm run build`。
 
 ### 原生后端「装了却用不了」
 
 `@tensorflow/tfjs-node` 的原生 binding 要么下不下来（服务器连不上
-`storage.googleapis.com`，postinstall 静默失败），要么与当前 Node 版本
+`storage.googleapis.com`，install 脚本失败后 npm 跳过该可选包；或包在但
+动态库 / addon 没就位），要么与当前 Node 版本
 ABI / glibc 不匹配 —— 这两种情况下**包在、加载却失败**，
 `loadTf()` 会静默退回纯 JS。
 
@@ -380,7 +385,7 @@ npm 为了消掉 `tar` 的公告，会认为「降级 tfjs-node」是修复手�
 ```bash
 sudo -u lottery git clone <repo-url> /www/lottery
 cd /www/lottery
-sudo -u lottery npm ci --omit=optional
+sudo -u lottery npm ci
 ```
 
 ### 2. 配置环境变量
@@ -863,12 +868,13 @@ SELECT version, applied_at, note FROM schema_migrations ORDER BY version DESC;
 # 宝塔面板：先「停止」项目（或命令行停掉进程）
 # 切回旧 build：
 cd /www/lottery && git checkout <previous-commit>
-sudo -u lottery npm ci --omit=optional && sudo -u lottery npm run build
+sudo -u lottery npm ci && sudo -u lottery npm run build
 # 宝塔面板：「启动」项目
 ```
 
-> ⚠ 用了原生训练后端的话，`npm ci` 会把 tfjs-node 清掉，回滚/升级后要重跑
-> `sudo -u lottery bash scripts/install-tfjs-node.sh`，并重新 `npm run build` 再重启项目。
+> ⚠ `npm ci` 默认会重新装好 tfjs-node；如果它下载失败被 npm 跳过，
+> 再跑 `sudo -u lottery bash scripts/install-tfjs-node.sh` 补装，
+> 然后重新 `npm run build` 再重启项目。
 
 业务数据在 MySQL `lottery` 库里，不在 git 内 — 回滚代码不影响数据。
 SQLite 归档 `data/lottery.db` 仅在仓库 checkout 时存在（被 .gitignore 排除，
@@ -882,14 +888,14 @@ SQLite 归档 `data/lottery.db` 仅在仓库 checkout 时存在（被 .gitignore
 # 宝塔面板：先「停止」项目
 cd /www/lottery && git pull
 rm -rf .next
-sudo -u lottery npm ci --omit=optional
+sudo -u lottery npm ci
 sudo -u lottery npm run build
 # 宝塔面板：「启动」项目
 ```
 
-> ⚠ 用了原生训练后端的话，`npm ci` 之后要重跑
-> `sudo -u lottery bash scripts/install-tfjs-node.sh`，再执行 `npm run build`
-> （顺序不能反：npm ci → 装 tfjs-node → build）。
+> ⚠ `npm ci` 默认会重新装好 tfjs-node（optionalDependencies）；只有它下载失败
+> 被 npm 跳过时才需要补装：`sudo -u lottery bash scripts/install-tfjs-node.sh`，
+> 然后重新 `npm run build`（顺序：npm ci → 装 tfjs-node → build）。
 >
 > 如果用交付包覆盖升级而不是 `git pull`，先按「宝塔部署」一节的说明删掉旧
 > `app src content scripts deploy docs .next` 再拷新包 —— 否则旧文件（如已下线的
@@ -1082,7 +1088,7 @@ npx tsx --env-file=.env src/scripts/collect.ts --replay
 | `ER_TRUNCATED_WRONG_VALUE` for DATETIME | 见下方「MySQL 部署 → 已知问题」 |
 | **训练任务几秒就失败、错误是「watchdog: 进程已退出」、日志为空** | 多半是训练脚本**拒绝训练**（没有可用的 tfjs-node 原生后端，且配置里没开纯 JS 训练）。先按「原生后端装了却用不了」排查并重装：`sudo -u lottery bash scripts/install-tfjs-node.sh` → `npm run build` → 重启；确认只能用纯 JS 时才设 `LOTTERY_ALLOW_SLOW_TRAINING=1`（显式降级）。新版会在任务行里直接写出这条原因 |
 | **训练任务几秒就失败、错误是「没有可用的 tfjs-node 原生后端」，但 tfjs-node 明明装了** | 「装了」≠「能用」：原生 binding 加载失败（下载不到 / Node ABI / glibc / 内存），`loadTf()` 静默退回纯 JS。用上面的「原生后端装了却用不了」一节探一次，拿到确切原因 |
-| **`npm ci` 之后 tfjs-node 不见了（训练又变慢或被拒绝）** | `npm ci` 会清空整个 `node_modules`。顺序必须是 `npm ci` 先、`sudo -u lottery bash scripts/install-tfjs-node.sh` 后、`npm run build` 最后；已经装好时不要重复跑 `npm ci` |
+| **`npm ci` 之后 tfjs-node 不见了（训练又变慢或被拒绝）** | 它在 `optionalDependencies` 里，`npm ci` 默认会装；不见了说明下载失败被 npm 跳过（或用了 `--omit=optional`）。补装：`sudo -u lottery bash scripts/install-tfjs-node.sh` → `sudo -u lottery npm run build` → 重启 |
 
 ## MySQL 部署
 
@@ -1192,10 +1198,11 @@ trained offline (admin UI or CLI) and written to `data/models/`.
 ### First-time deployment
 
 ```bash
-# 1. Install dependencies + native training backend (order matters)
-npm ci --omit=optional
-sudo -u lottery bash scripts/install-tfjs-node.sh   # native tfjs-node backend
-sudo -u lottery npm run build                       # must run AFTER installing tfjs-node
+# 1. Install dependencies (tfjs-node is an optionalDependency and installed by default)
+npm ci
+# Only if npm skipped tfjs-node (download from storage.googleapis.com failed):
+# sudo -u lottery bash scripts/install-tfjs-node.sh
+sudo -u lottery npm run build
 
 # 2. Train models — either from the admin UI or the CLI
 #    Admin UI: /admin/train → pick a game → 开始训练
@@ -1217,10 +1224,12 @@ the Next.js process environment.
 
 ### TensorFlow backend
 
-训练与推理优先使用 `@tensorflow/tfjs-node`（原生 C++ 后端），由
-`scripts/install-tfjs-node.sh` 单独安装（不在 `package.json` 依赖里）。
-安装脚本会下载 libtensorflow 动态库与 N-API addon、打 `util.isNullOrUndefined`
-补丁并跑真探针；装完必须重新 `npm run build` 再重启，否则构建产物里解析不到该模块。
+训练与推理优先使用 `@tensorflow/tfjs-node`（原生 C++ 后端），它和
+`better-sqlite3` 一样放在 `optionalDependencies` 里，`npm ci` 默认就会安装。
+它自带的 install 脚本会下载 libtensorflow 动态库与 N-API addon；下载失败时
+npm 只 warning 并跳过该包，此时可运行 `scripts/install-tfjs-node.sh` 用
+代理 / 镜像 / 本地包补装（脚本会打 `util.isNullOrUndefined` 补丁并跑真探针）。
+补装后必须重新 `npm run build` 再重启，否则构建产物里解析不到该模块。
 探针失败或原生后端加载失败时，运行时自动退回纯 JS 的 `@tensorflow/tfjs`
 （功能一致，训练慢约 3 倍）。训练日志首行会打印实际使用的后端。
 
@@ -1524,11 +1533,15 @@ stdout/stderr），不是靠父进程把 stdout 重定向到文件句柄。Windo
 
 ### Production deployment
 
-- Server standard: install `@tensorflow/tfjs-node` via
-  `scripts/install-tfjs-node.sh` **after** `npm ci --omit=optional` and
-  **before** `npm run build`; `npm ci` wipes `node_modules`, so rerun the
-  installer if you ever re-run `npm ci`. The script fetches libtensorflow +
-  the N-API addon, patches `util.isNullOrUndefined`, and runs a real probe.
+- Server standard: `@tensorflow/tfjs-node` is an optionalDependency, so a plain
+  `npm ci` installs it by default (before `npm run build`). Its own install
+  script fetches libtensorflow + the N-API addon from
+  `storage.googleapis.com`; if that download fails npm only warns and skips the
+  optional package (the app falls back to pure JS). To repair/install it via
+  proxy / mirror / local tarball, run `scripts/install-tfjs-node.sh`, which
+  fetches the binaries, patches `util.isNullOrUndefined`, and runs a real probe —
+  then rerun `npm run build`. Use `npm ci --omit=optional` only when you
+  deliberately want the pure-JS backend (skips tfjs-node and better-sqlite3).
 - Do **not** set `LOTTERY_ALLOW_SLOW_TRAINING=1` on the server by default: it
   is an explicit degradation to the pure-JS backend (3× slower training) and
   hides native binding failures. If the native backend fails to load, follow

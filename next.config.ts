@@ -59,16 +59,17 @@ const nextConfig: NextConfig = {
   // 不暴露 `X-Powered-By: Next.js` —— 少给扫描器一条「这是 Next 应用」的线索。
   poweredByHeader: false,
   // better-sqlite3 只被一次性迁移脚本 scripts/migrate-sqlite-to-mysql.ts 用到
-  // （已降为 optionalDependencies），应用运行时不再需要它。
+  // （在 optionalDependencies 里，装不上也不影响运行）。
+  // @tensorflow/tfjs-node 也在 optionalDependencies 里：npm ci 默认会装，
+  // 平台不支持或下载失败时被 npm 跳过，运行时自动退回纯 JS 后端。
   serverExternalPackages: ['@tensorflow/tfjs-node'],
   // 跳过构建期的**类型检查**。
   //
-  // 为什么：服务器用 `npm ci --omit=optional` 部署，而 **TypeScript 7 是原生
+  // 为什么：服务器默认用 `npm ci` 部署（tfjs-node 随可选依赖一起装）；
+  // 走 `npm ci --omit=optional` 的纯 JS 兜底路径时，**TypeScript 7 是原生
   // （Go）实现，它的平台二进制（@typescript/typescript-linux-x64 等）也是
-  // optionalDependencies** —— `--omit=optional` 会把它们一起跳过，于是构建期
-  // 跑 tsc 时报「Unable to resolve @typescript/typescript-linux-x64」，
-  // **整个 build 失败**。（tfjs-node 原生后端另由 scripts/install-tfjs-node.sh
-  // 在 npm ci 之后、build 之前单独安装。）
+  // optionalDependencies** —— 会被一起跳过，于是构建期跑 tsc 时报
+  // 「Unable to resolve @typescript/typescript-linux-x64」，**整个 build 失败**。
   //
   // 类型检查本来就该在**本地**做：交付包的质量门禁（scripts/copy-to-up.py）
   // 已经跑过 `npx tsc --noEmit`（TS 7 原生实现，2.4 秒）+ 全量单测 + build，

@@ -1,21 +1,28 @@
 #!/usr/bin/env bash
-# 在服务器上安装 @tensorflow/tfjs-node 原生训练后端。
+# 在服务器上安装 / 补齐 @tensorflow/tfjs-node 原生训练后端。
 #
-# 为什么不能直接 `npm i @tensorflow/tfjs-node --no-save`：
+# 正常部署：@tensorflow/tfjs-node 已在 package.json 的 optionalDependencies 里，
+# `npm ci` 会默认安装它（并跑包自带的 install 脚本，从 storage.googleapis.com
+# 下载 libtensorflow 动态库与 N-API 预编译 addon）。**通常不需要再跑本脚本。**
 #
-# 那个包的 install 脚本（scripts/install.js）会从 storage.googleapis.com
-# 下载**两样东西**：
-#   1) libtensorflow 动态库（约 107 MB）
-#      tensorflow/libtensorflow/libtensorflow-cpu-linux-x86_64-2.9.1.tar.gz
-#   2) N-API 预编译 addon（约 32 KB）
-#      tf-builds/pre-built-binary/napi-v8/<版本>/CPU-linux-<版本>.tar.gz
+# 什么时候才需要它：
+#   1) `npm ci --omit=optional` 跳过了可选依赖（想少装东西 / 纯 JS 兜底时）；
+#   2) `npm ci` 时包自带 install 脚本下载失败 —— npm 对 optionalDependencies 的
+#      失败只打 warning 并跳过该包（不会中断安装），应用会自动退回纯 JS；
+#      想用原生后端就运行本脚本，用代理 / 镜像 / 本地包补装；
+#   3) 包在、但二进制没摆对 / 加载失败（按 docs/DEPLOY.md 排查后重装）。
 #
-# 国内服务器常常连不上 storage.googleapis.com，而这两个下载**失败是静默的**
-# —— npm 只留下一个「装上了但加载不了」的包，训练脚本加载原生后端时报错，
-# 页面与任务行只说「没有原生后端」，非常难查。
+# 为什么不能只依赖包自带的 install 脚本：
+#   它从 storage.googleapis.com 下载两样东西：
+#     1) libtensorflow 动态库（约 107 MB）
+#        tensorflow/libtensorflow/libtensorflow-cpu-linux-x86_64-2.9.1.tar.gz
+#     2) N-API 预编译 addon（约 32 KB）
+#        tf-builds/pre-built-binary/napi-v8/<版本>/CPU-linux-<版本>.tar.gz
+#   国内服务器常常连不上 storage.googleapis.com，而包自带的下载没有超时 / 重试。
 #
 # 这个脚本把流程拆开、每一步都可控：
-#   · 装包时用 --ignore-scripts，自己负责下载与摆放（不让 npm 悄悄失败）；
+#   · 包已存在时不再 `npm i`，只补缺失的二进制；包不存在时才用
+#     --ignore-scripts 补装包本身（不让 npm 悄悄失败）；
 #   · 下载源可以走镜像（TFJS_NODE_MIRROR）或代理（TFJS_NODE_PROXY）；
 #   · 也可以在能上网的机器上先下载好，拷到服务器用本地文件装
 #     （TFJS_NODE_LIB_TARBALL / TFJS_NODE_ADDON_TARBALL）；
@@ -36,8 +43,8 @@
 #   TFJS_NODE_ADDON_TARBALL=/tmp/addon.tar.gz \
 #   sudo -u lottery bash scripts/install-tfjs-node.sh
 #
-# 装完必须**重新构建并重启应用**：先 `npm run build`（让 Next/Turbopack
-# 把 tfjs-node 解析进产物），再在宝塔面板重启该项目。
+# 本次补装了包或二进制后必须**重新构建并重启应用**：先 `npm run build`
+# （让 Next/Turbopack 把 tfjs-node 解析进产物），再在宝塔面板重启该项目。
 # ⚠ 如果先 build 后装包：Turbopack 在 build 时就把可选 import 编成了
 #   `Cannot find module '@tensorflow/tfjs-node'` 的占位模块 —— 页面会显示
 #   「包已安装但加载失败」，必须重新 build 才生效。
@@ -99,14 +106,23 @@ fi
 log "应用目录：$APP_DIR"
 log "node：$(node -v) · npm：$(npm -v) · 架构：$ARCH"
 
-# ---------------------------------------------------------------- 1. 装包
-# --ignore-scripts：不跑包自带的 install 脚本（它会自己下载，且失败是静默的）。
-# --no-save：不写 package.json / package-lock.json。
-# ⚠ 必须在 `npm ci` **之后**执行：npm ci 会删掉整个 node_modules。
-log "安装 @tensorflow/tfjs-node@$TFJS_NODE_VERSION（不跑包自带脚本）…"
-npm i --no-save --ignore-scripts "@tensorflow/tfjs-node@$TFJS_NODE_VERSION"
-
-[ -d "$PKG_DIR" ] || die "安装后仍找不到 $PKG_DIR"
+# ---------------------------------------------------------------- 1. 包本身
+# 正常情况下 `npm ci` 已经装好（optionalDependencies）；只有被 --omit=optional
+# 跳过、或下载失败被 npm 回滚删除时，才需要补装包本身。
+if [ -f "$PKG_DIR/package.json" ]; then
+  INSTALLED_VERSION="$(node -e "console.log(require(process.argv[1]).version)" "$PKG_DIR/package.json" 2>/dev/null || true)"
+  log "已存在 @tensorflow/tfjs-node@${INSTALLED_VERSION:-unknown}，跳过安装包本身。"
+  if [ -n "$INSTALLED_VERSION" ] && [ "$INSTALLED_VERSION" != "$TFJS_NODE_VERSION" ]; then
+    die "已安装版本 $INSTALLED_VERSION 与脚本目标版本 $TFJS_NODE_VERSION 不一致。请用 TFJS_NODE_VERSION=$INSTALLED_VERSION 重跑，或先对齐 package.json 里的版本。"
+  fi
+else
+  # --ignore-scripts：不跑包自带的 install 脚本（它会自己下载，且失败是静默的）。
+  # --no-save：不写 package.json / package-lock.json。
+  # ⚠ 必须在 `npm ci` **之后**执行：npm ci 会删掉整个 node_modules。
+  log "未找到 @tensorflow/tfjs-node，安装 @tensorflow/tfjs-node@$TFJS_NODE_VERSION（不跑包自带脚本）…"
+  npm i --no-save --ignore-scripts --no-audit --no-fund "@tensorflow/tfjs-node@$TFJS_NODE_VERSION"
+  [ -f "$PKG_DIR/package.json" ] || die "安装后仍找不到 $PKG_DIR"
+fi
 
 # ---------------------------------------------------------------- 2. libtensorflow
 LIB_SO="$DEPS_LIB_DIR/libtensorflow.so.2"
@@ -193,10 +209,10 @@ if [ "$PROBE_RC" -ne 0 ]; then
 fi
 
 log "原生后端可用 ✓"
-log "下一步：重新构建并重启应用（顺序不能少）："
+log "下一步（本次补装了包或二进制时必须做）："
 log "        sudo -u lottery npm run build"
 log "        然后在宝塔面板重启该项目 —— 训练日志第一行应显示「TensorFlow 后端：tfjs-node（原生）」。"
 log "⚠ 先 build 后装包的话必须再 build 一次：否则构建产物里没有 tfjs-node，"
 log "  页面会显示「原生后端包已安装，但当前加载失败（Cannot find module）」。"
-log "注意：原生后端只在「手动 npm i --no-save」的前提下存在；"
-log "      任何一次 npm ci 之后都要重跑本脚本（并重新 build）。"
+log "提示：@tensorflow/tfjs-node 已在 optionalDependencies 里，正常 npm ci 就会装好；"
+log "      只有 npm ci --omit=optional 或 npm ci 时下载失败，才需要本脚本补装。"
