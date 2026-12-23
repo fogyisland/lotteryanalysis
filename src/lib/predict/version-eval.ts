@@ -342,6 +342,7 @@ interface PendingPrediction {
   top_combos: string;
   special_picks: string | null;
   probabilities: string | null;
+  target_issue: string | null;
 }
 
 interface DrawRow {
@@ -352,13 +353,30 @@ interface DrawRow {
   fetched_at: string;
 }
 
+/** 本地时区的 "YYYY-MM-DD"（predicted_at 是本地时间，draw_date 也是日期串）。 */
+function localDateKey(value: string | Date): string {
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+/** 只取日期部分，兼容带时间的脏值。 */
+function drawDateKey(draw: DrawRow): string {
+  return String(draw.draw_date).slice(0, 10);
+}
+
 /**
  * 给还没打分的预测补分。
  *
- * 「预测针对哪一期」= 预测时间之后的**第一期**开奖。找到它之后，用真实号码
- * 给该预测打分：Top1 组合命中了几个主号、特别号是否命中、概率分布的 Brier 分。
+ * 「预测针对哪一期」优先用预测时记下的 `target_issue`；老记录没有它时才退回
+ * 「预测日之后的第一期开奖」。找到之后，用真实号码给该预测打分：Top1 组合
+ * 命中了几个主号、特别号是否命中、概率分布的 Brier 分。
  *
- * 返回本次打分的条数。
+ * 顺手自愈：`issue` 与 `target_issue` 不一致的已打分记录说明当初配错了期
+ * （例如 fetched_at 被补采刷新后错配到更早的期），会按 target_issue 重算。
+ *
+ * 返回本次打分（含重算）的条数。
  */
 export async function evaluatePendingPredictions(db: Db, gameCode: GameCode): Promise<number> {
   const meta = GAME_META[gameCode];
@@ -367,9 +385,14 @@ export async function evaluatePendingPredictions(db: Db, gameCode: GameCode): Pr
   const positions = positional ? meta.mainPick : 1;
 
   const [pendingRows] = await db.query(
-    `SELECT id, version, is_current, predicted_at, top_combos, special_picks, probabilities
+    `SELECT id, version, is_current, predicted_at, top_combos, special_picks,
+            probabilities, target_issue
        FROM model_predictions
-      WHERE game_code = ? AND scored_at IS NULL
+      WHERE game_code = ?
+        AND (
+          scored_at IS NULL
+          OR (target_issue IS NOT NULL AND issue IS NOT NULL AND issue <> target_issue)
+        )
       ORDER BY predicted_at ASC`,
     [gameCode],
   );
@@ -385,17 +408,25 @@ export async function evaluatePendingPredictions(db: Db, gameCode: GameCode): Pr
   );
   const draws = drawRows as DrawRow[];
   if (draws.length === 0) return 0;
+  const drawsByIssue = new Map(draws.map((draw) => [draw.issue, draw]));
 
   let scored = 0;
   for (const prediction of pending) {
-    // 预测时间之后的第一期开奖，就是它预测的那一期。
-    // 注意：MySQL 的 DATETIME 取出来是 Date 对象，必须按时间戳比较——
-    // 直接 String() 比较是字典序（'Fri Jan 02' < 'Thu Jan 01'），会判错。
-    const predictedAt = new Date(prediction.predicted_at).getTime();
-    const target = draws.find(
-      (draw) => new Date(draw.fetched_at).getTime() > predictedAt,
-    );
+    // 目标期号在预测时就记下来了，是唯一可靠的锚点。
+    //
+    // 以前按「fetched_at > predicted_at 的第一期」找，但 fetched_at 记的是
+    // **最近一次采集时间**：补采 / 重采会把旧期的 fetched_at 全部刷新成现在，
+    // 于是旧预测会被错配到更早的期（drawn 之后才预测），同一版本的多个目标期
+    // 还会挤到同一期里互相覆盖 —— 界面上那几期就「消失」了。
+    //
+    // 没有 target_issue 的老记录才退回按开奖日期找：预测当天或之后的第一期。
+    const predictedDate = localDateKey(prediction.predicted_at);
+    const target = prediction.target_issue
+      ? drawsByIssue.get(prediction.target_issue)
+      : draws.find((draw) => drawDateKey(draw) >= predictedDate);
     if (!target) continue; // 还没开奖，等下一轮
+    // 目标期不可能早于预测日（防脏数据 / 记错的目标期把结果改坏）
+    if (predictedDate && drawDateKey(target) < predictedDate) continue;
 
     const actualMain = parseNumbers(target.numbers_main);
     const actualSpecial = parseNumbers(target.numbers_special);

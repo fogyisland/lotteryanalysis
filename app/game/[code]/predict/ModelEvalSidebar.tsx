@@ -94,13 +94,15 @@ export default function ModelEvalSidebar({
 }: ModelEvalSidebarProps) {
   const latest = issues[0] ?? null;
   // 所选版本自己的最近 10 期记录（issues 已按“新的在前”排序）。
+  // 先按版本过滤再截 10 期：若先截 10 期再过滤，这个版本缺席的那几期会把
+  // 名额占掉，标题写「近 10 期」却只显示五六行。
   const selectedHistory = selected
     ? issues
-        .slice(0, 10)
         .map((row) => ({ row, cell: row.cells.find((cell) => cell.version === selected) }))
         .filter((entry): entry is { row: ModelIssueRow; cell: ModelIssueRow['cells'][number] } =>
           Boolean(entry.cell),
         )
+        .slice(0, 10)
     : [];
 
   return (

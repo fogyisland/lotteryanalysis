@@ -457,6 +457,87 @@ describe('模型版本评测', () => {
   });
 });
 
+describe('补分锚点：target_issue 优先', () => {
+  async function seedCatchUpDraws(): Promise<void> {
+    // 141 是预测前采到的；142~144 在 12-16 的一次补采里被刷新 fetched_at，
+    // 它们的 fetched_at 都晚于 12-15 的预测，但只有 144 才是这次预测的目标期。
+    await insertDraw('2026141', '2026-12-08', [1, 2, 3, 4, 5, 6], [7], '2026-12-14 14:00:00');
+    await insertDraw('2026142', '2026-12-10', [1, 2, 3, 4, 5, 6], [7], '2026-12-16 15:30:57');
+    await insertDraw('2026143', '2026-12-13', [1, 2, 3, 4, 5, 6], [7], '2026-12-16 15:30:57');
+    await insertDraw('2026144', '2026-12-15', [10, 13, 27, 30, 31, 32], [8], '2026-12-16 15:30:57');
+  }
+
+  it('补采刷新旧期 fetched_at 后，预测仍按 target_issue 归期', async () => {
+    const pool = getTestPool();
+    const { evaluatePendingPredictions } = await import('../../src/lib/predict/version-eval');
+    await seedCatchUpDraws();
+    await pool.query(
+      `INSERT INTO model_predictions
+         (game_code, version, is_current, predicted_at, top_combos, special_picks, target_issue)
+       VALUES('ssq', 'v-target', 0, '2026-12-15 09:30:57', ?, ?, '2026144')`,
+      [JSON.stringify([[10, 13, 20, 21, 22, 23]]), JSON.stringify([8])],
+    );
+
+    expect(await evaluatePendingPredictions(pool, 'ssq')).toBe(1);
+    const [rows] = await pool.query(
+      `SELECT issue, draw_date, hits, special_hit FROM model_predictions WHERE version='v-target'`,
+    );
+    expect((rows as Array<Record<string, unknown>>)[0]).toMatchObject({
+      issue: '2026144',
+      draw_date: '2026-12-15',
+      hits: 2,
+      special_hit: 1,
+    });
+  });
+
+  it('已错配到旧期的记录会按 target_issue 自愈重算', async () => {
+    const pool = getTestPool();
+    const { evaluatePendingPredictions } = await import('../../src/lib/predict/version-eval');
+    await seedCatchUpDraws();
+    // 以前按 fetched_at 找，被错配到了 2026142（命中 0）
+    await pool.query(
+      `INSERT INTO model_predictions
+         (game_code, version, is_current, predicted_at, issue, draw_date,
+          top_combos, special_picks, hits, special_hit, scored_at, target_issue)
+       VALUES('ssq', 'v-bad', 0, '2026-12-15 09:30:57', '2026142', '2026-12-10',
+              ?, ?, 0, 0, NOW(), '2026144')`,
+      [JSON.stringify([[10, 13, 20, 21, 22, 23]]), JSON.stringify([8])],
+    );
+
+    expect(await evaluatePendingPredictions(pool, 'ssq')).toBe(1);
+    const [rows] = await pool.query(
+      `SELECT issue, draw_date, hits, special_hit FROM model_predictions WHERE version='v-bad'`,
+    );
+    expect((rows as Array<Record<string, unknown>>)[0]).toMatchObject({
+      issue: '2026144',
+      draw_date: '2026-12-15',
+      hits: 2,
+      special_hit: 1,
+    });
+  });
+
+  it('没有 target_issue 的老记录不会匹配到预测日之前的开奖', async () => {
+    const pool = getTestPool();
+    const { evaluatePendingPredictions } = await import('../../src/lib/predict/version-eval');
+    await seedCatchUpDraws();
+    await pool.query(
+      `INSERT INTO model_predictions
+         (game_code, version, is_current, predicted_at, top_combos, special_picks)
+       VALUES('ssq', 'v-legacy', 0, '2026-12-15 09:30:57', ?, ?)`,
+      [JSON.stringify([[10, 13, 20, 21, 22, 23]]), JSON.stringify([8])],
+    );
+
+    expect(await evaluatePendingPredictions(pool, 'ssq')).toBe(1);
+    const [rows] = await pool.query(
+      `SELECT issue, hits FROM model_predictions WHERE version='v-legacy'`,
+    );
+    expect((rows as Array<Record<string, unknown>>)[0]).toMatchObject({
+      issue: '2026144',
+      hits: 2,
+    });
+  });
+});
+
 describe('保留策略：按评分择优', () => {
   it('评分最好的留下，评分最差的被清理；最近的几个无条件保留', async () => {
     const fs2 = await import('node:fs');

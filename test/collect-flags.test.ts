@@ -145,11 +145,13 @@ describe('collect.ts CLI flags + jobs', () => {
 
     const env = childEnv(NOW_AFTER_GRACE);
     proc = spawn('npx', ['tsx', COLLECT, '--game=pl3', '--replay', `--db=${dbPath}`, `--log-file=${logPath}`], { stdio: 'pipe', shell: IS_WIN, env });
-    await waitForExit(proc!, 15000);
+    // 全量门禁并发跑 150+ 个测试文件时，npx tsx 的启动会被拖慢到 15s 以上
+    // （单独跑约 5s）—— 15s 超时会偶发误杀子进程，日志文件还没创建就断言失败。
+    await waitForExit(proc!, 30000);
     expect(existsSync(logPath)).toBe(true);
     const content = readFileSync(logPath, 'utf8');
     expect(content).toMatch(/pl3|数据库/);
-  }, 30000);
+  }, 60000);
 
   it('生产环境忽略 LOTTERY_NOW（避免误设改变空响应判定）', async () => {
     const dbPath = join(tmp, 't.db');
